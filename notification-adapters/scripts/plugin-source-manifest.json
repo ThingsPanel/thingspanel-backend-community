@@ -8,6 +8,7 @@
   ],
   "providers": {
     "smtp": ["smtp/**/*.go", "cmd/smtp/*.go -> cmd/plugin/"],
+    "unipush": ["unipush/**/*.go", "cmd/unipush/*.go -> cmd/plugin/"],
     "dingtalk": ["dingtalk/**/*.go", "cmd/dingtalk/*.go -> cmd/plugin/"],
     "aliyunsms": ["aliyunsms/**/*.go", "cmd/aliyunsms/*.go -> cmd/plugin/"],
     "legacywebhook": ["legacywebhook/**/*.go", "cmd/legacywebhook/*.go -> cmd/plugin/"]

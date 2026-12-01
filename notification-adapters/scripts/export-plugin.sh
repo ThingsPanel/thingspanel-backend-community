@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: export-plugin.sh <smtp|dingtalk|aliyunsms|legacywebhook> <empty-or-new-destination>" >&2
+  echo "usage: export-plugin.sh <smtp|unipush|dingtalk|aliyunsms|legacywebhook> <empty-or-new-destination>" >&2
   exit 2
 }
 
@@ -10,7 +10,7 @@ usage() {
 provider="$1"
 requested_destination="$2"
 case "$provider" in
-  smtp|dingtalk|aliyunsms|legacywebhook) ;;
+  smtp|unipush|dingtalk|aliyunsms|legacywebhook) ;;
   *) usage ;;
 esac
 
