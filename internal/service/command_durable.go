@@ -36,8 +36,6 @@ const (
 	defaultCommandTTL       = 30 * time.Second
 )
 
-var errDurableCommandSchema = errors.New("durable command schema is not installed")
-
 type canonicalCommandRequest struct {
 	AckTimeoutSeconds *int   `json:"ack_timeout_seconds,omitempty"`
 	DeviceID          string `json:"device_id"`
@@ -49,34 +47,6 @@ type canonicalCommandRequest struct {
 
 func isIngressV1Commands() bool {
 	return viper.GetString("mqtt.input_profile") == commandInputIngressV1
-}
-
-func getDurableCommandStore(db *gorm.DB) (*brokercommands.Store, error) {
-	if db == nil {
-		return nil, fmt.Errorf("%w: database is unavailable", errDurableCommandSchema)
-	}
-	requiredColumns := map[string][]string{
-		"broker_command_requests":   {"id", "tenant_id", "caller_id", "intent", "idempotency_key", "device_id", "target_device_id", "route_cell", "route_epoch", "canonical_sha256", "payload", "expires_at", "state"},
-		"broker_transport_bindings": {"tenant_id", "device_id", "broker_cell", "route_epoch", "phase"},
-		"device_id_reservations":    {"id", "tenant_id", "state", "deleted_at"},
-		"devices":                   {"id", "tenant_id", "is_enabled", "parent_id"},
-		"command_set_logs":          {"id", "device_id", "operation_type", "message_id", "data", "status", "created_at"},
-		"device_configs":            {"id", "tenant_id", "device_type", "device_template_id", "protocol_type"},
-		"device_model_commands":     {"id", "device_template_id", "data_identifier", "tenant_id"},
-		"data_scripts":              {"id", "device_config_id", "script_type", "enable_flag", "content"},
-		"device_topic_mappings":     {"id", "device_config_id", "enabled", "direction", "source_topic", "target_topic", "priority", "data_identifier"},
-	}
-	for table, columns := range requiredColumns {
-		if !db.Migrator().HasTable(table) {
-			return nil, fmt.Errorf("%w: missing table %s", errDurableCommandSchema, table)
-		}
-		for _, column := range columns {
-			if !db.Migrator().HasColumn(table, column) {
-				return nil, fmt.Errorf("%w: missing column %s.%s", errDurableCommandSchema, table, column)
-			}
-		}
-	}
-	return brokercommands.New(db), nil
 }
 
 func durableCommandIdentity(operationType, operatorID string) (callerID, intent string, err error) {
@@ -520,10 +490,7 @@ func (c *CommandData) submitDurableCommand(ctx context.Context, operatorID, tena
 	if err != nil {
 		return "", err
 	}
-	store, err := getDurableCommandStore(global.DB)
-	if err != nil {
-		return "", err
-	}
+	store := brokercommands.New(global.DB)
 	prepared, err := prepareDurableDownlink(ctx, global.DB, message, tenantID, device.ID, target.ID, deviceType, commandData)
 	if err != nil {
 		return "", err

@@ -291,6 +291,13 @@ var ingressRequiredColumns = map[string][]string{
 	"broker_telemetry_activity":           {"tenant_id", "device_id", "transport_device_id", "broker_cell", "route_epoch", "receipt_id", "observed_at", "next_check_at", "delegated_route"},
 	"broker_automation_policy_snapshots":  {"tenant_id", "scene_id", "policy_sha256", "snapshot"},
 	"broker_automation_actions":           {"id", "effect_id", "tenant_id", "scene_id", "action_id", "target_device_id", "policy_sha256", "state", "command_id", "detail"},
+	"device_id_reservations":              {"id", "tenant_id", "state", "deleted_at"},
+	"devices":                             {"id", "tenant_id", "is_enabled", "parent_id"},
+	"command_set_logs":                    {"id", "device_id", "operation_type", "message_id", "data", "status", "created_at"},
+	"device_configs":                      {"id", "tenant_id", "device_type", "device_template_id", "protocol_type"},
+	"device_model_commands":               {"id", "device_template_id", "data_identifier", "tenant_id"},
+	"data_scripts":                        {"id", "device_config_id", "script_type", "enable_flag", "content"},
+	"device_topic_mappings":               {"id", "device_config_id", "enabled", "direction", "source_topic", "target_topic", "priority", "data_identifier"},
 }
 
 func validateBrokerIngressSchema(db *gorm.DB) error {
@@ -298,21 +305,8 @@ func validateBrokerIngressSchema(db *gorm.DB) error {
 		return errors.New("ingress_v1 requires an application database")
 	}
 	for table, required := range ingressRequiredColumns {
-		if !db.Migrator().HasTable(table) {
-			return fmt.Errorf("ingress_v1 schema missing table %s", table)
-		}
-		columns, err := db.Migrator().ColumnTypes(table)
-		if err != nil {
-			return fmt.Errorf("inspect ingress_v1 table %s: %w", table, err)
-		}
-		found := make(map[string]bool, len(columns))
-		for _, column := range columns {
-			found[column.Name()] = true
-		}
-		for _, name := range required {
-			if !found[name] {
-				return fmt.Errorf("ingress_v1 schema table %s missing column %s", table, name)
-			}
+		if err := validateBrokerTableColumns(db, table, required); err != nil {
+			return err
 		}
 	}
 	var safeVoucher bool
@@ -323,6 +317,23 @@ func validateBrokerIngressSchema(db *gorm.DB) error {
 		return errors.New("ingress_v1 requires safe voucher migration 011")
 	}
 
+	return nil
+}
+
+func validateBrokerTableColumns(db *gorm.DB, table string, required []string) error {
+	columns, err := db.Migrator().ColumnTypes(table)
+	if err != nil {
+		return fmt.Errorf("inspect ingress_v1 table %s: %w", table, err)
+	}
+	found := make(map[string]bool, len(columns))
+	for _, column := range columns {
+		found[column.Name()] = true
+	}
+	for _, name := range required {
+		if !found[name] {
+			return fmt.Errorf("ingress_v1 schema table %s missing column %s", table, name)
+		}
+	}
 	return nil
 }
 

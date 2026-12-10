@@ -17,13 +17,14 @@ import (
 )
 
 type brokerCommandWorker struct {
-	store       *brokercommands.Store
-	adapter     *mqttadapter.Adapter
-	logger      *logrus.Logger
-	cancel      context.CancelFunc
-	done        chan struct{}
-	stopOnce    sync.Once
-	runtimeSync func(context.Context) error
+	store               *brokercommands.Store
+	adapter             *mqttadapter.Adapter
+	logger              *logrus.Logger
+	cancel              context.CancelFunc
+	done                chan struct{}
+	stopOnce            sync.Once
+	runtimeSync         func(context.Context) error
+	expectedDataEnabled bool
 }
 
 func commandGuard(ctx context.Context, tx *gorm.DB, row brokercommands.Row) error {
@@ -62,14 +63,25 @@ func startBrokerCommandWorker(ctx context.Context, adapter *mqttadapter.Adapter,
 	if global.DB == nil || adapter == nil {
 		return nil, errors.New("durable command dependencies unavailable")
 	}
-	if !global.DB.Migrator().HasTable("broker_command_requests") {
-		return nil, errors.New("durable command migration 006 is required")
-	}
-	if err := service.ExpectedDataIngressSchemaReady(global.DB); err != nil {
-		return nil, err
+	db := global.DB.WithContext(ctx)
+	expectedDataEnabled := db.Migrator().HasTable("expected_datas")
+	if expectedDataEnabled {
+		if err := validateBrokerTableColumns(db, "expected_datas", []string{"id", "device_id", "tenant_id", "send_type", "payload", "expiry_time", "status", "send_time", "message"}); err != nil {
+			return nil, err
+		}
+		if err := validateBrokerTableColumns(db, "broker_expected_context", []string{"expected_id", "tenant_id", "device_id", "caller_id", "send_type", "payload_sha256", "created_at", "dispatch_attempts", "next_attempt_at"}); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &brokerCommandWorker{store: brokercommands.New(global.DB), adapter: adapter, logger: logger, cancel: cancel, done: make(chan struct{})}
+	w := &brokerCommandWorker{
+		store:               brokercommands.New(global.DB),
+		adapter:             adapter,
+		logger:              logger,
+		cancel:              cancel,
+		done:                make(chan struct{}),
+		expectedDataEnabled: expectedDataEnabled,
+	}
 	runtimeSync, err := brokerRuntimeSync(global.DB, "dispatcher")
 	if err != nil {
 		cancel()
@@ -104,7 +116,7 @@ func (w *brokerCommandWorker) run(ctx context.Context) {
 			}
 			sweep = time.Now()
 		}
-		if time.Since(lastExpiry) >= time.Second {
+		if w.expectedDataEnabled && time.Since(lastExpiry) >= time.Second {
 			expiryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			err := service.ExpirePendingExpected(expiryCtx)
 			lastExpiry = time.Now()
@@ -130,7 +142,7 @@ func (w *brokerCommandWorker) run(ctx context.Context) {
 			}
 			lastSync = time.Now()
 		}
-		if time.Since(lastExpected) >= 5*time.Second {
+		if w.expectedDataEnabled && time.Since(lastExpected) >= 5*time.Second {
 			expectedCtx, expectedCancel := context.WithTimeout(ctx, 2*time.Second)
 			err := service.DispatchPendingExpected(expectedCtx, viper.GetString("mqtt.broker_cell"))
 			expectedCancel()

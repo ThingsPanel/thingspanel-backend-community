@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"testing"
@@ -10,7 +11,52 @@ import (
 	"project/internal/brokerplugin"
 	"project/internal/model"
 	"project/pkg/constant"
+	"project/pkg/global"
+
+	"github.com/glebarez/sqlite"
+	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
+
+func TestDurableCommandStatusReadsQueueWithoutRevalidatingSchema(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+
+	previousDB, previousProfile := global.DB, viper.Get("mqtt.input_profile")
+	global.DB = db
+	viper.Set("mqtt.input_profile", commandInputIngressV1)
+	t.Cleanup(func() {
+		global.DB = previousDB
+		viper.Set("mqtt.input_profile", previousProfile)
+	})
+
+	if err := db.AutoMigrate(&brokercommands.Row{}); err != nil {
+		t.Fatal(err)
+	}
+	row := brokercommands.Row{
+		ID: "11111111-1111-4111-8111-111111111111", TenantID: "tenant",
+		DeviceID: "device", State: brokercommands.StateAccepted,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := (&CommandData{}).GetCommandStatus(context.Background(), row.ID, row.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.MessageID != row.ID || status.Status != row.State {
+		t.Fatalf("unexpected command status: %+v", status)
+	}
+}
 
 func TestDurableCommandCanonicalIdentityAndExpiry(t *testing.T) {
 	params := `{"b":2,"a":1}`

@@ -73,10 +73,7 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 		if err != nil {
 			return "", err
 		}
-		store, err := getDurableCommandStore(global.DB)
-		if err != nil {
-			return "", err
-		}
+		store := brokercommands.New(global.DB)
 		row, found, err := store.FindIdempotent(ctx, tenantID, caller, intent, putMessageReq.IdempotencyKey, canonical)
 		if err != nil {
 			return "", err
@@ -210,10 +207,7 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 // GetCommandStatus 按租户查询单条命令状态；不存在或不属于该租户统一返回 not_found。
 func (*CommandData) GetCommandStatus(ctx context.Context, messageID, tenantID string) (*model.CommandStatusResponse, error) {
 	if isIngressV1Commands() {
-		store, err := getDurableCommandStore(global.DB)
-		if err != nil {
-			return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{"sql_error": err.Error()})
-		}
+		store := brokercommands.New(global.DB)
 		row, err := store.GetScoped(ctx, tenantID, messageID)
 		if errors.Is(err, brokercommands.ErrNotFound) {
 			// Cutover may still have scoped legacy operations in flight. Preserve

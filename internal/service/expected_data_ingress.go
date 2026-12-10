@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	bc "project/internal/brokercontract"
 	"strings"
 	"time"
@@ -59,31 +58,6 @@ func expectedPayloadMatches(payload, digest string) bool {
 	return err == nil && expectedPayloadHash(string(canonical)) == digest
 }
 
-// ExpectedDataIngressSchemaReady checks only when the core feature table is
-// installed. A partial broker sidecar schema is a startup error, not a retry.
-func ExpectedDataIngressSchemaReady(db *gorm.DB) error {
-	if db == nil {
-		return errors.New("expected data database is unavailable")
-	}
-	if !db.Migrator().HasTable("expected_datas") {
-		return nil
-	}
-	if !db.Migrator().HasTable("broker_expected_context") {
-		return errors.New("broker expected context schema is not installed")
-	}
-	for _, column := range []string{"expected_id", "tenant_id", "device_id", "caller_id", "send_type", "payload_sha256", "created_at", "dispatch_attempts", "next_attempt_at"} {
-		if !db.Migrator().HasColumn("broker_expected_context", column) {
-			return fmt.Errorf("broker expected context schema is incomplete: missing %s", column)
-		}
-	}
-	for _, column := range []string{"id", "device_id", "tenant_id", "send_type", "payload", "expiry_time", "status", "send_time", "message"} {
-		if !db.Migrator().HasColumn("expected_datas", column) {
-			return fmt.Errorf("expected data schema is incomplete: missing expected_datas.%s", column)
-		}
-	}
-	return nil
-}
-
 func validateExpectedCreatorTx(ctx context.Context, tx *gorm.DB, claims *utils.UserClaims, deviceID string) error {
 	if claims == nil || strings.TrimSpace(claims.ID) == "" || strings.TrimSpace(claims.TenantID) == "" || strings.TrimSpace(deviceID) == "" {
 		return errors.New("expected message caller context is incomplete")
@@ -101,12 +75,6 @@ func validateExpectedCreatorTx(ctx context.Context, tx *gorm.DB, claims *utils.U
 func (e *ExpectedData) createIngress(ctx context.Context, ed *model.ExpectedData, claims *utils.UserClaims) error {
 	if ctx == nil || global.DB == nil {
 		return errors.New("expected message database is unavailable")
-	}
-	if !global.DB.Migrator().HasTable("expected_datas") {
-		return errors.New("expected data core schema is not installed")
-	}
-	if err := ExpectedDataIngressSchemaReady(global.DB.WithContext(ctx)); err != nil {
-		return err
 	}
 	return global.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := validateExpectedCreatorTx(ctx, tx, claims, ed.DeviceID); err != nil {
@@ -208,14 +176,8 @@ func DispatchPendingExpected(ctx context.Context, cell string) error {
 	if ctx == nil || strings.TrimSpace(cell) == "" || global.DB == nil {
 		return errors.New("expected message dispatcher is not configured")
 	}
-	if !global.DB.Migrator().HasTable("expected_datas") {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := ExpectedDataIngressSchemaReady(global.DB.WithContext(ctx)); err != nil {
-		return err
-	}
 	var rows []model.ExpectedData
 	err := global.DB.WithContext(ctx).Raw(`SELECT candidate.* FROM (
 		SELECT e.*, 0 AS priority, x.dispatch_attempts, x.next_attempt_at
@@ -268,9 +230,6 @@ func sendExpectedIngress(ctx context.Context, deviceID string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := ExpectedDataIngressSchemaReady(global.DB.WithContext(ctx)); err != nil {
-		return err
-	}
 	var rows []model.ExpectedData
 	err := global.DB.WithContext(ctx).Raw(`SELECT e.* FROM expected_datas e JOIN broker_expected_context x ON x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type WHERE e.device_id=? AND e.status='pending' AND (x.next_attempt_at<=now() OR (e.expiry_time IS NOT NULL AND e.expiry_time<=now())) ORDER BY (e.expiry_time IS NOT NULL AND e.expiry_time<=now()) DESC,x.dispatch_attempts,x.next_attempt_at,e.created_at,e.id LIMIT 32`, deviceID).Scan(&rows).Error
 	if err != nil {
@@ -333,7 +292,8 @@ func deleteExpectedScoped(ctx context.Context, id string, claims *utils.UserClai
 		if result.RowsAffected != 1 {
 			return errors.New("expected message changed before cancellation")
 		}
-		if tx.Migrator().HasTable("broker_expected_context") {
+		// Legacy installations can still have the sidecar from an earlier ingress_v1 run.
+		if isIngressV1Commands() || tx.Migrator().HasTable("broker_expected_context") {
 			return tx.Table("broker_expected_context").Where("expected_id=? AND tenant_id=?", id, claims.TenantID).Delete(&expectedContext{}).Error
 		}
 		return nil

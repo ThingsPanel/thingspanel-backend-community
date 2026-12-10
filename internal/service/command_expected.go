@@ -209,10 +209,7 @@ func submitExpectedDownlink(ctx context.Context, ed *model.ExpectedData, caller 
 	if ctx == nil || ed == nil || !isIngressV1Commands() {
 		return "", brokercommands.ErrInvalid
 	}
-	store, err := getDurableCommandStore(global.DB)
-	if err != nil {
-		return "", err
-	}
+	store := brokercommands.New(global.DB)
 	canonical, err := json.Marshal(struct {
 		ExpectedID, Kind, Payload string
 		Expiry                    *time.Time
@@ -355,10 +352,7 @@ func submitStandardControl(ctx context.Context, caller, deviceID, kind, value st
 	if err != nil {
 		return "", err
 	}
-	store, err := getDurableCommandStore(global.DB)
-	if err != nil {
-		return "", err
-	}
+	store := brokercommands.New(global.DB)
 	payload, err := json.Marshal(prepared)
 	if err != nil {
 		return "", err
