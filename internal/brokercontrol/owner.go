@@ -628,6 +628,9 @@ func (o *Owner) issueGrant(ctx context.Context, req brokercontract.AuthRequest, 
 	}
 	if leases, ok := o.repo.(credentialLeaseRepository); ok {
 		if err := leases.RecordCredentialLease(ctx, req, grant); err != nil {
+			if errors.Is(err, ErrBindingConflict) {
+				return deny, nil
+			}
 			return deny, ErrUnavailable
 		}
 	}

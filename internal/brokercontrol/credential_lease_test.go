@@ -3,6 +3,7 @@ package brokercontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	bc "project/internal/brokercontract"
 	"strings"
@@ -12,17 +13,36 @@ import (
 
 type leaseProtocolRepository struct {
 	*fakeRepository
-	acks int
+	acks      int
+	recordErr error
 }
 
 func (r *leaseProtocolRepository) RecordCredentialLease(context.Context, bc.AuthRequest, bc.Grant) error {
-	return nil
+	return r.recordErr
 }
 func (r *leaseProtocolRepository) CredentialLeasesReady(context.Context) error { return nil }
 func (r *leaseProtocolRepository) AcknowledgeCredentialLease(context.Context, bc.CredentialLeaseAck) error {
 	r.acks++
 	return nil
 }
+
+func TestCredentialLeaseConflictReturnsExplicitDenial(t *testing.T) {
+	repo := &leaseProtocolRepository{fakeRepository: &fakeRepository{}, recordErr: ErrBindingConflict}
+	owner := testOwner(t, repo, nil)
+	req := bc.AuthRequest{BrokerCell: "community", BrokerInstance: "node-1", ConnectionNonce: "nonce", WireClientID: "client"}
+	principal := bc.Principal{Kind: bc.PrincipalDevice, TenantID: "tenant-a", DeviceID: "device-a"}
+	policy := bc.Policy{MaxPayload: 1024, MaxQoS: 1, RetainProfile: bc.RetainedLiveIngress}
+	grant, err := owner.issueGrant(context.Background(), req, principal, policy, "", MappingVersion, nil, nil)
+	if err != nil || grant.Allow || grant.DenyCode != "not_authorized" {
+		t.Fatalf("credential conflict did not return an explicit denial: %+v, %v", grant, err)
+	}
+	repo.recordErr = errors.New("database unavailable")
+	grant, err = owner.issueGrant(context.Background(), req, principal, policy, "", MappingVersion, nil, nil)
+	if !errors.Is(err, ErrUnavailable) || grant.Allow {
+		t.Fatalf("database failure was not reported as unavailable: %+v, %v", grant, err)
+	}
+}
+
 func TestCredentialLeaseEndpointsRequireInstalledBrokerIdentity(t *testing.T) {
 	repo := &leaseProtocolRepository{fakeRepository: &fakeRepository{}}
 	owner, err := NewOwner(repo, Config{Tokens: []TokenBinding{{Token: testToken(), BrokerCell: "community", BrokerInstance: "node-1"}}})

@@ -168,53 +168,85 @@ func (d *Driver) Begin(ptr uintptr, wireID, user, password, peer string, protoco
 	s := &session{id: d.sequence, pointer: ptr, cancel: cancel, request: bc.AuthRequest{RequestID: nonce(), Provider: "mosquitto", BrokerCell: d.cfg.Cell, BrokerInstance: d.cfg.Instance, ConnectionNonce: nonce(), WireClientID: wireID, Username: user, Password: password, Peer: peer, Protocol: protocol}}
 	d.sessions[ptr] = s
 	d.pending[wireID] = s
-	go d.authenticate(ctx, s, false)
+	go d.authenticate(ctx, s, s.request, false)
 	return true
 }
-func (d *Driver) authenticate(ctx context.Context, s *session, refresh bool) {
-	body, err := json.Marshal(s.request)
+
+var errOwnerTemporarilyUnavailable = errors.New("owner authentication temporarily unavailable")
+
+func (d *Driver) requestGrant(ctx context.Context, request bc.AuthRequest) (bc.Grant, error) {
 	var grant bc.Grant
-	if err == nil {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, "POST", strings.TrimRight(d.cfg.OwnerURL, "/")+"/v1/authenticate", bytes.NewReader(body))
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+d.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			var resp *http.Response
-			resp, err = d.http.Do(req)
-			if err == nil {
-				defer resp.Body.Close()
-				if resp.StatusCode != 200 {
-					err = errors.New("owner rejected authentication")
-				} else {
-					raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-					if readErr != nil || len(raw) > 1<<20 || bc.ValidateUniqueJSON(raw) != nil {
-						err = errors.New("invalid authentication response")
-					} else {
-						dec := json.NewDecoder(bytes.NewReader(raw))
-						dec.DisallowUnknownFields()
-						err = dec.Decode(&grant)
-						if err == nil {
-							var extra any
-							if dec.Decode(&extra) != io.EOF {
-								err = errors.New("invalid authentication response")
-							}
-						}
-					}
-				}
-			}
-		}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return grant, err
 	}
-	if err == nil && bc.ValidateGrant(grant) != nil {
-		err = errors.New("invalid grant policy")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(d.cfg.OwnerURL, "/")+"/v1/authenticate", bytes.NewReader(body))
+	if err != nil {
+		return grant, err
 	}
-	if err == nil && (!grant.Allow || grant.Principal.TenantID == "" || grant.Principal.DeviceID == "" || grant.ConnectionID == "" || grant.RouteEpoch == 0 || grant.PolicyVersion == "" || grant.MappingVersion == "" || time.Until(grant.ExpiresAt) <= 0 || time.Until(grant.ExpiresAt) > 300*time.Second) {
-		err = errors.New("invalid or denied grant")
+	req.Header.Set("Authorization", "Bearer "+d.cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := d.http.Do(req)
+	if err != nil {
+		return grant, ownerTransportError(err)
 	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return grant, errOwnerTemporarilyUnavailable
+	default:
+		return grant, errors.New("owner rejected authentication")
+	}
+
+	const maxResponseBytes = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return grant, ownerTransportError(err)
+	}
+	if len(raw) > maxResponseBytes || bc.ValidateUniqueJSON(raw) != nil {
+		return grant, errors.New("invalid authentication response")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&grant); err != nil {
+		return grant, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return grant, errors.New("invalid authentication response")
+	}
+	if err := bc.ValidateGrant(grant); err != nil {
+		return grant, err
+	}
+	if remaining := time.Until(grant.ExpiresAt); !grant.Allow || grant.ConnectionID == "" || remaining <= 0 || remaining > 300*time.Second {
+		return grant, errors.New("invalid or denied grant")
+	}
+	return grant, nil
+}
+
+func ownerTransportError(err error) error {
+	var timeout net.Error
+	var network *net.OpError
+	if (errors.As(err, &timeout) && timeout.Timeout()) || errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errOwnerTemporarilyUnavailable
+	}
+	return err
+}
+
+func (d *Driver) authenticate(ctx context.Context, s *session, request bc.AuthRequest, refresh bool) {
+	grant, err := d.requestGrant(ctx, request)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.activeAuth--
 	if d.sessions[s.pointer] != s || s.closed || ctx.Err() != nil {
+		return
+	}
+	s.refreshing = false
+	s.ready = true
+	s.refreshAt = time.Now().Add(5 * time.Second)
+	// An unavailable Owner has not made a new authorization decision.
+	// Keep the existing grant and its deadline; snapshot still enforces expiry and fences.
+	if refresh && errors.Is(err, errOwnerTemporarilyUnavailable) {
 		return
 	}
 	if err == nil && !d.runtimeGrantAllowedLocked(grant) {
@@ -224,9 +256,6 @@ func (d *Driver) authenticate(ctx context.Context, s *session, refresh bool) {
 		err = errors.New("grant identity changed")
 	}
 	s.result = err
-	s.refreshing = false
-	s.ready = true
-	s.refreshAt = time.Now().Add(5 * time.Second)
 	if err == nil {
 		s.grant = grant
 	} else if refresh {
@@ -297,8 +326,7 @@ func (d *Driver) IsClosed(ptr uintptr) bool {
 	return s != nil && s.closed
 }
 
-// Tick refreshes a bounded subset asynchronously. ACL checks continue to enforce
-// the existing lease; refresh failures immediately revoke it, including delivery.
+// Tick refreshes a bounded subset of sessions asynchronously.
 func (d *Driver) Tick() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -328,7 +356,7 @@ func (d *Driver) Tick() {
 			s.refreshing = true
 			d.activeAuth++
 			n++
-			go d.authenticate(d.ctx, s, true)
+			go d.authenticate(d.ctx, s, s.request, true)
 		}
 	}
 }
