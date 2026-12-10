@@ -1,5 +1,10 @@
 package model
 
+type AttributeSetLogEntry struct {
+	AttributeSetLog
+	DeliveryState string `gorm:"column:delivery_state" json:"delivery_state,omitempty"`
+}
+
 type GetAttributeSetLogsListByPageReq struct {
 	PageReq
 	DeviceId      string  `json:"device_id" form:"device_id" validate:"required,max=36"`               // 设备ID

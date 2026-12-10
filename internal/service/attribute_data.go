@@ -89,7 +89,7 @@ func (*AttributeData) DeleteAttributeDataAuthorized(ctx context.Context, id stri
 }
 
 func (*AttributeData) GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq) (interface{}, error) {
-	count, data, err := dal.GetAttributeSetLogsDataListByPage(req)
+	count, data, err := dal.GetAttributeSetLogsDataListByPage(req, isIngressV1Commands())
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"project/pkg/constant"
+	"project/pkg/global"
 	"strconv"
 
 	model "project/internal/model"
@@ -12,39 +13,45 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq) (int64, []*model.AttributeSetLog, error) {
-
+func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq, durable bool) (int64, []*model.AttributeSetLogEntry, error) {
 	var count int64
-	q := query.AttributeSetLog
-	u := query.User
-	queryBuilder := q.WithContext(context.Background())
-	queryBuilder = queryBuilder.Where(q.DeviceID.Eq(req.DeviceId))
+	var list []*model.AttributeSetLogEntry
+	status, errorMessage, deliveryState := "a.status", "a.error_message", "''"
+	queryBuilder := global.DB.Table("attribute_set_logs AS a").Where("a.device_id = ?", req.DeviceId)
+	if durable {
+		// Legacy message IDs can be short strings. Cast only UUIDs and preserve the queue primary-key lookup.
+		queryBuilder = queryBuilder.Joins(`LEFT JOIN broker_command_requests AS c
+			ON c.id = CASE WHEN a.message_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+				THEN a.message_id::uuid END AND c.device_id = a.device_id
+			AND c.intent IN ('control.attribute', 'expected.attribute')`)
+		status = `CASE c.state
+			WHEN 'accepted' THEN '0' WHEN 'dispatching' THEN '0'
+			WHEN 'broker_acknowledged' THEN '1'
+			WHEN 'device_reported_success' THEN '3' WHEN 'device_reported_failure' THEN '4'
+			WHEN 'expired' THEN '2' WHEN 'failed' THEN '2' WHEN 'fenced' THEN '2' WHEN 'unknown' THEN '2'
+			ELSE a.status END`
+		errorMessage = "COALESCE(NULLIF(c.last_error, ''), a.error_message)"
+		deliveryState = `CASE WHEN c.state = 'failed' AND c.last_error = 'device acknowledgement timed out'
+			THEN 'acknowledgement_timeout' ELSE COALESCE(c.state, '') END`
+	}
 	if req.Status != nil {
-		queryBuilder = queryBuilder.Where(q.Status.Eq(*req.Status))
+		queryBuilder = queryBuilder.Where("("+status+") = ?", *req.Status)
 	}
 	if req.OperationType != nil {
-		queryBuilder = queryBuilder.Where(q.OperationType.Eq(*req.OperationType))
+		queryBuilder = queryBuilder.Where("a.operation_type = ?", *req.OperationType)
 	}
-	count, err := queryBuilder.Count()
-	if err != nil {
-		logrus.Error(err)
+	if err := queryBuilder.Count(&count).Error; err != nil {
 		return count, nil, err
 	}
 
 	if req.Page != 0 && req.PageSize != 0 {
-		queryBuilder = queryBuilder.Limit(req.PageSize)
-		queryBuilder = queryBuilder.Offset((req.Page - 1) * req.PageSize)
+		queryBuilder = queryBuilder.Limit(req.PageSize).Offset((req.Page - 1) * req.PageSize)
 	}
-	queryBuilder = queryBuilder.Order(q.CreatedAt.Desc())
-	queryBuilder = queryBuilder.LeftJoin(u, u.ID.EqCol(q.UserID))
-	list, err := queryBuilder.Select(q.ALL, u.Name.As("username")).Find()
-	if err != nil {
-		logrus.Error(err)
-		return count, list, err
-	}
-
-	return count, list, nil
-
+	err := queryBuilder.Order("a.created_at DESC, a.id DESC").Select(
+		"a.id, a.device_id, a.operation_type, a.message_id, a.data, a.rsp_data, a.created_at, a.user_id, a.description, " +
+			status + " AS status, " + errorMessage + " AS error_message, " + deliveryState + " AS delivery_state",
+	).Find(&list).Error
+	return count, list, err
 }
 
 type AttributeSetLogsQuery struct {
