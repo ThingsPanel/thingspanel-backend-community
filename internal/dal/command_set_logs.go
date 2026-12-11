@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"project/pkg/constant"
+	"project/pkg/global"
 	"strconv"
 	"time"
 
@@ -166,22 +167,33 @@ func GetCommandSetLogByMessageIDOnly(ctx context.Context, messageID string) (*mo
 }
 
 // GetCommandSetLogsByPage 分页查询命令下发日志
-func GetCommandSetLogsByPage(req *model.GetCommandSetLogsListByPageReq) ([]*model.CommandSetLog, int64, error) {
-	q := query.CommandSetLog.Order(query.CommandSetLog.CreatedAt.Desc())
+func GetCommandSetLogsByPage(req *model.GetCommandSetLogsListByPageReq, durable bool) ([]*model.CommandSetLogEntry, int64, error) {
+	q, status, errorMessage, deliveryState := downlinkLogState(
+		global.DB.Table("command_set_logs AS a"),
+		durable, []string{"device.command", "device.command.plan", "expected.command", "automation.command", "native_automation.command"},
+	)
 
 	// 设备ID过滤（字段名是 DeviceId，不是 DeviceID）
 	if req.DeviceId != "" {
-		q = q.Where(query.CommandSetLog.DeviceID.Eq(req.DeviceId))
+		q = q.Where("a.device_id = ?", req.DeviceId)
 	}
 
 	// 状态过滤
 	if req.Status != nil && *req.Status != "" {
-		q = q.Where(query.CommandSetLog.Status.Eq(*req.Status))
+		q = q.Where("("+status+") = ?", *req.Status)
 	}
 
-	// 分页
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	var logs []*model.CommandSetLogEntry
 	offset := (req.Page - 1) * req.PageSize
-	logs, total, err := q.FindByPage(offset, req.PageSize)
+	err := q.Order("a.created_at DESC, a.id DESC").Offset(offset).Limit(req.PageSize).Select(
+		"a.id, a.device_id, a.operation_type, a.message_id, a.data, a.rsp_data, a.created_at, a.user_id, a.description, a.identify, " +
+			status + " AS status, " + errorMessage + " AS error_message, " + deliveryState + " AS delivery_state",
+	).Find(&logs).Error
 
 	return logs, total, err
 }

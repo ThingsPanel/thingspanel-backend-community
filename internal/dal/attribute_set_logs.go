@@ -11,29 +11,37 @@ import (
 	query "project/internal/query"
 
 	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
-func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq, durable bool) (int64, []*model.AttributeSetLogEntry, error) {
-	var count int64
-	var list []*model.AttributeSetLogEntry
-	status, errorMessage, deliveryState := "a.status", "a.error_message", "''"
-	queryBuilder := global.DB.Table("attribute_set_logs AS a").Where("a.device_id = ?", req.DeviceId)
-	if durable {
-		// Legacy message IDs can be short strings. Cast only UUIDs and preserve the queue primary-key lookup.
-		queryBuilder = queryBuilder.Joins(`LEFT JOIN broker_command_requests AS c
+func downlinkLogState(db *gorm.DB, durable bool, intents []string) (query *gorm.DB, status, errorMessage, deliveryState string) {
+	if !durable {
+		return db, "a.status", "a.error_message", "''"
+	}
+	// Legacy message IDs can be short strings. Cast only UUIDs and preserve the queue primary-key lookup.
+	query = db.Joins(`LEFT JOIN broker_command_requests AS c
 			ON c.id = CASE WHEN a.message_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 				THEN a.message_id::uuid END AND c.device_id = a.device_id
-			AND c.intent IN ('control.attribute', 'expected.attribute')`)
-		status = `CASE c.state
+			AND c.intent IN ?`, intents)
+	status = `CASE c.state
 			WHEN 'accepted' THEN '0' WHEN 'dispatching' THEN '0'
 			WHEN 'broker_acknowledged' THEN '1'
 			WHEN 'device_reported_success' THEN '3' WHEN 'device_reported_failure' THEN '4'
 			WHEN 'expired' THEN '2' WHEN 'failed' THEN '2' WHEN 'fenced' THEN '2' WHEN 'unknown' THEN '2'
 			ELSE a.status END`
-		errorMessage = "COALESCE(NULLIF(c.last_error, ''), a.error_message)"
-		deliveryState = `CASE WHEN c.state = 'failed' AND c.last_error = 'device acknowledgement timed out'
+	errorMessage = "COALESCE(NULLIF(c.last_error, ''), a.error_message)"
+	deliveryState = `CASE WHEN c.state = 'failed' AND c.last_error = 'device acknowledgement timed out'
 			THEN 'acknowledgement_timeout' ELSE COALESCE(c.state, '') END`
-	}
+	return query, status, errorMessage, deliveryState
+}
+
+func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq, durable bool) (int64, []*model.AttributeSetLogEntry, error) {
+	var count int64
+	var list []*model.AttributeSetLogEntry
+	queryBuilder, status, errorMessage, deliveryState := downlinkLogState(
+		global.DB.Table("attribute_set_logs AS a").Where("a.device_id = ?", req.DeviceId),
+		durable, []string{"control.attribute", "expected.attribute"},
+	)
 	if req.Status != nil {
 		queryBuilder = queryBuilder.Where("("+status+") = ?", *req.Status)
 	}

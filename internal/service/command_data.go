@@ -584,7 +584,7 @@ func buildNestedSubGatewayDataForCommand(gateway *model.Device, subDeviceAddr st
 // GetCommandSetLogsDataListByPage 获取命令下发日志（分页）
 func (c *CommandData) GetCommandSetLogsDataListByPage(req model.GetCommandSetLogsListByPageReq) (map[string]interface{}, error) {
 	// 查询日志列表
-	logs, total, err := dal.GetCommandSetLogsByPage(&req)
+	logs, total, err := dal.GetCommandSetLogsByPage(&req, isIngressV1Commands())
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),

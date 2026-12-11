@@ -2,6 +2,11 @@ package model
 
 import "time"
 
+type CommandSetLogEntry struct {
+	CommandSetLog
+	DeliveryState string `gorm:"column:delivery_state" json:"delivery_state,omitempty"`
+}
+
 type GetCommandSetLogsListByPageReq struct {
 	PageReq
 	DeviceId      string  `json:"device_id" form:"device_id" validate:"required,max=36"`               // 设备ID
