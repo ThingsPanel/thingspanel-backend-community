@@ -58,9 +58,10 @@ type pluginStatus struct {
 	disconnectPending bool
 }
 type Completion struct {
-	ID      string
-	Pointer uintptr
-	Allow   bool
+	ID        string
+	Pointer   uintptr
+	Allow     bool
+	Temporary bool
 }
 type Driver struct {
 	mu                             sync.Mutex
@@ -281,7 +282,7 @@ func (d *Driver) Poll() *Completion {
 			s.cancel()
 			delete(d.sessions, s.pointer)
 		}
-		return &Completion{ID: id, Pointer: s.pointer, Allow: ok}
+		return &Completion{ID: id, Pointer: s.pointer, Allow: ok, Temporary: errors.Is(s.result, errOwnerTemporarilyUnavailable)}
 	}
 	return nil
 }

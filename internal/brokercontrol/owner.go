@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -303,6 +305,12 @@ func uniqueSorted(values []string) []string {
 	return out
 }
 
+type authTimingKey struct{}
+
+type authTiming struct {
+	credential, mapping, binding, clientID, lease time.Duration
+}
+
 func (o *Owner) Authenticate(ctx context.Context, req brokercontract.AuthRequest) (brokercontract.Grant, error) {
 	deny := brokercontract.Grant{Allow: false, DenyCode: "not_authorized"}
 	if brokercontract.ValidateAuthRequest(req) != nil || req.Provider != CommunityProvider || req.ConnectionNonce == "" || !validConfigString(req.Username) || !utf8.ValidString(req.Password) {
@@ -433,7 +441,12 @@ func (o *Owner) Authenticate(ctx context.Context, req brokercontract.AuthRequest
 	if len(credential) > 500 {
 		return deny, nil
 	}
+	timing, _ := ctx.Value(authTimingKey{}).(*authTiming)
+	started := time.Now()
 	devices, err := o.repo.FindCredentialMatches(ctx, string(credential))
+	if timing != nil {
+		timing.credential = time.Since(started)
+	}
 	if err != nil {
 		return deny, ErrUnavailable
 	}
@@ -499,7 +512,11 @@ func (o *Owner) Authenticate(ctx context.Context, req brokercontract.AuthRequest
 	policy := buildDevicePolicy(device, children, kind)
 	snapshot := brokermapper.Standard()
 	if device.DeviceConfigID != nil {
+		started := time.Now()
 		snapshot, err = o.repo.CompileMappingSnapshot(ctx, device.TenantID, *device.DeviceConfigID)
+		if timing != nil {
+			timing.mapping = time.Since(started)
+		}
 		if err != nil {
 			if errors.Is(err, brokermapper.ErrUnsupportedMapping) {
 				deny.DenyCode = "mapping_not_certified"
@@ -561,6 +578,8 @@ func (o *Owner) issueGrant(ctx context.Context, req brokercontract.AuthRequest, 
 	}
 	var binding TransportBinding
 	var err error
+	timing, _ := ctx.Value(authTimingKey{}).(*authTiming)
+	started := time.Now()
 	if len(pluginTargets) > 0 {
 		target := pluginTargets[0]
 		binding = TransportBinding{TenantID: target.TenantID, DeviceID: target.DeviceID, BrokerCell: req.BrokerCell, RouteEpoch: target.RouteEpoch, Phase: target.BindingPhase}
@@ -572,6 +591,9 @@ func (o *Owner) issueGrant(ctx context.Context, req brokercontract.AuthRequest, 
 		} else {
 			binding, err = o.repo.ResolveActiveBinding(ctx, p.TenantID, p.DeviceID, req.BrokerCell)
 		}
+	}
+	if timing != nil {
+		timing.binding = time.Since(started)
 	}
 	if err != nil {
 		if errors.Is(err, ErrBindingConflict) {
@@ -610,7 +632,11 @@ func (o *Owner) issueGrant(ctx context.Context, req brokercontract.AuthRequest, 
 		deny.DenyCode = "grant_too_large"
 		return deny, nil
 	}
+	started = time.Now()
 	owned, err := o.repo.ClaimClientID(ctx, req.BrokerCell, req.WireClientID, p.TenantID, p.DeviceID)
+	if timing != nil {
+		timing.clientID = time.Since(started)
+	}
 	if err != nil {
 		return deny, ErrUnavailable
 	}
@@ -627,7 +653,12 @@ func (o *Owner) issueGrant(ctx context.Context, req brokercontract.AuthRequest, 
 		}
 	}
 	if leases, ok := o.repo.(credentialLeaseRepository); ok {
-		if err := leases.RecordCredentialLease(ctx, req, grant); err != nil {
+		started = time.Now()
+		err := leases.RecordCredentialLease(ctx, req, grant)
+		if timing != nil {
+			timing.lease = time.Since(started)
+		}
+		if err != nil {
 			if errors.Is(err, ErrBindingConflict) {
 				return deny, nil
 			}
@@ -667,8 +698,9 @@ func buildDevicePolicy(root DeviceRecord, children []DeviceRecord, kind brokerco
 }
 
 type Handler struct {
-	owner   *Owner
-	maxBody int64
+	nextAuthWarning atomic.Int64
+	owner           *Owner
+	maxBody         int64
 }
 
 func (o *Owner) Handler() http.Handler { return &Handler{owner: o, maxBody: MaxAuthBodyBytes} }
@@ -712,7 +744,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	grant, err := h.owner.Authenticate(r.Context(), req)
+	var timing authTiming
+	started := time.Now()
+	grant, err := h.owner.Authenticate(context.WithValue(r.Context(), authTimingKey{}, &timing), req)
+	elapsed := time.Since(started)
+	if elapsed >= time.Second || err != nil {
+		now := time.Now()
+		next := h.nextAuthWarning.Load()
+		if now.UnixNano() >= next && h.nextAuthWarning.CompareAndSwap(next, now.Add(5*time.Second).UnixNano()) {
+			slog.Warn("MQTT owner authentication slow or unavailable",
+				"allowed", grant.Allow, "unavailable", err != nil, "elapsed", elapsed,
+				"credential_lookup", timing.credential, "mapping", timing.mapping,
+				"route_binding", timing.binding, "client_id_binding", timing.clientID, "credential_lease", timing.lease)
+		}
+	}
 	if err != nil {
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return

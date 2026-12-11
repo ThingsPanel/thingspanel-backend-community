@@ -43,40 +43,6 @@ func (r *GormRepository) RecordCredentialLease(ctx context.Context, req bc.AuthR
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 72311031))", grant.Principal.DeviceID).Error; err != nil {
 			return err
 		}
-		var registered struct {
-			TenantID      string
-			VoucherSHA256 string `gorm:"column:voucher_sha256"`
-			Active        bool
-		}
-		err := tx.Table("native_runtime_registrations").Where("device_id=?", grant.Principal.DeviceID).Take(&registered).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// Freeze configuration changes across cached grants. The same device lock
-		// serializes this check with the owner projection transaction.
-		var config struct {
-			Pending        bool
-			DeviceConfigID string
-		}
-		configErr := tx.Table("native_runtime_configurations").Where("device_id=?", grant.Principal.DeviceID).Take(&config).Error
-		if configErr != nil && !errors.Is(configErr, gorm.ErrRecordNotFound) {
-			return configErr
-		}
-		if configErr == nil {
-			if config.Pending {
-				return ErrBindingConflict
-			}
-			snapshot, err := brokermapper.NewRepository(tx).CompileForDeviceConfig(ctx, registered.TenantID, config.DeviceConfigID)
-			if err != nil {
-				return err
-			}
-			if grant.MappingVersion != snapshot.Version {
-				return ErrBindingConflict
-			}
-		}
 		var password *string
 		if req.Password != "" {
 			password = &req.Password
@@ -85,14 +51,43 @@ func (r *GormRepository) RecordCredentialLease(ctx context.Context, req bc.AuthR
 			Username string  `json:"username"`
 			Password *string `json:"password,omitempty"`
 		}{req.Username, password})
-		// Compare JSON semantically; username/password vouchers may have different key order.
-		var current string
-		if err := tx.Table("devices").Select("voucher").Where("id=? AND tenant_id=? AND is_enabled='enabled' AND broker_safe_voucher_v1(voucher)=?::jsonb", grant.Principal.DeviceID, grant.Principal.TenantID, string(raw)).Scan(&current).Error; err != nil {
+		var registered struct {
+			TenantID       string
+			VoucherSHA256  string `gorm:"column:voucher_sha256"`
+			Active         bool
+			HasConfig      bool
+			Pending        bool
+			DeviceConfigID string
+			Voucher        string
+		}
+		// Read current credentials and configuration while holding the device lock.
+		err := tx.Table("native_runtime_registrations AS r").
+			Select(`r.tenant_id, r.voucher_sha256, r.active, c.device_id IS NOT NULL AS has_config,
+				COALESCE(c.pending, false) AS pending, COALESCE(c.device_config_id, '') AS device_config_id,
+				COALESCE(d.voucher, '') AS voucher`).
+			Joins("LEFT JOIN native_runtime_configurations AS c ON c.device_id = r.device_id").
+			Joins(`LEFT JOIN devices AS d ON d.id = r.device_id AND d.tenant_id = r.tenant_id
+				AND d.is_enabled = 'enabled' AND broker_safe_voucher_v1(d.voucher) = ?::jsonb`, string(raw)).
+			Where("r.device_id = ?", grant.Principal.DeviceID).Take(&registered).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256([]byte(current))
-		if current == "" || !registered.Active || registered.TenantID != grant.Principal.TenantID || hex.EncodeToString(sum[:]) != registered.VoucherSHA256 {
+		sum := sha256.Sum256([]byte(registered.Voucher))
+		if registered.Voucher == "" || !registered.Active || registered.TenantID != grant.Principal.TenantID ||
+			hex.EncodeToString(sum[:]) != registered.VoucherSHA256 || registered.Pending {
 			return ErrBindingConflict
+		}
+		if registered.HasConfig {
+			version, err := brokermapper.NewRepository(tx).CurrentDeviceConfigVersion(ctx, registered.TenantID, registered.DeviceConfigID)
+			if err != nil {
+				return err
+			}
+			if grant.MappingVersion != version {
+				return ErrBindingConflict
+			}
 		}
 		if err := tx.Exec("DELETE FROM native_runtime_credential_leases WHERE device_id=? AND expires_at<=now()", grant.Principal.DeviceID).Error; err != nil {
 			return err

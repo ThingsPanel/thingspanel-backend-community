@@ -22,6 +22,9 @@ import (
 
 var runtimeDriver *driver.Driver
 
+// Authentication completions are polled only on the broker main thread.
+var nextOwnerUnavailableLog time.Time
+
 //export TPStart
 func TPStart() C.int {
 	token, err := os.ReadFile(os.Getenv("TP_BROKER_TOKEN_FILE"))
@@ -62,6 +65,12 @@ func TPPoll(allow *C.int) *C.char {
 	*allow = 0
 	if r.Allow {
 		*allow = 1
+	}
+	if r.Temporary {
+		if now := time.Now(); !now.Before(nextOwnerUnavailableLog) {
+			fmt.Fprintln(os.Stderr, "ThingsPanel plugin: MQTT connection rejected because broker owner authentication was temporarily unavailable")
+			nextOwnerUnavailableLog = now.Add(5 * time.Second)
+		}
 	}
 	return C.CString(r.ID)
 }

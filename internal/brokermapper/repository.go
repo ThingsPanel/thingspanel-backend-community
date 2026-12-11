@@ -44,6 +44,38 @@ func NewRepository(db *gorm.DB) *Repository {
 // CompileForDeviceConfig freezes all enabled rows after tenant-scoped ownership
 // verification. Any unsupported row rejects the complete snapshot.
 func (r *Repository) CompileForDeviceConfig(ctx context.Context, tenantID, deviceConfigID string) (*Snapshot, error) {
+	snapshot, err := r.compileDeviceConfig(ctx, tenantID, deviceConfigID)
+	if err != nil || snapshot.Version == "standard-v1" {
+		return snapshot, err
+	}
+	stored, err := r.Load(ctx, snapshot.Version)
+	if !errors.Is(err, ErrSnapshotNotFound) {
+		return stored, err
+	}
+	body, err := json.Marshal(snapshot.rules)
+	if err != nil {
+		return nil, err
+	}
+	err = r.DB.Session(&gorm.Session{Logger: logger.Discard}).WithContext(ctx).
+		Exec(`INSERT INTO broker_mapping_snapshots (version, rules, created_at)
+		VALUES (?, ?::jsonb, now()) ON CONFLICT (version) DO NOTHING`, snapshot.Version, string(body)).Error
+	if err != nil {
+		return nil, err
+	}
+	// A concurrent insert may have won; validate the stored snapshot before using it.
+	return r.Load(ctx, snapshot.Version)
+}
+
+// CurrentDeviceConfigVersion checks live rules without writing a new snapshot.
+func (r *Repository) CurrentDeviceConfigVersion(ctx context.Context, tenantID, deviceConfigID string) (string, error) {
+	snapshot, err := r.compileDeviceConfig(ctx, tenantID, deviceConfigID)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.Version, nil
+}
+
+func (r *Repository) compileDeviceConfig(ctx context.Context, tenantID, deviceConfigID string) (*Snapshot, error) {
 	if r == nil || r.DB == nil || tenantID == "" || deviceConfigID == "" {
 		return nil, errors.New("broker mapper: invalid snapshot scope")
 	}
@@ -80,18 +112,7 @@ func (r *Repository) CompileForDeviceConfig(ctx context.Context, tenantID, devic
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnsupportedMapping, err)
 	}
-	body, err := json.Marshal(snapshot.rules)
-	if err != nil {
-		return nil, err
-	}
-	err = db.Exec(`INSERT INTO broker_mapping_snapshots (version, rules, created_at)
-		VALUES (?, ?::jsonb, now()) ON CONFLICT (version) DO NOTHING`, snapshot.Version, string(body)).Error
-	if err != nil {
-		return nil, err
-	}
-	// Read back even after ON CONFLICT: the persisted bytes must hash to the
-	// requested version before an owner can grant that version to a client.
-	return r.Load(ctx, snapshot.Version)
+	return snapshot, nil
 }
 
 // Load retrieves an already persisted immutable snapshot by its stable version.

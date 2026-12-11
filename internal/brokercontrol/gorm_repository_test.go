@@ -28,11 +28,20 @@ func openSQLiteRepository(t *testing.T) (*gorm.DB, *GormRepository) {
 }
 
 func TestGormPersistenceClientIDBindingAndPhase(t *testing.T) {
-	_, repo := openSQLiteRepository(t)
+	db, repo := openSQLiteRepository(t)
 	ctx := context.Background()
 	owned, err := repo.ClaimClientID(ctx, "community", "wire-1", "tenant-1", "device-1")
 	if err != nil || !owned {
 		t.Fatalf("first client claim: %v %v", owned, err)
+	}
+	binding, err := repo.ResolveActiveBinding(ctx, "tenant-1", "device-1", "community")
+	if err != nil || binding.RouteEpoch != 1 || binding.Phase != "active" {
+		t.Fatalf("new default binding: %#v %v", binding, err)
+	}
+	if err := db.Callback().Create().Before("gorm:create").Register("test:reject_existing_binding_write", func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("existing binding should not enter the create path"))
+	}); err != nil {
+		t.Fatal(err)
 	}
 	owned, err = repo.ClaimClientID(ctx, "community", "wire-1", "tenant-1", "device-1")
 	if err != nil || !owned {
@@ -42,9 +51,9 @@ func TestGormPersistenceClientIDBindingAndPhase(t *testing.T) {
 	if err != nil || owned {
 		t.Fatalf("client ID theft: %v %v", owned, err)
 	}
-	binding, err := repo.ResolveActiveBinding(ctx, "tenant-1", "device-1", "community")
+	binding, err = repo.ResolveActiveBinding(ctx, "tenant-1", "device-1", "community")
 	if err != nil || binding.RouteEpoch != 1 || binding.Phase != "active" {
-		t.Fatalf("new default binding: %#v %v", binding, err)
+		t.Fatalf("existing binding read: %#v %v", binding, err)
 	}
 	_, err = repo.ResolveActiveBinding(ctx, "tenant-1", "device-1", "other-cell")
 	if !errors.Is(err, ErrBindingConflict) {
@@ -56,5 +65,14 @@ func TestGormPersistenceClientIDBindingAndPhase(t *testing.T) {
 	_, err = repo.ResolveActiveBinding(ctx, "tenant-1", "device-1", "community")
 	if !errors.Is(err, ErrBindingConflict) {
 		t.Fatalf("draining binding renewed: %v", err)
+	}
+	if err := repo.DB.Model(&TransportBinding{}).Where("tenant_id=? AND device_id=?", "tenant-1", "device-1").Update("phase", "connecting").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReadActiveBinding(ctx, "tenant-1", "device-1", "community"); !errors.Is(err, ErrBindingConflict) {
+		t.Fatalf("connecting binding admitted for active delivery: %v", err)
+	}
+	if got, err := repo.ResolveAdmissionBinding(ctx, "tenant-1", "device-1", "community"); err != nil || got.Phase != "connecting" {
+		t.Fatalf("connecting binding denied for admission: %#v %v", got, err)
 	}
 }

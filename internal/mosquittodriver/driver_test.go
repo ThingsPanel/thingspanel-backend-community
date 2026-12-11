@@ -115,6 +115,8 @@ func TestOwnerFaultsDeny(t *testing.T) {
 		handler http.HandlerFunc
 	}{
 		{"500", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }},
+		{"503", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }},
+		{"denied", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }},
 		{"invalid", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }},
 		{"trailing", func(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(testGrant())
@@ -133,8 +135,8 @@ func TestOwnerFaultsDeny(t *testing.T) {
 			if !d.Begin(1, "a", "u", "p", "peer", 4) {
 				t.Fatal("begin")
 			}
-			if poll(t, d).Allow {
-				t.Fatal("fault allowed")
+			if got := poll(t, d); got.Allow || got.Temporary != (tc.name == "503" || tc.name == "timeout") {
+				t.Fatalf("incorrect auth completion: %+v", got)
 			}
 			if d.Authorize(1, 2, "devices/telemetry", 1, 1, false) {
 				t.Fatal("fault retained grant")

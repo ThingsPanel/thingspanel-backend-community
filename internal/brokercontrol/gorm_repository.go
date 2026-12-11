@@ -94,8 +94,19 @@ func (r *GormRepository) CompileMappingSnapshot(ctx context.Context, tenantID, d
 }
 
 func (r *GormRepository) ClaimClientID(ctx context.Context, cell, wireID, tenantID, deviceID string) (bool, error) {
+	db := r.quietDB(ctx)
+	var current ClientIDBinding
+	lookup := db.Where("broker_cell = ? AND wire_client_id = ?", cell, wireID)
+	err := lookup.Take(&current).Error
+	if err == nil {
+		return current.TenantID == tenantID && current.DeviceID == deviceID, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
+	}
+
 	var sameOwner bool
-	err := r.quietDB(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		row := ClientIDBinding{BrokerCell: cell, WireClientID: wireID, TenantID: tenantID, DeviceID: deviceID, CreatedAt: time.Now().UTC()}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "broker_cell"}, {Name: "wire_client_id"}}, DoNothing: true}).Create(&row).Error; err != nil {
 			return err
@@ -121,19 +132,19 @@ func (r *GormRepository) ResolveAdmissionBinding(ctx context.Context, tenantID, 
 }
 
 func (r *GormRepository) resolveBinding(ctx context.Context, tenantID, deviceID, requestedCell string, connecting bool) (TransportBinding, error) {
-	var binding TransportBinding
-	err := r.quietDB(ctx).Transaction(func(tx *gorm.DB) error {
+	db := r.quietDB(ctx)
+	binding, err := loadBinding(db, tenantID, deviceID, requestedCell, connecting)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return binding, err
+	}
+
+	err = db.Transaction(func(tx *gorm.DB) error {
 		row := TransportBinding{TenantID: tenantID, DeviceID: deviceID, BrokerCell: requestedCell, RouteEpoch: 1, Phase: "active", UpdatedAt: time.Now().UTC()}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "device_id"}}, DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND device_id = ?", tenantID, deviceID).Take(&binding).Error; err != nil {
-			return err
-		}
-		if binding.BrokerCell != requestedCell || (binding.Phase != "active" && !(connecting && binding.Phase == "connecting")) || binding.RouteEpoch == 0 {
-			return ErrBindingConflict
-		}
-		return nil
+		binding, err = loadBinding(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID, deviceID, requestedCell, connecting)
+		return err
 	})
 	if err != nil {
 		return TransportBinding{}, err
@@ -145,15 +156,20 @@ func (r *GormRepository) resolveBinding(ctx context.Context, tenantID, deviceID,
 // dispatch lock or creating a route. Command dispatch still serializes publish
 // with route changes, and delivery retains epoch/cell/runtime fencing checks.
 func (r *GormRepository) ReadActiveBinding(ctx context.Context, tenantID, deviceID, requestedCell string) (TransportBinding, error) {
-	var binding TransportBinding
-	err := r.quietDB(ctx).Where("tenant_id = ? AND device_id = ?", tenantID, deviceID).Take(&binding).Error
+	binding, err := loadBinding(r.quietDB(ctx), tenantID, deviceID, requestedCell, false)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return TransportBinding{}, ErrBindingConflict
 	}
+	return binding, err
+}
+
+func loadBinding(db *gorm.DB, tenantID, deviceID, requestedCell string, connecting bool) (TransportBinding, error) {
+	var binding TransportBinding
+	err := db.Where("tenant_id = ? AND device_id = ?", tenantID, deviceID).Take(&binding).Error
 	if err != nil {
 		return TransportBinding{}, err
 	}
-	if binding.BrokerCell != requestedCell || binding.Phase != "active" || binding.RouteEpoch == 0 {
+	if binding.BrokerCell != requestedCell || (binding.Phase != "active" && !(connecting && binding.Phase == "connecting")) || binding.RouteEpoch == 0 {
 		return TransportBinding{}, ErrBindingConflict
 	}
 	return binding, nil
