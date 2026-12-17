@@ -124,7 +124,7 @@ type nativeSchemaConstraint struct {
 	Validated      bool   `gorm:"column:validated"`
 }
 
-func verifyNativeConstraint(tx *gorm.DB, tableName, constraintName, expectedDefinition, expectedType string) error {
+func verifyNativeConstraint(tx *gorm.DB, tableName, constraintName, expectedDefinition, expectedType string, equivalents ...string) error {
 	var constraint nativeSchemaConstraint
 	result := tx.Raw(`SELECT c.contype::text AS constraint_type, pg_get_constraintdef(c.oid) AS definition, c.convalidated AS validated
 		FROM pg_constraint c
@@ -137,7 +137,12 @@ func verifyNativeConstraint(tx *gorm.DB, tableName, constraintName, expectedDefi
 	if result.RowsAffected != 1 {
 		return fmt.Errorf("required schema constraint public.%s.%s is missing", tableName, constraintName)
 	}
-	if constraint.ConstraintType != expectedType || !constraint.Validated || normalizeSchemaExpression(constraint.Definition) != normalizeSchemaExpression(expectedDefinition) {
+	actual := normalizeSchemaExpression(constraint.Definition)
+	matches := actual == normalizeSchemaExpression(expectedDefinition)
+	for _, equivalent := range equivalents {
+		matches = matches || actual == normalizeSchemaExpression(equivalent)
+	}
+	if constraint.ConstraintType != expectedType || !constraint.Validated || !matches {
 		return fmt.Errorf("schema constraint public.%s.%s does not match the native binding contract", tableName, constraintName)
 	}
 	return nil

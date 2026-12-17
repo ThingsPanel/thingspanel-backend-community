@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"encore.app/internal/authcore"
 	"encore.app/internal/authz"
 	"encore.app/l1-access/authn"
 	"encore.dev/beta/errs"
@@ -63,8 +64,12 @@ func (s *Service) Shutdown(force context.Context) {
 // principal returns the authenticated caller. Tenant identity always comes from
 // the verified token, never from the request body.
 func principal() (*authn.Data, error) {
-	data := authn.CurrentData()
-	if data == nil || data.UserID == "" || data.TenantID == "" {
+	return checkPrincipal(authn.CurrentData(), false)
+}
+
+func checkPrincipal(data *authn.Data, catalog bool) (*authn.Data, error) {
+	global := catalog && data != nil && len(data.Roles) == 1 && (data.Roles[0] == "SYS_ADMIN" || data.Roles[0] == "platform_admin")
+	if data == nil || data.UserID == "" || (data.TenantID == "" && !global) {
 		return nil, &errs.Error{Code: errs.Unauthenticated, Message: "authentication required"}
 	}
 	return data, nil
@@ -74,7 +79,13 @@ func principal() (*authn.Data, error) {
 // The Community runtime does not pre-authorize northbound actions; it only
 // forwards the caller's token.
 func requireAction(data *authn.Data, action string) error {
-	if !authz.Can(data, "northbound", action) {
+	caller := *data
+	if len(data.Roles) == 1 {
+		if role, err := authcore.Role(data.Roles[0]); err == nil {
+			caller.Roles = []string{role}
+		}
+	}
+	if !authz.Can(&caller, "northbound", action) {
 		return errDenied("role does not allow northbound:" + action)
 	}
 	return nil

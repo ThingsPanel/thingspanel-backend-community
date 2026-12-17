@@ -35,13 +35,12 @@ func verifyDeviceIdentitySchema(tx *gorm.DB) error {
 	if err := verifyNativeConstraint(tx, "device_id_reservations", "device_id_reservations_pkey", "PRIMARY KEY (id)", "p"); err != nil {
 		return err
 	}
-	for name, definition := range map[string]string{
-		"device_id_reservations_state_check":     `CHECK (((state)::text = ANY ((ARRAY['active'::character varying, 'tombstoned'::character varying])::text[])))`,
-		"device_id_reservations_lifecycle_check": `CHECK (((((state)::text = 'active'::text) AND (deleted_at IS NULL)) OR (((state)::text = 'tombstoned'::text) AND (deleted_at IS NOT NULL))))`,
-	} {
-		if err := verifyNativeConstraint(tx, "device_id_reservations", name, definition, "c"); err != nil {
-			return err
-		}
+	// PostgreSQL may cast the array or its individual elements to text.
+	if err := verifyNativeConstraint(tx, "device_id_reservations", "device_id_reservations_state_check", `CHECK (((state)::text = ANY ((ARRAY['active'::character varying, 'tombstoned'::character varying])::text[])))`, "c", `CHECK (((state)::text = ANY (ARRAY[('active'::character varying)::text, ('tombstoned'::character varying)::text])))`); err != nil {
+		return err
+	}
+	if err := verifyNativeConstraint(tx, "device_id_reservations", "device_id_reservations_lifecycle_check", `CHECK (((((state)::text = 'active'::text) AND (deleted_at IS NULL)) OR (((state)::text = 'tombstoned'::text) AND (deleted_at IS NOT NULL))))`, "c"); err != nil {
+		return err
 	}
 	var conflicts int64
 	if err := tx.Raw(`SELECT count(*) FROM devices d LEFT JOIN device_id_reservations r ON r.id=d.id

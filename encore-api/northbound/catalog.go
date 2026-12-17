@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"encore.app/internal/authz"
+	"encore.app/l1-access/authn"
 )
 
 // bootstrapInstallations registers the fixed official plugin set for this
@@ -148,7 +149,7 @@ func toConnectorView(id, version, contractVersion, endpoint, digest, state strin
 //
 //encore:api auth method=GET path=/v1/connectors
 func ListConnectors(ctx context.Context) (*ConnectorListResponse, error) {
-	data, err := principal()
+	data, err := checkPrincipal(authn.CurrentData(), true)
 	if err != nil {
 		return nil, err
 	}

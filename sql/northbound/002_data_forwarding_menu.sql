@@ -14,9 +14,9 @@ INSERT INTO public.sys_ui_elements
      authority, description, created_at, remark, multilingual, route_path)
 VALUES
     ('db86f7c1-1055-4d63-bff8-ae868a1121a8',
-     'db86f7c1-1055-4d63-bff8-ae868a1121a8',
+     '0',
      'data-forwarding', 1, 23,
-     '/data-forwarding', 'mdi:transit-connection-variant', 'self',
+     '/data-forwarding', 'mdi:transit-connection-variant', '0',
      '["SYS_ADMIN","TENANT_ADMIN"]'::json,
      '数据转发', now(), '', 'route.data-forwarding', 'layout.base')
 ON CONFLICT (id) DO UPDATE SET
