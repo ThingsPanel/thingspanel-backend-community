@@ -158,6 +158,9 @@ func WithLockedSourceRoute(ctx context.Context, key SourceRouteKey, fn func(*gor
 
 func SaveAlarmInfoWithSource(ctx context.Context, alarm *model.AlarmInfo, key SourceRouteKey, buildOutbox func(SourceRouteSnapshot) (*SourceOutboxRecord, error)) (SourceRouteSnapshot, error) {
 	return WithLockedSourceRoute(ctx, key, func(tx *gorm.DB, route SourceRouteSnapshot) error {
+		if route.Engine == "encore" && alarm.Remark == nil {
+			setAlarmRemark(alarm, "notification_explicit")
+		}
 		if err := tx.Create(alarm).Error; err != nil {
 			return err
 		}
@@ -179,6 +182,9 @@ func SaveAlarmInfoWithSource(ctx context.Context, alarm *model.AlarmInfo, key So
 
 func SaveAlarmHistoryWithSource(ctx context.Context, alarm *model.AlarmHistory, key SourceRouteKey, buildOutbox func(SourceRouteSnapshot) (*SourceOutboxRecord, error)) (SourceRouteSnapshot, error) {
 	return WithLockedSourceRoute(ctx, key, func(tx *gorm.DB, route SourceRouteSnapshot) error {
+		if route.Engine == "encore" && alarm.Remark == nil {
+			setAlarmRemark(alarm, "notification_explicit")
+		}
 		if err := tx.Create(alarm).Error; err != nil {
 			return err
 		}

@@ -141,10 +141,11 @@ type sourceGroupSnapshot struct {
 }
 
 type sourceSnapshotGroup struct {
-	ID       string                  `json:"id"`
-	Enabled  bool                    `json:"enabled"`
-	Revision int64                   `json:"revision"`
-	Bindings []sourceSnapshotBinding `json:"bindings"`
+	EventType string                  `json:"eventType,omitempty"`
+	ID        string                  `json:"id"`
+	Enabled   bool                    `json:"enabled"`
+	Revision  int64                   `json:"revision"`
+	Bindings  []sourceSnapshotBinding `json:"bindings"`
 }
 
 type sourceSnapshotBinding struct {
@@ -210,6 +211,7 @@ func fetchSourceGroupSnapshot(ctx context.Context, client *http.Client, base *ur
 		return empty, errors.New("source snapshot unavailable")
 	}
 	httpRequest.Header.Set("Authorization", "Bearer "+token)
+	httpRequest.Header.Set("X-Notification-Binding-Version", "2")
 	response, err := client.Do(httpRequest)
 	if err != nil {
 		return empty, errors.New("source snapshot unavailable")

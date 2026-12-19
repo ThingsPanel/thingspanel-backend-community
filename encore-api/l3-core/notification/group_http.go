@@ -38,6 +38,10 @@ func (h *NotificationHTTPHandler) ServeNotificationGroupRoutes(w http.ResponseWr
 		writeGroupDomainError(w, http.StatusServiceUnavailable, "notification_unavailable", nil)
 		return true
 	}
+	if path == "/api/v2/notification-groups/preview" && r.Method == http.MethodPost {
+		h.previewBindings(w, r, principal)
+		return true
+	}
 	serveNotificationGroupRoutes(w, r, principal, h.Store)
 	return true
 }
@@ -86,7 +90,7 @@ func serveNotificationGroupProjectionRoute(w http.ResponseWriter, r *http.Reques
 		writeGroupDomainError(w, http.StatusBadRequest, "invalid_idempotency_key", nil)
 		return
 	}
-	projection, err := store.RegisterGroupProjectionIdempotent(r.Context(), principal, key, digest, request)
+	projection, err := store.RegisterGroupProjectionIdempotent(bindingContext(r), principal, key, digest, request)
 	if err != nil {
 		writeGroupStoreError(w, err)
 		return
@@ -117,6 +121,9 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			writeGroupStoreError(w, err)
 			return
 		}
+		for i := range result.Items {
+			protectGroupRead(r, &result.Items[i])
+		}
 		writeGroupSuccess(w, http.StatusOK, result)
 		return
 	}
@@ -129,6 +136,10 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 		_, digest, err := readManagementBody(r, "GroupCreate", &request)
 		if err != nil {
 			writeGroupDomainError(w, http.StatusBadRequest, "invalid_group", nil)
+			return
+		}
+		if !supportsBindings(request.Bindings, bindingV2(r)) {
+			writeGroupDomainError(w, 409, "binding_upgrade_required", nil)
 			return
 		}
 		key := r.Header.Get("Idempotency-Key")
@@ -198,6 +209,7 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			writeGroupStoreError(w, err)
 			return
 		}
+		protectGroupRead(r, &view)
 		writeGroupSuccess(w, http.StatusOK, view)
 	case http.MethodPut:
 		if err := requireNotificationScope(principal, "notification:manage"); err != nil {
@@ -209,6 +221,21 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 		if err != nil {
 			writeGroupDomainError(w, http.StatusBadRequest, "invalid_group", nil)
 			return
+		}
+		if !supportsBindings(request.Bindings, bindingV2(r)) {
+			writeGroupDomainError(w, 409, "binding_upgrade_required", nil)
+			return
+		}
+		if !bindingV2(r) {
+			current, e := store.GetGroup(r.Context(), principal.TenantID, id)
+			if e != nil {
+				writeGroupStoreError(w, e)
+				return
+			}
+			if !supportsBindings(current.Bindings, false) {
+				writeGroupDomainError(w, 409, "binding_upgrade_required", nil)
+				return
+			}
 		}
 		key := r.Header.Get("Idempotency-Key")
 		if !validManagementRequest(key, digest) {
@@ -234,6 +261,7 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 				writeGroupStoreError(w, err)
 				return
 			}
+			protectGroupRead(r, &view)
 			writeGroupSuccess(w, http.StatusOK, view)
 			return
 		}
@@ -241,7 +269,7 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			writeGroupDomainError(w, http.StatusUnprocessableEntity, "invalid_group", fields)
 			return
 		}
-		view, err := store.UpdateGroup(r.Context(), principal.TenantID, id, key, digest, request)
+		view, err := store.UpdateGroup(bindingContext(r), principal.TenantID, id, key, digest, request)
 		if err != nil {
 			writeGroupStoreError(w, err)
 			return
@@ -251,6 +279,7 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			writeGroupStoreError(w, err)
 			return
 		}
+		protectGroupRead(r, &view)
 		writeGroupSuccess(w, http.StatusOK, view)
 	default:
 		writeGroupDomainError(w, http.StatusNotFound, "not_found", nil)

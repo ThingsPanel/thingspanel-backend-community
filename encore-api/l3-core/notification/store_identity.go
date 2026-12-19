@@ -166,7 +166,7 @@ func (s *Store) UpdatePlugin(ctx context.Context, tenantID, registrationID, idem
 		SELECT r.version
 		FROM notification_plugin_registrations r
 		JOIN notification_plugin_grants g ON g.registration_id = r.id AND g.tenant_id = $1
-		WHERE r.id = $2
+		WHERE r.id = $2 AND r.archived_at IS NULL
 		FOR UPDATE OF r
 	`, tenantID, registrationID).Scan(&currentVersion)
 	if err != nil {
@@ -325,7 +325,7 @@ func (s *Store) ListInstances(ctx context.Context, tenantID string) ([]contract.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id, current_config_version FROM notification_instances WHERE tenant_id = $1 ORDER BY created_at, id`, tenantID)
+	rows, err := db.QueryContext(ctx, `SELECT id, current_config_version FROM notification_instances WHERE archived_at IS NULL AND tenant_id = $1 ORDER BY created_at, id`, tenantID)
 	if err != nil {
 		return nil, classifyStoreError(err)
 	}
@@ -384,7 +384,7 @@ func (s *Store) UpdateInstance(ctx context.Context, tenantID, instanceID, idempo
 		return s.getInstanceVersion(ctx, tenantID, record.ResourceID, record.ResourceVersion)
 	}
 	var currentVersion int64
-	if err := tx.QueryRowContext(ctx, `SELECT version FROM notification_instances WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, instanceID).Scan(&currentVersion); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM notification_instances WHERE archived_at IS NULL AND tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, instanceID).Scan(&currentVersion); err != nil {
 		return contract.InstanceView{}, classifyStoreError(err)
 	}
 	if record, err := findIdempotencyTx(ctx, tx, tenantID, "instance.update", idempotencyKey); err != nil {
@@ -514,7 +514,7 @@ func (s *Store) getInstanceVersion(ctx context.Context, tenantID, instanceID str
 		JOIN notification_instance_configs c
 		  ON c.tenant_id = i.tenant_id AND c.instance_id = i.id
 		 AND c.config_version = COALESCE(NULLIF($3, 0), i.current_config_version)
-		WHERE i.tenant_id = $1 AND i.id = $2
+		WHERE i.tenant_id = $1 AND i.id = $2 AND i.archived_at IS NULL
 	`
 	if err := db.QueryRowContext(ctx, query, tenantID, instanceID, version).Scan(
 		&view.ID, &view.PluginRegistrationID, &view.Name, &view.Channel, &view.Enabled,
@@ -647,7 +647,7 @@ func ensureGrantedPluginTx(ctx context.Context, tx *sql.Tx, tenantID, registrati
 		SELECT r.enabled, r.manifest
 		FROM notification_plugin_registrations r
 		JOIN notification_plugin_grants g ON g.registration_id = r.id
-		WHERE g.tenant_id = $1 AND r.id = $2 AND g.enabled = TRUE
+		WHERE g.tenant_id = $1 AND r.id = $2 AND g.enabled = TRUE AND r.archived_at IS NULL FOR SHARE OF r,g
 	`, tenantID, registrationID).Scan(&enabled, &manifestJSON)
 	if err != nil {
 		return classifyStoreError(err)

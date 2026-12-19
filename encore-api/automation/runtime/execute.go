@@ -62,7 +62,7 @@ func (r *Runtime) acceptRunWithIdentity(ctx context.Context, rule *store.Rule, d
 		deadlineReason = "queue_ttl_exceeded"
 	}
 
-	snapshot, _ := json.Marshal(map[string]any{
+	metadata := map[string]any{
 		"rule_id":         rule.ID,
 		"revision":        rule.Revision,
 		"definition_hash": rule.DefinitionHash,
@@ -82,7 +82,24 @@ func (r *Runtime) acceptRunWithIdentity(ctx context.Context, rule *store.Rule, d
 		"binding_params": rule.BindingParams,
 		"binding_id":     rule.BindingID,
 		"binding_source": rule.BindingSource,
-	})
+	}
+	for _, step := range def.Steps {
+		if step.Kind != domain.StepAlarm {
+			continue
+		}
+		tr := def.Trigger
+		if c.linkEdge == TransitionClear && def.Recovery != nil {
+			tr = *def.Recovery
+		}
+		if o := observation(rule.Name, res.Reasons, deviceID, tr, c.ObservedAt); o != nil {
+			metadata["alarm_observation"] = o
+		}
+		break
+	}
+	if c.linkEdge != "" {
+		metadata["link_edge"] = c.linkEdge
+	}
+	snapshot, _ := json.Marshal(metadata)
 
 	run := &store.Run{
 		ID:             id,
@@ -433,7 +450,7 @@ func (r *Runtime) executeRunAt(ctx context.Context, run *store.Run, startPC int)
 		_ = r.store.FinishRun(ctx, run.ID, StatusFailed, "revision_missing", "规则版本不可用")
 		return true, err
 	}
-	prog := Compile(rule.Definition.Steps)
+	prog := linkProgram(rule.Definition, run.Snapshot)
 
 	pc := startPC
 	if pc < 0 {
@@ -877,6 +894,9 @@ func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store
 }
 
 func (r *Runtime) performNotify(ctx context.Context, run *store.Run, stepID string, step domain.Step, pc int) (stepOutcome, error) {
+	if step.NotificationRevision < 1 {
+		return r.recordStepDispatchFailure(ctx, stepID, "missing_notification_revision", "通知策略缺少发布版本，请重新选择已发布策略")
+	}
 	// The body is frozen here, once. The dispatcher sends exactly these bytes on
 	// every attempt, so editing the notification group later cannot rewrite a
 	// message that is already queued.
@@ -905,6 +925,10 @@ func (r *Runtime) performNotify(ctx context.Context, run *store.Run, stepID stri
 		// is the honest word: the core owns the message, the phone has not
 		// necessarily seen it.
 		return stepOK, nil
+	}
+	if state == "blocked" {
+		// Preserve the Core request ID and blocked reason recorded by dispatch.
+		return stepFailed, nil
 	}
 	if state == "provider_unknown" {
 		// The core took the intent and could not say what the provider did. The
@@ -1000,6 +1024,14 @@ func (r *Runtime) enqueueAndDispatch(ctx context.Context, item *store.OutboxItem
 	existing, err := r.store.GetOutboxByKey(ctx, item.IdempotencyKey)
 	if err != nil {
 		return false, "unknown", "", "重复意图回读失败: " + err.Error(), err
+	}
+	if item.Kind == "notification" {
+		if existing.TenantID != item.TenantID || existing.RunID != item.RunID || existing.Kind != item.Kind {
+			return false, "failed", "", "通知意图与当前运行不匹配", nil
+		}
+		if existing.State == "handed_off" || existing.State == "unresolved" || existing.State == "failed" {
+			return r.restoreNotificationStep(ctx, item.StepID, existing)
+		}
 	}
 	switch existing.State {
 	case "accepted":

@@ -45,9 +45,9 @@ type templateFlagEntry struct {
 // bindingCache holds the two lookups above. It is guarded because the worker
 // and the HTTP handlers share one runtime.
 type bindingCache struct {
-	mu       sync.RWMutex
-	devices  map[string]deviceConfigEntry
-	tenants  map[string]templateFlagEntry
+	mu      sync.RWMutex
+	devices map[string]deviceConfigEntry
+	tenants map[string]templateFlagEntry
 }
 
 func (c *bindingCache) getDevice(key string, now time.Time) (string, bool) {
@@ -209,6 +209,12 @@ func (r *Runtime) bindingsFor(ctx context.Context, tenantID, deviceID string) ma
 // because "what did it actually run with" has to stay answerable.
 func bindRule(rule *store.Rule, res *bindingResolution) (*store.Rule, error) {
 	if !rule.Definition.HasParams() {
+		// Fixed rules still have a binding. Preserve the shared definition and hash.
+		if res != nil && res.Binding != nil {
+			out := *rule
+			out.BindingID, out.BindingSource = res.Binding.ID, res.Binding.Source
+			return &out, nil
+		}
 		return rule, nil
 	}
 	var params map[string]string

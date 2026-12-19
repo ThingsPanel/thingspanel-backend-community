@@ -33,9 +33,12 @@ const (
 // cause carries the chain origin through the evaluation path so a run can be
 // traced back to the alarm transition that started it.
 type cause struct {
-	Root    string
-	Hop     int
-	EventID string
+	ObservedAt time.Time
+	Scene      *alarmObservation
+	linkEdge   string
+	Root       string
+	Hop        int
+	EventID    string
 	// Manual marks a run started by an explicit user action ("激活" on a scene)
 	// instead of an evaluated trigger. It travels into the run snapshot so the
 	// detail view can say "手动执行" instead of inferring it from an empty
@@ -47,7 +50,7 @@ type cause struct {
 
 // causeOf reads the causal context off an inbox event.
 func causeOf(e *store.IngestEvent) cause {
-	return cause{Root: e.CausalRoot, Hop: e.CausalHop, EventID: e.EventID}
+	return cause{ObservedAt: e.ObservedAt, Root: e.CausalRoot, Hop: e.CausalHop, EventID: e.EventID}
 }
 
 // Runtime wires the store and the outbound ports.

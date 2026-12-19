@@ -223,6 +223,14 @@ func (s *ManagementService) updateInstanceInTenant(ctx context.Context, tenantID
 	if err != nil {
 		return contract.InstanceView{}, mapManagementError(err)
 	}
+	// A platform admin must be able to turn off a stranded account after revocation.
+	if update.Enabled != nil && !*update.Enabled && update.Name == nil && update.ConfigPatch == nil && update.Secrets == nil {
+		view, err := s.instances.UpdateInstance(ctx, tenantID, instanceID, idempotencyKey, requestDigest, update)
+		if err != nil {
+			return contract.InstanceView{}, mapManagementError(err)
+		}
+		return view, nil
+	}
 	plugin, err := s.plugins.GetPlugin(ctx, tenantID, current.PluginRegistrationID)
 	if err != nil {
 		return contract.InstanceView{}, mapManagementError(err)

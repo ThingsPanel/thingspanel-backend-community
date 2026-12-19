@@ -192,14 +192,14 @@ func TestADetachedBindingStopsFutureTriggersButKeepsItsRecord(t *testing.T) {
 	}
 	e.rt.InvalidateBindings(e.tenant, "")
 
-	// The condition still matches (self/temperature), so the rule is still a
-	// candidate. Without a binding it falls back to the default value, which is
-	// the honest behaviour: detaching an override returns the device to the
-	// shared rule, it does not delete the rule.
+	// An explicit template detach vetoes the self-condition fallback.
+	if before != 1 {
+		t.Fatalf("expected one run before detach, got %d", before)
+	}
 	e.ingest("ev-a19-7", e.dev1, "temperature", 40.0, "")
 	after := len(e.runs(rule.ID))
-	if after != before+1 {
-		t.Fatalf("detaching the template binding must not delete the rule itself (runs %d -> %d)", before, after)
+	if after != before {
+		t.Fatalf("detached template still triggered (runs %d -> %d)", before, after)
 	}
 
 	rows, err := e.st.ListBindingsForRule(e.ctx(), e.tenant, rule.ID)
@@ -209,6 +209,12 @@ func TestADetachedBindingStopsFutureTriggersButKeepsItsRecord(t *testing.T) {
 	if len(rows) != 1 || rows[0].Enabled || rows[0].DetachedAt == nil {
 		t.Fatalf("a detach must keep the row with a date, got %+v", rows)
 	}
+	e.bind(rule, "device_config", "cfg-1", map[string]string{"limit": "30"})
+	e.ingest("ev-a19-rebind", e.dev1, "temperature", 40.0, "")
+	if len(e.runs(rule.ID)) != before+1 {
+		t.Fatal("reattach did not restore triggering")
+	}
+
 }
 
 func TestBindingTheSameScopeTwiceDoesNotCreateASecondRule(t *testing.T) {

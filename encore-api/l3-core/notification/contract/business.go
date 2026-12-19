@@ -250,12 +250,17 @@ type ValidationResult struct {
 }
 
 type NotificationView struct {
-	ID            string            `json:"id"`
-	Source        SourceRef         `json:"source"`
-	IntakeStatus  IntakeStatus      `json:"intakeStatus"`
-	BlockedReason string            `json:"blockedReason,omitempty"`
-	CreatedAt     string            `json:"createdAt"`
-	Deliveries    []DeliverySummary `json:"deliveries"`
+	SourceDeploymentID string            `json:"sourceDeploymentId,omitempty"`
+	SourceEventID      string            `json:"sourceEventId,omitempty"`
+	ActionID           string            `json:"actionId,omitempty"`
+	PolicyID           string            `json:"policyId,omitempty"`
+	PolicyRevision     int64             `json:"policyRevision,omitempty"`
+	ID                 string            `json:"id"`
+	Source             SourceRef         `json:"source"`
+	IntakeStatus       IntakeStatus      `json:"intakeStatus"`
+	BlockedReason      string            `json:"blockedReason,omitempty"`
+	CreatedAt          string            `json:"createdAt"`
+	Deliveries         []DeliverySummary `json:"deliveries"`
 }
 
 type DeliverySummary struct {

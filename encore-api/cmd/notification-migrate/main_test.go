@@ -19,7 +19,7 @@ func TestLoadMigrationsHasContiguousVersionedChecksums(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 3 || migrations[0].version != "0001" || migrations[1].version != "0002" || migrations[2].version != "0003" {
+	if len(migrations) < 6 || migrations[4].version != "0005" || migrations[5].version != "0006" {
 		t.Fatalf("unexpected migration set: %+v", migrations)
 	}
 	for _, m := range migrations {
@@ -99,7 +99,7 @@ func TestNotificationMigrationCLIStatusUsesPGPassfileAndDoesNotWrite(t *testing.
 	if err := runFromEnvironmentOutput(ctx, &output); err != nil {
 		t.Fatalf("status-mode CLI failed: %v", err)
 	}
-	for _, want := range []string{"target_db=notification_test", "mode=status", "pending version=0001", "pending version=0002", "pending version=0003"} {
+	for _, want := range []string{"target_db=notification_test", "mode=status", "pending version=0001", "pending version=0002", "pending version=0003", "pending version=0004", "pending version=0005", "pending version=0006"} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("status output missing %q: %s", want, output.String())
 		}
@@ -157,7 +157,7 @@ func TestNotificationMigrationUpgradePreservesRowsAndRejectsDrift(t *testing.T) 
 		t.Fatal(err)
 	}
 	if err := applyMigrations(ctx, conn, opts, migrations, ioDiscard{}); err != nil {
-		t.Fatalf("apply migrations 0002 and 0003: %v", err)
+		t.Fatalf("apply pending migrations: %v", err)
 	}
 	if err := applyMigrations(ctx, conn, opts, migrations, ioDiscard{}); err != nil {
 		t.Fatalf("repeat migration run: %v", err)

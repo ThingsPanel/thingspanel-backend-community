@@ -222,6 +222,15 @@ func newMigratedTestStore(t *testing.T) (*Store, *sql.DB) {
 	if err := runTestMigrationOnce(context.Background(), db, "0004", string(data)); err != nil {
 		t.Fatal(err)
 	}
+	for _, file := range []string{"0005_recipient_catalog.up.sql", "0006_template_catalog.up.sql", "0007_plugin_archive.up.sql"} {
+		data, err := os.ReadFile("migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = runTestMigrationOnce(context.Background(), db, file[:4], string(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	store, err := NewStore(StoreOptions{DB: db, Protector: newTestSnapshotProtector()})
 	if err != nil {
 		t.Fatalf("construct notification store: %v", err)

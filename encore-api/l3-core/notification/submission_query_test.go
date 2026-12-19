@@ -32,6 +32,9 @@ func TestNotificationListFindsBlockedRequestsAndKeepsTenantScope(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].IntakeStatus != "blocked" || page.Items[0].Deliveries == nil || len(page.Items[0].Deliveries) != 0 {
 		t.Fatalf("zero-target request missing: %+v %v", page, err)
 	}
+	if v := page.Items[0]; v.PolicyID != "missing" || v.PolicyRevision != 1 || v.ActionID != "action" || v.SourceEventID != "blocked-event" || v.SourceDeploymentID != "deployment-query" {
+		t.Fatalf("missing trace: %+v", v)
+	}
 	handler := &NotificationHTTPHandler{Core: &Core{}, Store: store, Verifier: &coreVerifierFixture{user: UserPrincipal{UserID: "query-reader", TenantID: "tenant-query", Scopes: []string{"notification:read"}}}, Ready: func() error { return nil }}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v2/notifications?intakeStatus=blocked&sourceType=alarm&page=1&pageSize=20", nil))

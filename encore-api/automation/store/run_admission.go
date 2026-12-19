@@ -33,6 +33,29 @@ func (s *Store) AdmitRun(ctx context.Context, run *Run, targets []Target, def do
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		var snapshot map[string]any
+		if err := json.Unmarshal(run.Snapshot, &snapshot); err != nil {
+			return err
+		}
+
+		if edge, _ := snapshot["link_edge"].(string); edge != "" {
+			// Serialize the edge decision with admission. A later action failure
+			// must not undo an alarm step that already succeeded.
+			var previous string
+			err := tx.QueryRowContext(ctx, `SELECT r.snapshot->>'link_edge'
+ FROM auto_runs r WHERE r.scope_key=$1 AND r.tenant_id=$2 AND r.rule_id=$3
+ AND r.device_id=$4 AND r.revision=$5 AND r.snapshot->>'link_edge' IS NOT NULL
+ AND (r.status IN ('accepted','running','queued') OR EXISTS
+ (SELECT 1 FROM auto_steps s WHERE s.run_id=r.id AND s.kind='alarm' AND s.status='succeeded'))
+ ORDER BY r.generation DESC LIMIT 1`, run.ScopeKey, run.TenantID, run.RuleID, run.DeviceID, run.Revision).Scan(&previous)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if !allowLinkEdge(previous, edge) {
+				run.Status = "ignored"
+				return nil
+			}
+		}
 		var active, queued int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE status IN ('accepted','running')), count(*) FILTER(WHERE status='queued'), coalesce(max(generation),0)+1 FROM auto_runs WHERE scope_key=$1`, run.ScopeKey).Scan(&active, &queued, &run.Generation); err != nil {
 			return err
@@ -97,10 +120,6 @@ func (s *Store) AdmitRun(ctx context.Context, run *Run, targets []Target, def do
 				refuse("rejected", "parallel_limit", fmt.Sprintf("并行上限 %d 已满，本次触发被拒绝", limit))
 			}
 		}
-		var snapshot map[string]any
-		if err := json.Unmarshal(run.Snapshot, &snapshot); err != nil {
-			return err
-		}
 		snapshot["generation"] = run.Generation
 		if run.Status == "rejected" || run.Status == "ignored" {
 			snapshot["reason"] = run.ReasonCode
@@ -135,4 +154,8 @@ func (s *Store) AdmitRun(ctx context.Context, run *Run, targets []Target, def do
 		*run = *prior
 	}
 	return nil
+}
+
+func allowLinkEdge(previous, next string) bool {
+	return (previous == "qualified" && next == "clear") || ((previous == "" || previous == "clear") && next == "qualified")
 }

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"encore.app/automation/domain"
@@ -15,7 +16,7 @@ import (
 // moving a device to another template must stop new triggers immediately.
 func (r *Runtime) TriggerScopeResult(ctx context.Context, rule *store.Rule, deviceID string) *domain.Result {
 	scope := rule.Definition.TriggerScope
-	if scope == nil {
+	if scope == nil && (deviceID == "" || rule.ID == "") {
 		return nil
 	}
 	blocked := func(code, message string) *domain.Result {
@@ -26,6 +27,18 @@ func (r *Runtime) TriggerScopeResult(ctx context.Context, rule *store.Rule, devi
 	if deviceID == "" {
 		return blocked("trigger_scope_mismatch", "需要指定触发范围内的设备")
 	}
+	var detached []string
+	// Explicit device targets remain valid even after their template is detached.
+	if rule.ID != "" && (scope == nil || !slices.Contains(scope.DeviceIDs, deviceID)) {
+		var err error
+		detached, err = r.store.DetachedTemplates(ctx, rule.TenantID, rule.ID, deviceID)
+		if err != nil {
+			return blocked("trigger_scope_unavailable", "无法确认模板引用状态")
+		}
+	}
+	if scope == nil && len(detached) == 0 {
+		return nil
+	}
 	if r.dir == nil {
 		return blocked("trigger_scope_unavailable", "设备目录不可用，无法确认触发范围")
 	}
@@ -35,6 +48,9 @@ func (r *Runtime) TriggerScopeResult(ctx context.Context, rule *store.Rule, devi
 	}
 	for _, device := range devices {
 		if device.ID == deviceID && device.TenantID == rule.TenantID && scope.Matches(deviceID, device.DeviceConfigID) {
+			if slices.Contains(detached, device.DeviceConfigID) {
+				return blocked("template_detached", "当前模板已解除引用")
+			}
 			return nil
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strconv"
@@ -134,7 +135,10 @@ func readNativeRuntimeStateWithClient(ctx context.Context, identity nativeDevice
 		return nil, err
 	}
 	connectivity, err := readNativeConnectivity(ctx, identity, deviceID, client)
-	if err != nil {
+	unsupported := errors.Is(err, communityclient.ErrConnectivityUnsupported)
+	if unsupported {
+		connectivity = "unknown"
+	} else if err != nil {
 		return nil, runtimeUpstreamError(err)
 	}
 	state := NativeRuntimeState{
@@ -143,7 +147,9 @@ func readNativeRuntimeStateWithClient(ctx context.Context, identity nativeDevice
 		DesiredConfigurationGeneration: binding.Data.ConfigurationGeneration,
 		Reason:                         stringPointer("Current broker state evidence; device observation time and applied generation are unavailable"),
 	}
-	if connectivity == "unknown" {
+	if unsupported {
+		state.Reason = stringPointer("Current broker profile does not support connectivity evidence")
+	} else if connectivity == "unknown" {
 		state.Reason = stringPointer("Current broker state evidence is stale or indeterminate")
 	}
 	return &NativeRuntimeStateResponse{Data: state, Meta: RequestMeta{RequestID: requestID}}, nil

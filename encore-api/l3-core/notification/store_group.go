@@ -93,6 +93,15 @@ func (s *Store) UpdateGroup(ctx context.Context, tenantID, groupID, idempotencyK
 		}
 		return s.getGroupVersion(ctx, tenantID, record.ResourceID, record.ResourceVersion)
 	}
+	if capable, httpRequest := ctx.Value(bindingCapability{}).(bool); httpRequest {
+		old, e := s.readGroupRevision(ctx, tx, tenantID, groupID, 0)
+		if e != nil {
+			return contract.GroupView{}, e
+		}
+		if !supportsBindings(old.Bindings, capable) || !supportsBindings(request.Bindings, capable) {
+			return contract.GroupView{}, coreFailure(409, "binding_upgrade_required")
+		}
+	}
 	if current != request.ExpectedVersion {
 		return contract.GroupView{}, storeErr(StoreErrorVersionConflict)
 	}
@@ -171,8 +180,17 @@ func (s *Store) getGroupVersion(ctx context.Context, tenantID, groupID string, r
 	if err != nil {
 		return contract.GroupView{}, err
 	}
+	return s.readGroupRevision(ctx, db, tenantID, groupID, revision)
+}
+
+type groupRevisionReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s *Store) readGroupRevision(ctx context.Context, db groupRevisionReader, tenantID, groupID string, revision int64) (contract.GroupView, error) {
 	var view contract.GroupView
-	err = db.QueryRowContext(ctx, `SELECT group_id,name,enabled,revision,version FROM notification_group_revisions WHERE tenant_id=$1 AND group_id=$2 AND revision=COALESCE(NULLIF($3,0),(SELECT current_revision FROM notification_groups WHERE tenant_id=$1 AND id=$2))`, tenantID, groupID, revision).Scan(&view.ID, &view.Name, &view.Enabled, &view.Revision, &view.Version)
+	err := db.QueryRowContext(ctx, `SELECT group_id,name,enabled,revision,version FROM notification_group_revisions WHERE tenant_id=$1 AND group_id=$2 AND revision=COALESCE(NULLIF($3,0),(SELECT current_revision FROM notification_groups WHERE tenant_id=$1 AND id=$2))`, tenantID, groupID, revision).Scan(&view.ID, &view.Name, &view.Enabled, &view.Revision, &view.Version)
 	if err != nil {
 		return contract.GroupView{}, classifyStoreError(err)
 	}
@@ -219,11 +237,14 @@ func (s *Store) insertGroupBindings(ctx context.Context, tx *sql.Tx, tenantID, g
 		}
 		seen[b.BindingID] = true
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_instances WHERE tenant_id=$1 AND id=$2 AND (NOT $3 OR enabled=TRUE))`, tenantID, b.InstanceID, enabled).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_instances WHERE tenant_id=$1 AND id=$2 AND archived_at IS NULL AND (NOT $3 OR enabled=TRUE))`, tenantID, b.InstanceID, enabled).Scan(&exists); err != nil {
 			return classifyStoreError(err)
 		}
 		if !exists {
 			return storeErr(StoreErrorNotFound)
+		}
+		if err := s.checkGroupReferences(ctx, tx, tenantID, groupID, revision, b); err != nil {
+			return err
 		}
 		r, err := s.seal(ctx, SnapshotAAD{ScopeKind: "tenant", TenantID: tenantID, ResourceID: groupID, Version: revision, Purpose: "group-binding-recipient", Slot: b.BindingID}, b.RecipientSource)
 		if err != nil {
@@ -263,6 +284,24 @@ func (s *Store) RegisterGroupProjectionIdempotent(ctx context.Context, principal
 			return contract.SourceGroupProjection{}, classifyStoreError(err)
 		}
 		return s.getProjection(ctx, request.SourceDeploymentID, request.TenantID, request.LegacyGroupID, request.GroupRevision)
+	}
+	if capable, httpRequest := ctx.Value(bindingCapability{}).(bool); httpRequest {
+		var current int64
+		if e := tx.QueryRowContext(ctx, "SELECT current_revision FROM notification_groups WHERE tenant_id=$1 AND id=$2 FOR UPDATE", request.TenantID, request.NotificationGroupID).Scan(&current); e != nil {
+			return contract.SourceGroupProjection{}, classifyStoreError(e)
+		}
+		for _, rev := range []int64{current, request.GroupRevision} {
+			v, e := s.readGroupRevision(ctx, tx, request.TenantID, request.NotificationGroupID, rev)
+			if e != nil {
+				return contract.SourceGroupProjection{}, e
+			}
+			if !supportsBindings(v.Bindings, capable) {
+				return contract.SourceGroupProjection{}, coreFailure(409, "binding_upgrade_required")
+			}
+			if rev == request.GroupRevision {
+				break
+			}
+		}
 	}
 	var currentGroup string
 	err = tx.QueryRowContext(ctx, `SELECT notification_group_id FROM notification_source_group_mappings WHERE source_deployment_id=$1 AND tenant_id=$2 AND legacy_group_id=$3 FOR UPDATE`, request.SourceDeploymentID, request.TenantID, request.LegacyGroupID).Scan(&currentGroup)
@@ -363,4 +402,57 @@ func (s *Store) getProjection(ctx context.Context, deployment, tenant, legacy st
 		v.CreatedAt = created.Time.UTC().Format(time.RFC3339Nano)
 	}
 	return v, nil
+}
+
+// Validate tenant ownership inside the revision transaction. Archiving a
+// template must not invalidate an unchanged binding on an existing policy.
+func (s *Store) checkGroupReferences(ctx context.Context, tx *sql.Tx, tenant, id string, rev int64, b contract.GroupBinding) error {
+	var a recipientBinding
+	var c contentBinding
+	if json.Unmarshal(b.RecipientSource, &a) != nil || json.Unmarshal(b.ContentBinding, &c) != nil {
+		return storeErr(StoreErrorInvalid)
+	}
+	if a.Kind != "recipientGroup" && c.Kind != "templateVersion" {
+		return nil
+	}
+	if !supportsBindings([]contract.GroupBinding{b}, true) {
+		return storeErr(StoreErrorInvalid)
+	}
+	if a.GroupID != "" {
+		var version int64
+		if err := tx.QueryRowContext(ctx, "SELECT version FROM notification_recipient_groups WHERE tenant_id=$1 AND id=$2 FOR SHARE", tenant, a.GroupID).Scan(&version); err != nil {
+			return classifyStoreError(err)
+		}
+	}
+	if c.VersionID == "" {
+		return nil
+	}
+	var state, channel, instanceChannel string
+	err := tx.QueryRowContext(ctx, `SELECT t.state,v.channel,ic.channel FROM notification_template_versions v
+ JOIN notification_templates t ON t.tenant_id=v.tenant_id AND t.id=v.template_id
+ JOIN notification_instances i ON i.tenant_id=v.tenant_id AND i.id=$3
+ JOIN notification_instance_configs ic ON ic.tenant_id=i.tenant_id AND ic.instance_id=i.id AND ic.config_version=i.current_config_version
+ WHERE v.tenant_id=$1 AND v.id=$2 FOR SHARE OF t,i`, tenant, c.VersionID, b.InstanceID).Scan(&state, &channel, &instanceChannel)
+	if err != nil {
+		return classifyStoreError(err)
+	}
+	if channel != instanceChannel {
+		return coreFailure(422, "channel_mismatch")
+	}
+	if state != "archived" {
+		return nil
+	}
+	if rev > 1 {
+		old, e := s.readGroupRevision(ctx, tx, tenant, id, rev-1)
+		if e != nil {
+			return e
+		}
+		for _, prior := range old.Bindings {
+			var prev contentBinding
+			if prior.BindingID == b.BindingID && prior.InstanceID == b.InstanceID && json.Unmarshal(prior.ContentBinding, &prev) == nil && prev.VersionID == c.VersionID {
+				return nil
+			}
+		}
+	}
+	return coreFailure(422, "template_archived")
 }

@@ -205,4 +205,47 @@ func TestInstalledDingTalkWorker(t *testing.T) {
 	if cycle, err := worker.RunOnce(ctx); err != nil || cycle.Claimed != 0 || cloudCalls.Load() != 1 {
 		t.Fatalf("disabled plugin claimed work: %+v %v", cycle, err)
 	}
+
+	check("POST", uninstallPath, tenantToken, "deny-uninstall", selection, 403)
+	check("POST", uninstallPath, adminToken, "deny-builtin", installSelection{"thingspanel.smtp", "1.0.1"}, 400)
+	blocked := func(reason string) {
+		t.Helper()
+		got := check("POST", uninstallPath, adminToken, "fixture-uninstall", selection, 409)
+		if !strings.Contains(got.Body.String(), reason) {
+			t.Fatalf("wanted %s: %s", reason, got.Body.String())
+		}
+	}
+	blocked("plugin_active_instances")
+	enabled = false
+	check("PUT", accounts+"/"+instance.ID, adminToken, "fixture-disable-account", contract.InstanceUpdate{ExpectedVersion: 2, Enabled: &enabled}, 200)
+	blocked("plugin_active_grants")
+	grant.Enabled = false
+	grant.ExpectedVersion = 3
+	check("PUT", "/api/v2/notification-plugin-grants", adminToken, "fixture-final-revoke", grant, 200)
+	blocked("plugin_in_use")
+	if _, err := store.db.ExecContext(ctx, `UPDATE notification_deliveries SET dispatch_status='failed' WHERE dispatch_status='queued'`); err != nil {
+		t.Fatal(err)
+	}
+	check("POST", uninstallPath, adminToken, "fixture-uninstall", selection, 200)
+	check("GET", path, adminToken, "", nil, 404)
+	if rows, err := store.ListInstances(ctx, "tenant-target"); err != nil || len(rows) != 0 {
+		t.Fatal("archived account visible", err)
+	}
+	if err := store.db.QueryRowContext(ctx, `SELECT dispatch_status FROM notification_deliveries WHERE tenant_id=$1 AND id=$2`, "tenant-target", accepted.DeliveryIDs[0]).Scan(&status); err != nil || status != "accepted" {
+		t.Fatal("delivery history lost", err)
+	}
+	if ui == "" {
+		check("POST", install, adminToken, "fixture-install", selection, 409)
+	}
+	check("POST", install, adminToken, "fixture-reinstall", selection, 200)
+	check("POST", uninstallPath, adminToken, "fixture-uninstall", selection, 200)
+	rows, err := store.ListPlatformPlugins(ctx)
+	if err != nil || len(rows) != 1 || rows[0].ID == id || !rows[0].Enabled {
+		t.Fatal("expected a single new registration", err)
+	}
+	blockedNew := check("POST", uninstallPath, adminToken, "fixture-uninstall-new", selection, 409)
+	if !strings.Contains(blockedNew.Body.String(), "plugin_enabled") {
+		t.Fatal("expected enabled blocker")
+	}
+	check("GET", "/api/v2/notification-plugins/"+rows[0].ID, tenantToken, "", nil, 404)
 }

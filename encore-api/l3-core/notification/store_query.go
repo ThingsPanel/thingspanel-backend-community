@@ -17,7 +17,7 @@ func (s *Store) GetNotification(ctx context.Context, tenantID, notificationID st
 	}
 	var view contract.NotificationView
 	var created time.Time
-	err = db.QueryRowContext(ctx, `SELECT id,source_type,source_id,intake_status,COALESCE(blocked_reason,''),created_at FROM notification_requests WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID).Scan(&view.ID, &view.Source.Type, &view.Source.ID, &view.IntakeStatus, &view.BlockedReason, &created)
+	err = db.QueryRowContext(ctx, `SELECT id,source_type,source_id,intake_status,COALESCE(blocked_reason,''),created_at,COALESCE(source_deployment_id,''),COALESCE(source_event_id,''),COALESCE(action_id,''),COALESCE(source_group_id,group_id,''),COALESCE(source_group_revision,group_revision,0) FROM notification_requests WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID).Scan(&view.ID, &view.Source.Type, &view.Source.ID, &view.IntakeStatus, &view.BlockedReason, &created, &view.SourceDeploymentID, &view.SourceEventID, &view.ActionID, &view.PolicyID, &view.PolicyRevision)
 	if err != nil {
 		return contract.NotificationView{}, classifyStoreError(err)
 	}

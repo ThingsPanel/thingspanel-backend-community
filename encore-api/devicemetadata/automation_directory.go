@@ -18,21 +18,24 @@ import (
 const automationDirectoryMaxResults = 10000
 
 type ResolveAutomationDirectoryRequest struct {
-	TenantID   string   `json:"tenantId"`
-	Selector   string   `json:"selector"`
-	IDs        []string `json:"ids,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
-	MatchAll   bool     `json:"matchAll,omitempty"`
-	DeviceKind string   `json:"deviceKind,omitempty"`
+	AlarmDetails bool     `json:"alarmDetails,omitempty"`
+	TenantID     string   `json:"tenantId"`
+	Selector     string   `json:"selector"`
+	IDs          []string `json:"ids,omitempty"`
+	Labels       []string `json:"labels,omitempty"`
+	MatchAll     bool     `json:"matchAll,omitempty"`
+	DeviceKind   string   `json:"deviceKind,omitempty"`
 }
 
 type NativeAutomationDirectoryDevice struct {
-	ID         string          `json:"id"`
-	TenantID   string          `json:"tenantId"`
-	Name       string          `json:"name"`
-	TemplateID *string         `json:"templateId"`
-	DeviceKind string          `json:"deviceKind"`
-	Labels     json.RawMessage `json:"labels"`
+	TemplateName string                  `json:"templateName,omitempty"`
+	Measurements []AutomationMeasurement `json:"measurements,omitempty"`
+	ID           string                  `json:"id"`
+	TenantID     string                  `json:"tenantId"`
+	Name         string                  `json:"name"`
+	TemplateID   *string                 `json:"templateId"`
+	DeviceKind   string                  `json:"deviceKind"`
+	Labels       json.RawMessage         `json:"labels"`
 }
 
 type ResolveAutomationDirectoryResponse struct {
@@ -116,6 +119,18 @@ func (s *Service) ResolveAutomationDirectory(ctx context.Context, req *ResolveAu
 	}
 	if err := rows.Err(); err != nil {
 		return nil, errs.WrapCode(err, errs.Unavailable, "native device directory query failed")
+	}
+	if req.AlarmDetails && req.Selector == "ids" && len(req.IDs) == 1 && len(out.Devices) == 1 {
+		d := &out.Devices[0]
+		if d.TemplateID != nil {
+			var raw []byte
+			err := tx.QueryRow(ctx, `SELECT t.name,s.canonical_content FROM device_access_templates t
+ LEFT JOIN thing_model_snapshots s ON s.tenant_id=t.tenant_id AND s.id=t.thing_model_snapshot_id AND s.thing_model_id=t.thing_model_id AND s.canonical_snapshot
+ WHERE t.tenant_id=$1 AND t.id=$2 AND t.deleted_at IS NULL`, tenantID, *d.TemplateID).Scan(&d.TemplateName, &raw)
+			if err == nil {
+				d.Measurements = alarmMeasurements(raw)
+			}
+		}
 	}
 	return out, nil
 }

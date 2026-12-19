@@ -462,3 +462,26 @@ func TestCommandAcknowledgementTimeoutTransport(t *testing.T) {
 		t.Fatalf("requests %d", count)
 	}
 }
+
+func TestGetConnectivityUnsupportedIsExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		body        string
+		unsupported bool
+	}{
+		{409, `{"error":"unsupported_capability"}`, true},
+		{409, `{"error":"another_conflict"}`, false},
+		{409, `bad json`, false},
+		{403, `{"error":"unsupported_capability"}`, false},
+		{503, `{"error":"unsupported_capability"}`, false},
+	} {
+		c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			io.WriteString(w, tc.body)
+		})
+		got, err := c.GetConnectivity(context.Background(), "d1")
+		if got != "" || err == nil || errors.Is(err, ErrConnectivityUnsupported) != tc.unsupported {
+			t.Fatalf("status %d body %s: got %q err=%v", tc.status, tc.body, got, err)
+		}
+	}
+}

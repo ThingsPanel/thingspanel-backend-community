@@ -22,6 +22,7 @@ import (
 // password:
 //
 //	TP_COMMUNITY_BASE_URL  Community base URL, e.g. http://community:9999 (required; shared with the automation service)
+//
 // Synchronous authenticated native reads use WithAuthenticatedReadRequest and
 // never require or fall back to service-account credentials. Other existing
 // callers use the following service credentials:
@@ -153,6 +154,14 @@ func (c *Client) doRaw(ctx context.Context, method, path, token string, reqBody 
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusConflict && method == http.MethodGet && strings.HasPrefix(path, "/api/v1/device/status/evidence/") {
+			var problem struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(body, &problem) == nil && problem.Error == "unsupported_capability" {
+				return nil, ErrConnectivityUnsupported
+			}
+		}
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {
 			return nil, fmt.Errorf("%w: legacy status=%d path=%s body=%s", ErrRejected, resp.StatusCode, path, string(body))
 		}

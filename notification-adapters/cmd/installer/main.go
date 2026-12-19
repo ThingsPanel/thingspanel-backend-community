@@ -85,17 +85,6 @@ func main() {
 		m.addr = "127.0.0.1:45878"
 		m.origin = "http://" + m.addr
 	}
-	tokenFile := filepath.Join(m.state, "service-token")
-	if _, e := os.Stat(tokenFile); os.IsNotExist(e) {
-		b := make([]byte, 32)
-		_, e = rand.Read(b)
-		must(e)
-		writeNew(tokenFile, []byte(hex.EncodeToString(b)), 0600)
-	}
-	m.token = string(read(tokenFile))
-	if len(m.token) != 64 {
-		log.Fatal("invalid service token")
-	}
 	dir := os.Getenv("TP_INSTALL_SOCKET_DIR")
 	if dir == "" {
 		dir = m.state
@@ -118,9 +107,7 @@ func main() {
 		tlsServer := &http.Server{Addr: ":5443", Handler: proxy, ReadHeaderTimeout: 5 * time.Second}
 		go func() { must(tlsServer.ListenAndServeTLS("/run/identity.pem", "/run/identity.pem")) }()
 	}
-	if _, e := os.Stat(filepath.Join(m.state, "installed")); e == nil {
-		must(m.start())
-	}
+	must(m.restore())
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 	server := &http.Server{Handler: m, ReadTimeout: 5 * time.Second, WriteTimeout: 85 * time.Second}
@@ -195,7 +182,52 @@ func (m *manager) stop() {
 		m.cmd = nil
 	}
 }
+func (m *manager) ensureToken() error {
+	path := filepath.Join(m.state, "service-token")
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		raw := make([]byte, 32)
+		if _, err = rand.Read(raw); err != nil {
+			return err
+		}
+		b = []byte(hex.EncodeToString(raw))
+		if err = os.WriteFile(path, b, 0600); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if len(b) != 64 {
+		return errors.New("invalid service token")
+	}
+	m.token = string(b)
+	return nil
+}
+func (m *manager) restore() error {
+	if _, err := os.Stat(filepath.Join(m.state, "installed")); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return m.start()
+}
+func (m *manager) uninstall() error {
+	path := filepath.Join(m.state, "installed")
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	m.stop()
+	m.token = ""
+	if err := os.Remove(filepath.Join(m.state, "service-token")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(m.state, "signed-"+ding.Version))
+}
 func (m *manager) start() error {
+	if err := m.ensureToken(); err != nil {
+		return err
+	}
 	if m.cmd != nil && m.healthy() {
 		return nil
 	}
@@ -242,7 +274,7 @@ func (m *manager) start() error {
 }
 func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != "POST" || r.URL.Path != "/install" {
+	if r.Method != "POST" || (r.URL.Path != "/install" && r.URL.Path != "/uninstall") {
 		http.NotFound(w, r)
 		return
 	}
@@ -256,6 +288,14 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if r.URL.Path == "/uninstall" {
+		if err := m.uninstall(); err != nil {
+			http.Error(w, "uninstall failed", 503)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if e = m.start(); e != nil {
 		log.Print(e)
 		http.Error(w, "installation failed", 503)

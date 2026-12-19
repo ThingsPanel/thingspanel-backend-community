@@ -50,6 +50,9 @@ func (c *Client) GetOnlineFlag(ctx context.Context, deviceID string) (int, error
 	return flag, nil
 }
 
+// ErrConnectivityUnsupported means this broker profile cannot provide evidence.
+var ErrConnectivityUnsupported = fmt.Errorf("%w: broker connectivity evidence unsupported", ErrRejected)
+
 // GetConnectivity reads the state owner's current evidence, not the legacy
 // binary projection. A stale observation never proves online or offline. The
 // owner also supports activity-based devices, whose fresh online evidence need
