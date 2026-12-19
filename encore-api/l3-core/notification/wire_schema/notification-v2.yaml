@@ -66,6 +66,49 @@ paths:
         '409': {$ref: '#/components/responses/DomainError'}
         '422': {$ref: '#/components/responses/DomainError'}
         '503': {$ref: '#/components/responses/RuntimeOrDomainError'}
+  /api/v2/notification-plugin-installations/uninstall:
+    post:
+      tags: [PluginRegistry]
+      operationId: uninstallNotificationPlugin
+      description: Remove the managed release and disabled accounts while preserving delivery history. Conflict reasons include plugin_enabled, plugin_active_instances, plugin_active_grants and plugin_in_use.
+      security: [{UserJWT: []}]
+      x-required-permission: notification:plugin:manage
+      x-required-role: SYS_ADMIN
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pluginId, pluginVersion]
+              properties:
+                pluginId: {type: string, enum: [thingspanel.dingtalk]}
+                pluginVersion: {type: string, enum: ['1.0.1']}
+      responses:
+        '200':
+          description: Uninstalled or already absent.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/EnvelopeBase'}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [pluginId, pluginVersion, status]
+                        properties:
+                          pluginId: {type: string}
+                          pluginVersion: {type: string}
+                          status: {type: string, enum: [uninstalled]}
+        '400': {$ref: '#/components/responses/DomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
+        '422': {$ref: '#/components/responses/DomainError'}
+        '503': {$ref: '#/components/responses/RuntimeOrDomainError'}
   /api/v2/notification-plugins:
     get:
       tags: [PluginRegistry]
