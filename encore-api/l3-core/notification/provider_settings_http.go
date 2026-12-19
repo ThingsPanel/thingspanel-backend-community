@@ -9,7 +9,7 @@ import (
 )
 
 func (h *ManagementHTTPHandler) providerSettings(w http.ResponseWriter, r *http.Request, id string) {
-	if id != "thingspanel.smtp" && id != "thingspanel.unipush" {
+	if id != "thingspanel.smtp" && id != "thingspanel.unipush" && id != "thingspanel.legacywebhook" {
 		writeManagementError(w, r, 404, ErrManagementNotFound)
 		return
 	}
