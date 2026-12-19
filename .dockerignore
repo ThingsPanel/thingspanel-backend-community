@@ -73,3 +73,10 @@
 !notification-adapters/cmd/smtp/*.go
 !notification-adapters/cmd/unipush/
 !notification-adapters/cmd/unipush/*.go
+!notification-adapters/legacywebhook/
+!notification-adapters/legacywebhook/*.go
+!notification-adapters/cmd/legacywebhook/
+!notification-adapters/cmd/legacywebhook/*.go
+!notification-adapters/cmd/installer/
+!notification-adapters/cmd/installer/*.go
+!notification-adapters/cmd/installer/publisher.pub
