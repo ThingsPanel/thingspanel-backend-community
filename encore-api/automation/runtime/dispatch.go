@@ -132,7 +132,17 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		return false, "provider_unknown", res.NotificationID, res.Message, nil
 
 	case ports.NotificationFailed:
-		_ = r.store.MarkOutbox(ctx, item.ID, "failed", "", res.Message, r.Now())
+		if res.NotificationID != "" {
+			detail := map[string]any{"reason": "notification_blocked", "notification_id": res.NotificationID,
+				"intake_status": "blocked", "blocked_reason": res.Message, "note": "通知计划被阻止，未生成投递"}
+			body, _ := json.Marshal(detail)
+			if err := r.store.MarkOutboxWithDetail(ctx, item.ID, "failed", res.NotificationID, res.Message, body, r.Now()); err != nil {
+				return false, "failed", res.NotificationID, res.Message, err
+			}
+			r.confirmNotificationStep(ctx, item, "failed", detail)
+			return false, "blocked", res.NotificationID, res.Message, nil
+		}
+		_ = r.store.MarkOutbox(ctx, item.ID, "failed", res.NotificationID, res.Message, r.Now())
 		return false, "failed", "", res.Message, nil
 
 	default:

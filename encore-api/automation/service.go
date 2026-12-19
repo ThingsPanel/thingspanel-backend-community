@@ -1013,7 +1013,8 @@ func (s *Service) ListAlarmTransitions(ctx context.Context, id string) (*ListTra
 	if err != nil {
 		return nil, err
 	}
-	if _, err := rt.Store().GetEpisodeByID(ctx, tenantID, id); err != nil {
+	ep, err := rt.Store().GetEpisodeByID(ctx, tenantID, id)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, internal(store.ErrNotFound)
 		}
@@ -1023,6 +1024,10 @@ func (s *Service) ListAlarmTransitions(ctx context.Context, id string) (*ListTra
 	if err != nil {
 		return nil, internal(err)
 	}
+	if err := rt.Store().AttachAlarmTrace(ctx, tenantID, id, trs); err != nil {
+		return nil, internal(err)
+	}
+	rt.Store().AddHistoricalBindingHints(ctx, ep, trs)
 	out := &ListTransitionsResponse{Transitions: make([]TransitionResponse, 0, len(trs))}
 	for _, t := range trs {
 		evidence, _ := json.Marshal(t.Evidence)

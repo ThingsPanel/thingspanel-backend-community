@@ -68,3 +68,25 @@ func (d nativeDirectory) ByLabels(ctx context.Context, tenant string, labels []s
 func (d nativeDirectory) ByType(ctx context.Context, tenant, kind string) ([]ports.Device, error) {
 	return d.resolve(ctx, tenant, &devicemetadata.ResolveAutomationDirectoryRequest{Selector: "kind", DeviceKind: kind})
 }
+
+func (nativeDirectory) AlarmMetadata(ctx context.Context, tenant, id string) (ports.AlarmMetadata, error) {
+	var m ports.AlarmMetadata
+	if tenant == "" || id == "" {
+		return m, errors.New("missing alarm subject")
+	}
+	resp, err := devicemetadata.ResolveAutomationDirectory(ctx, &devicemetadata.ResolveAutomationDirectoryRequest{TenantID: tenantidentity.NormalizePrincipalID(tenant), Selector: "ids", IDs: []string{id}, AlarmDetails: true})
+	if err != nil {
+		return m, err
+	}
+	devices, err := nativeDirectoryDevices(tenant, resp)
+	if err != nil || len(devices) != 1 || devices[0].ID != id {
+		return m, errors.New("alarm subject unavailable")
+	}
+	d := resp.Devices[0]
+	m.DeviceName, m.TemplateName = d.Name, d.TemplateName
+	m.Measurements = map[string]ports.Measurement{}
+	for _, f := range d.Measurements {
+		m.Measurements[f.Key] = ports.Measurement{Name: f.Name, Unit: f.Unit}
+	}
+	return m, nil
+}

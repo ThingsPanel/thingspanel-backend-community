@@ -64,6 +64,31 @@ func EnsureNativePublishAlias(ctx context.Context, key SourceRouteKey, aliasID, 
 // future alarms to the exact native revision. Existing projection-history rows
 // are reused when a previously stopped route is resumed.
 func ActivateNativePublishRoute(ctx context.Context, key SourceRouteKey, nativeGroupID, aliasName string, groupRevision, expectedRouteVersion int64, projectionKey string) (NativePublishState, bool, error) {
+	return ActivateNativePublishRouteForPurpose(ctx, key, nativeGroupID, aliasName, groupRevision, expectedRouteVersion, projectionKey, "")
+}
+
+// CheckDirectPolicyDefault avoids creating a projection for a known conflict.
+// Activation repeats this check under the tenant lock to cover a concurrent edit.
+func CheckDirectPolicyDefault(ctx context.Context, key SourceRouteKey, nativeGroupID string) error {
+	if global.DB == nil || key.TenantID == "" || key.DeploymentID == "" || nativeGroupID == "" {
+		return ErrSourceRouteUnavailable
+	}
+	return checkDirectPolicyDefault(global.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}), key, nativeGroupID)
+}
+func checkDirectPolicyDefault(tx *gorm.DB, key SourceRouteKey, nativeGroupID string) error {
+	var selected int64
+	if err := tx.Raw("SELECT COUNT(*) FROM notification_tenant_default_policies WHERE source_deployment_id=? AND tenant_id=? AND native_group_id=?", key.DeploymentID, key.TenantID, nativeGroupID).Scan(&selected).Error; err != nil {
+		return ErrSourceRouteUnavailable
+	}
+	if selected > 0 {
+		return ErrSourceRouteConflict
+	}
+	return nil
+}
+
+// A default follows the active alias revision. Serialize a change to direct-only
+// with default selection using the same tenant-before-alias lock order.
+func ActivateNativePublishRouteForPurpose(ctx context.Context, key SourceRouteKey, nativeGroupID, aliasName string, groupRevision, expectedRouteVersion int64, projectionKey, eventType string) (NativePublishState, bool, error) {
 	if global.DB == nil || key.DeploymentID == "" || key.TenantID == "" || key.LegacyGroup == "" || nativeGroupID == "" || aliasName == "" || groupRevision < 1 || expectedRouteVersion < 0 || projectionKey == "" {
 		return NativePublishState{}, false, ErrSourceRouteConflict
 	}
@@ -71,6 +96,14 @@ func ActivateNativePublishRoute(ctx context.Context, key SourceRouteKey, nativeG
 	replayed := false
 	db := global.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if eventType == "direct" {
+			if err := lockDefaultPolicyTenant(tx, key.DeploymentID, key.TenantID); err != nil {
+				return ErrSourceRouteUnavailable
+			}
+			if err := checkDirectPolicyDefault(tx, key, nativeGroupID); err != nil {
+				return err
+			}
+		}
 		if err := relational.LockTx(ctx, tx, sourceRouteAdvisoryKey(key)); err != nil {
 			return ErrSourceRouteUnavailable
 		}

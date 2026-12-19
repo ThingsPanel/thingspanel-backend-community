@@ -232,6 +232,7 @@ func GetAlarmInfoListByPage(d *model.GetAlarmInfoListByPageReq) (int64, interfac
 	if err != nil {
 		return 0, nil, err
 	}
+	attachAlarmNotifications(d.TenantID, list)
 	return count, list, nil
 }
 
@@ -285,7 +286,7 @@ func GetAlarmHistoryListByPage(d *model.GetAlarmHisttoryListByPage, tenantID str
 		_ = query.Device.Where(query.Device.ID.In(deviceIds...)).Select(query.Device.ID, query.Device.Name).Scan(&deviceList)
 		list[i]["alarm_device_list"] = deviceList
 	}
-	//查询设备命令
+	attachAlarmNotifications(tenantID, list)
 	return count, list, nil
 }
 

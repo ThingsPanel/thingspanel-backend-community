@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -20,10 +21,11 @@ type sourceGroupInspection struct {
 	Plugins            []sourceInspectionPlugin   `json:"plugins"`
 }
 type sourceInspectionGroup struct {
-	ID       string                  `json:"id"`
-	Enabled  bool                    `json:"enabled"`
-	Revision int64                   `json:"revision"`
-	Bindings []contract.GroupBinding `json:"bindings"`
+	EventType string                  `json:"eventType,omitempty"`
+	ID        string                  `json:"id"`
+	Enabled   bool                    `json:"enabled"`
+	Revision  int64                   `json:"revision"`
+	Bindings  []contract.GroupBinding `json:"bindings"`
 }
 type sourceInspectionInstance struct {
 	ID                   string                     `json:"id"`
@@ -40,6 +42,45 @@ type sourceInspectionPlugin struct {
 	PluginID      string `json:"pluginId"`
 	PluginVersion string `json:"pluginVersion"`
 	Enabled       bool   `json:"enabled"`
+}
+
+// A fixed group revision may mix unrestricted content with a single template
+// purpose. Never infer the purpose from the editable template or its latest revision.
+func snapshotEventType(ctx context.Context, tenant string, bindings []contract.GroupBinding, lookup func(context.Context, string, string) (TemplateVersion, error)) (string, error) {
+	purpose := ""
+	seen := make(map[string]bool)
+	for _, b := range bindings {
+		var content contentBinding
+		if contract.DecodeStrictJSON(b.ContentBinding, &content) != nil {
+			return "", coreFailure(400, "invalid_content_binding")
+		}
+		switch content.Kind {
+		case "text", "template":
+			if content.VersionID != "" {
+				return "", coreFailure(400, "invalid_content_binding")
+			}
+			continue
+		case "templateVersion":
+			if content.VersionID == "" {
+				return "", coreFailure(400, "invalid_content_binding")
+			}
+		default:
+			return "", coreFailure(400, "invalid_content_binding")
+		}
+		if seen[content.VersionID] {
+			continue
+		}
+		version, err := lookup(ctx, tenant, content.VersionID)
+		if err != nil {
+			return "", err
+		}
+		if version.TemplateVersionID != content.VersionID || (version.EventType != "alarm" && version.EventType != "direct") || (purpose != "" && purpose != version.EventType) {
+			return "", coreFailure(409, "event_type_mismatch")
+		}
+		purpose = version.EventType
+		seen[content.VersionID] = true
+	}
+	return purpose, nil
 }
 
 func (h *NotificationHTTPHandler) serveSourceGroupInspection(w http.ResponseWriter, r *http.Request) bool {
@@ -78,7 +119,12 @@ func (h *NotificationHTTPHandler) serveSourceGroupInspection(w http.ResponseWrit
 		writeNotificationFailure(w, r, coreFailure(404, "not_found"))
 		return true
 	}
-	result := sourceGroupInspection{SourceDeploymentID: principal.DeploymentID, TenantID: tenant, Group: sourceInspectionGroup{ID: group.ID, Enabled: group.Enabled, Revision: group.Revision, Bindings: group.Bindings}, Instances: []sourceInspectionInstance{}, Plugins: []sourceInspectionPlugin{}}
+	eventType, err := snapshotEventType(r.Context(), tenant, group.Bindings, h.Store.GetTemplateVersion)
+	if err != nil {
+		writeNotificationFailure(w, r, err)
+		return true
+	}
+	result := sourceGroupInspection{SourceDeploymentID: principal.DeploymentID, TenantID: tenant, Group: sourceInspectionGroup{EventType: eventType, ID: group.ID, Enabled: group.Enabled, Revision: group.Revision, Bindings: group.Bindings}, Instances: []sourceInspectionInstance{}, Plugins: []sourceInspectionPlugin{}}
 	instances, plugins := map[string]bool{}, map[string]bool{}
 	for _, binding := range group.Bindings {
 		if instances[binding.InstanceID] {

@@ -528,6 +528,7 @@ paths:
         '404': {$ref: '#/components/responses/DomainError'}
         '409': {$ref: '#/components/responses/DomainError'}
   /api/v2/notification-groups:
+    parameters: [{$ref: "#/components/parameters/BindingVersion"}]
     get:
       tags: [Groups]
       operationId: listNotificationGroups
@@ -557,7 +558,7 @@ paths:
         '409': {$ref: '#/components/responses/DomainError'}
         '422': {$ref: '#/components/responses/DomainError'}
   /api/v2/notification-groups/{id}:
-    parameters: [{$ref: '#/components/parameters/ResourceId'}]
+    parameters: [{$ref: "#/components/parameters/BindingVersion"}, {$ref: '#/components/parameters/ResourceId'}]
     get:
       tags: [Groups]
       operationId: getNotificationGroup
@@ -770,6 +771,370 @@ paths:
         '403': {$ref: '#/components/responses/ProtocolError'}
         '409': {$ref: '#/components/responses/ProtocolError'}
         '503': {$ref: '#/components/responses/ProtocolError'}
+  /api/v2/notification-recipients:
+    get:
+      operationId: listRecipientDirectory
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-contacts:
+    post:
+      operationId: createRecipientContact
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipientContactInput'
+      responses:
+        '201':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-contacts/{id}:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    put:
+      operationId: updateRecipientContact
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipientContactInput'
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-recipient-groups:
+    post:
+      operationId: createRecipientGroup
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipientGroupInput'
+      responses:
+        '201':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+    get:
+      operationId: listRecipientGroups
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-recipient-groups/{id}:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    put:
+      operationId: updateRecipientGroup
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipientGroupInput'
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+    get:
+      operationId: getRecipientGroup
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates:
+    post:
+      operationId: createNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationTemplateInput'
+      responses:
+        '201':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+    get:
+      operationId: listNotificationTemplates
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+      - in: query
+        name: channel
+        schema:
+          type: string
+          enum:
+          - email
+          - sms
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/{id}:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    put:
+      operationId: updateNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationTemplateInput'
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+    get:
+      operationId: getNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-recipient-groups/{id}/references:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    get:
+      operationId: listRecipientGroupReferences
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/variables:
+    get:
+      operationId: listNotificationTemplateVariables
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/preview:
+    post:
+      operationId: previewNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateSample'
+      responses:
+        '200':
+          description: Preview only. No delivery queued.
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/{id}/versions:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    post:
+      operationId: publishNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplatePublication'
+      responses:
+        '201':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+    get:
+      operationId: listNotificationTemplateVersions
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/{id}/versions/{versionId}:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    - name: versionId
+      required: true
+      schema:
+        type: string
+      in: path
+    get:
+      operationId: getNotificationTemplateVersion
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-templates/{id}/archive:
+    parameters:
+    - name: id
+      required: true
+      schema:
+        type: string
+      in: path
+    post:
+      operationId: archiveNotificationTemplate
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateArchive'
+      responses:
+        '200':
+          description: Tenant-scoped result
+        default:
+          $ref: '#/components/responses/DomainError'
+  /api/v2/notification-groups/preview:
+    post:
+      operationId: previewNotificationBindings
+      tags:
+      - Groups
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindingPreview'
+      responses:
+        '200':
+          description: Preview only. No delivery queued.
+        default:
+          $ref: '#/components/responses/DomainError'
 components:
   securitySchemes:
     UserJWT:
@@ -790,6 +1155,12 @@ components:
       scheme: bearer
       description: Per-instance receipt credential; tenant and instance scope are derived from the credential.
   parameters:
+    BindingVersion:
+      in: header
+      name: X-Notification-Binding-Version
+      description: Send 2 to read and save recipientGroup and templateVersion bindings. Older clients receive binding_upgrade_required for incompatible policies.
+      required: false
+      schema: {type: string, enum: ['2']}
     ResourceId:
       name: id
       in: path
@@ -1326,6 +1697,81 @@ components:
               recipient: {$ref: '#/components/schemas/Recipient'}
               content: {$ref: '#/components/schemas/Content'}
         expiresAt: {type: string, format: date-time}
+    RecipientContactInput:
+      type: object
+      additionalProperties: false
+      required: [name, enabled]
+      properties:
+        name: {type: string}
+        email: {type: string}
+        phone: {type: string}
+        enabled: {type: boolean}
+        expectedVersion: {type: integer, minimum: 1, description: Required on update}
+    RecipientGroupInput:
+      type: object
+      additionalProperties: false
+      required: [name, members]
+      properties:
+        name: {type: string}
+        expectedVersion: {type: integer, minimum: 1, description: Required on update}
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind]
+            properties:
+              id: {type: string}
+              kind: {type: string, enum: [member, contact]}
+    TemplateContent:
+      type: object
+      required: [eventType, channel, text]
+      properties:
+        eventType: {type: string, enum: [alarm, direct]}
+        channel: {type: string, enum: [email, sms]}
+        title: {type: string}
+        text: {type: string}
+    NotificationTemplateInput:
+      allOf:
+        - {$ref: '#/components/schemas/TemplateContent'}
+        - type: object
+          required: [name]
+          properties:
+            name: {type: string}
+            expectedVersion: {type: integer, minimum: 1, description: Required on update}
+    TemplateSample:
+      allOf:
+        - {$ref: '#/components/schemas/TemplateContent'}
+        - type: object
+          properties:
+            payload: {type: object}
+    TemplateArchive:
+      type: object
+      required: [expectedVersion]
+      properties:
+        expectedVersion: {type: integer, minimum: 1}
+    TemplatePublication:
+      allOf:
+        - {$ref: '#/components/schemas/TemplateArchive'}
+        - type: object
+          required: [channel]
+          properties:
+            channel: {type: string, enum: [email, sms]}
+    BindingPreview:
+      type: object
+      additionalProperties: false
+      required: [event, bindings]
+      properties:
+        event:
+          type: object
+          required: [sourceType]
+          properties:
+            sourceType: {type: string, enum: [alarm, direct]}
+            subject: {type: string}
+            text: {type: string}
+            variables: {type: object}
+        bindings: {type: array, items: {$ref: '#/components/schemas/GroupBinding'}}
     GroupCreate:
       type: object
       additionalProperties: false
@@ -1386,6 +1832,12 @@ components:
                 kind: {type: string, const: member}
                 userId: {$ref: '#/components/schemas/NonEmptyString'}
                 contactField: {type: string, enum: [email, phone, appDevice, applicationUserId]}
+            - type: object
+              additionalProperties: false
+              required: [kind, recipientGroupId]
+              properties:
+                kind: {type: string, const: recipientGroup}
+                recipientGroupId: {$ref: '#/components/schemas/NonEmptyString'}
         contentBinding:
           oneOf:
             - type: object
@@ -1403,6 +1855,12 @@ components:
                 templateId: {$ref: '#/components/schemas/NonEmptyString'}
                 locale: {type: string}
                 paramsMapping: {type: object, additionalProperties: {type: string}}
+            - type: object
+              additionalProperties: false
+              required: [kind, templateVersionId]
+              properties:
+                kind: {type: string, const: templateVersion}
+                templateVersionId: {$ref: '#/components/schemas/NonEmptyString'}
     Group:
       type: object
       additionalProperties: false
@@ -1414,7 +1872,7 @@ components:
         id: {$ref: '#/components/schemas/NonEmptyString'}
         revision: {type: integer, minimum: 1}
         version: {type: integer, minimum: 1}
-        migrationState: {type: string, enum: [native, legacy_unmigrated, projection_pending]}
+        migrationState: {type: string, enum: [native, legacy_unmigrated, projection_pending, binding_upgrade_required]}
         sourceProjections:
           type: array
           readOnly: true
@@ -1438,6 +1896,11 @@ components:
       properties:
         id: {$ref: '#/components/schemas/NonEmptyString'}
         source: {$ref: '#/components/schemas/Source'}
+        sourceDeploymentId: {type: string}
+        sourceEventId: {type: string}
+        actionId: {type: string}
+        policyId: {type: string}
+        policyRevision: {type: integer, minimum: 1}
         intakeStatus: {$ref: '#/components/schemas/IntakeStatus'}
         blockedReason: {type: string}
         createdAt: {type: string, format: date-time}

@@ -283,10 +283,10 @@ func SortedParamKeys(m map[string]string) []string {
 
 // EffectiveScope describes, for one device, which rules apply and why.
 type EffectiveScope struct {
-	RuleID   string
-	Source   string
+	RuleID    string
+	Source    string
 	BindingID string
-	Params   map[string]string
+	Params    map[string]string
 }
 
 // EffectiveBindings resolves the full picture for one device: template rows,
@@ -362,4 +362,27 @@ func paramCount(mysql bool) string {
 		return "coalesce(JSON_LENGTH(b.params),0)"
 	}
 	return "(SELECT count(*) FROM jsonb_object_keys(coalesce(b.params,'{}'::jsonb)))"
+}
+
+// DetachedTemplates returns explicit exclusions, never inferring an exclusion
+// from a missing binding. A live device override wins over template history.
+func (s *Store) DetachedTemplates(ctx context.Context, tenantID, ruleID, deviceID string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT b.device_config_id FROM auto_bindings b
+ WHERE b.tenant_id=$1 AND b.rule_id=$2 AND b.device_config_id IS NOT NULL
+ AND NOT b.enabled AND b.detached_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM auto_bindings d WHERE d.tenant_id=b.tenant_id
+ AND d.rule_id=b.rule_id AND d.device_id=$3 AND d.enabled)`, tenantID, ruleID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

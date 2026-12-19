@@ -201,6 +201,9 @@ func (s *SourceBridge) postJSON(ctx context.Context, path, idempotencyKey string
 		request.Header.Set("Authorization", "Bearer "+bearerToken)
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", idempotencyKey)
+		if path == sourceProjectPath {
+			request.Header.Set("X-Notification-Binding-Version", "2")
+		}
 		response, err := s.client.Do(request)
 		if err != nil {
 			return nil, nil, errors.New("source request failed")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -103,8 +104,14 @@ func ApplyNativePublish(ctx context.Context, request NativePublishRequest) (Nati
 		LegacyGroupID: key.LegacyGroup, NotificationGroupID: request.NativeGroupID,
 		GroupRevision: request.GroupRevision,
 	}
-	if err := bridge.ValidateNativePublishSnapshot(ctx, projection); err != nil {
+	eventType, err := bridge.nativePublishPurpose(ctx, projection)
+	if err != nil {
 		return empty, false, ErrNativePublishUnavailable
+	}
+	if eventType == "direct" {
+		if err := dal.CheckDirectPolicyDefault(ctx, key, request.NativeGroupID); err != nil {
+			return empty, false, mapNativePublishStoreError(err)
+		}
 	}
 	if err := dal.EnsureNativePublishAlias(ctx, key, key.LegacyGroup, request.Name); err != nil {
 		return empty, false, mapNativePublishStoreError(err)
@@ -112,8 +119,8 @@ func ApplyNativePublish(ctx context.Context, request NativePublishRequest) (Nati
 	if _, err := bridge.RegisterProjection(ctx, projection, request.IdempotencyKey); err != nil {
 		return empty, false, ErrNativePublishUnavailable
 	}
-	state, replayed, err := dal.ActivateNativePublishRoute(ctx, key, request.NativeGroupID, request.Name,
-		request.GroupRevision, request.ExpectedRouteVersion, request.IdempotencyKey)
+	state, replayed, err := dal.ActivateNativePublishRouteForPurpose(ctx, key, request.NativeGroupID, request.Name,
+		request.GroupRevision, request.ExpectedRouteVersion, request.IdempotencyKey, eventType)
 	if err != nil {
 		return empty, false, mapNativePublishStoreError(err)
 	}
@@ -125,55 +132,87 @@ func ApplyNativePublish(ctx context.Context, request NativePublishRequest) (Nati
 // Core snapshot endpoint applies the same tenant-grant scope when assembling
 // its plugin registry; every referenced registration must be present here.
 func (s *SourceBridge) ValidateNativePublishSnapshot(ctx context.Context, request SourceGroupProjectionRequest) error {
+	_, err := s.nativePublishPurpose(ctx, request)
+	return err
+}
+
+// A missing purpose is valid only for a legacy group without version references.
+func validateSnapshotPurpose(group sourceSnapshotGroup) error {
+	referenced := false
+	for _, b := range group.Bindings {
+		var content struct {
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(b.ContentBinding, &content) != nil {
+			return errors.New("invalid snapshot content")
+		}
+		switch content.Kind {
+		case "templateVersion":
+			referenced = true
+		case "template", "text":
+		default:
+			return errors.New("invalid snapshot content")
+		}
+	}
+	if referenced && (group.EventType == "alarm" || group.EventType == "direct") || !referenced && group.EventType == "" {
+		return nil
+	}
+	return errors.New("invalid snapshot event type")
+}
+
+func (s *SourceBridge) nativePublishPurpose(ctx context.Context, request SourceGroupProjectionRequest) (string, error) {
 	if !s.Enabled() || s.base == nil || request.SourceDeploymentID != s.config.DeploymentID || request.TenantID == "" || request.NotificationGroupID == "" || request.GroupRevision < 1 {
-		return errors.New("native publish snapshot unavailable")
+		return "", errors.New("native publish snapshot unavailable")
 	}
 	snapshot, err := fetchManagedGroupSnapshot(ctx, s.client, s.base, s.config.Credentials, request)
 	if err != nil || snapshot.SourceDeploymentID != request.SourceDeploymentID || snapshot.TenantID != request.TenantID ||
 		snapshot.Group.ID != request.NotificationGroupID || !snapshot.Group.Enabled || snapshot.Group.Revision != request.GroupRevision {
-		return errors.New("native publish snapshot unavailable")
+		return "", errors.New("native publish snapshot unavailable")
+	}
+	if err := validateSnapshotPurpose(snapshot.Group); err != nil {
+		return "", err
 	}
 	instances := make(map[string]sourceSnapshotInstance, len(snapshot.Instances))
 	for _, instance := range snapshot.Instances {
 		if instance.ID == "" || instance.PluginRegistrationID == "" || !instance.Enabled || instance.ConfigVersion < 1 {
-			return errors.New("native publish target unavailable")
+			return "", errors.New("native publish target unavailable")
 		}
 		if _, duplicate := instances[instance.ID]; duplicate {
-			return errors.New("native publish target unavailable")
+			return "", errors.New("native publish target unavailable")
 		}
 		instances[instance.ID] = instance
 	}
 	plugins := make(map[string]sourceSnapshotPlugin, len(snapshot.Plugins))
 	for _, plugin := range snapshot.Plugins {
 		if plugin.ID == "" || plugin.PluginID == "" || plugin.PluginVersion == "" || !plugin.Enabled {
-			return errors.New("native publish plugin unavailable")
+			return "", errors.New("native publish plugin unavailable")
 		}
 		if _, duplicate := plugins[plugin.ID]; duplicate {
-			return errors.New("native publish plugin unavailable")
+			return "", errors.New("native publish plugin unavailable")
 		}
 		plugins[plugin.ID] = plugin
 	}
 	if len(snapshot.Group.Bindings) == 0 {
-		return errors.New("native publish group has no targets")
+		return "", errors.New("native publish group has no targets")
 	}
 	usedInstances := make(map[string]struct{}, len(snapshot.Group.Bindings))
 	usedPlugins := make(map[string]struct{}, len(snapshot.Group.Bindings))
 	for _, binding := range snapshot.Group.Bindings {
 		instance, ok := instances[binding.InstanceID]
 		if !ok || binding.BindingID == "" {
-			return errors.New("native publish binding unavailable")
+			return "", errors.New("native publish binding unavailable")
 		}
 		_, ok = plugins[instance.PluginRegistrationID]
 		if !ok {
-			return errors.New("native publish grant unavailable")
+			return "", errors.New("native publish grant unavailable")
 		}
 		usedInstances[instance.ID] = struct{}{}
 		usedPlugins[instance.PluginRegistrationID] = struct{}{}
 	}
 	if len(usedInstances) != len(instances) || len(usedPlugins) != len(plugins) {
-		return errors.New("native publish snapshot has unbound targets")
+		return "", errors.New("native publish snapshot has unbound targets")
 	}
-	return nil
+	return snapshot.Group.EventType, nil
 }
 
 func nativePublishRouteKey(deploymentID, tenantID, nativeGroupID string) dal.SourceRouteKey {

@@ -72,3 +72,13 @@ func TestAutomationPolicyReaderBoundaries(t *testing.T) {
 		t.Fatalf("unauthorized requests reached policy owner: %d", calls)
 	}
 }
+
+func TestAutomationAlarmRejectsDirectPolicy(t *testing.T) {
+	p := service.DefaultPolicySummary{NativeGroupID: "native", AliasGroupID: "alias", GroupRevision: 1, Ready: true, EventType: "direct"}
+	view := service.TenantDefaultPolicyView{Selected: &p, AvailablePolicies: []service.DefaultPolicySummary{p}}
+	for _, alias := range []string{"", "alias"} {
+		if _, ok := selectAutomationPolicy(view, alias); ok {
+			t.Fatal("alarm resolved direct policy")
+		}
+	}
+}

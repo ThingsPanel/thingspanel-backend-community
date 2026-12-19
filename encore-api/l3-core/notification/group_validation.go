@@ -91,10 +91,24 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 			fields = append(fields, contract.FieldError{Field: prefix + ".instanceId", Reason: "channel_unsupported"})
 			continue
 		}
-		if err := validateGroupRecipient(binding.RecipientSource, instance.Channel, plugin.Manifest.RecipientSchema, plugin.Manifest.PluginID); err != nil {
+		var a recipientBinding
+		var c contentBinding
+		if contract.DecodeStrictJSON(binding.RecipientSource, &a) != nil || contract.DecodeStrictJSON(binding.ContentBinding, &c) != nil || !validReferenceShapes(a, c) {
+			fields = append(fields, contract.FieldError{Field: prefix, Reason: "invalid_group_binding"})
+			continue
+		}
+		if a.Kind == "recipientGroup" {
+			if instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS {
+				fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: "channel_mismatch"})
+			}
+		} else if err := validateGroupRecipient(binding.RecipientSource, instance.Channel, plugin.Manifest.RecipientSchema, plugin.Manifest.PluginID); err != nil {
 			fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: groupValidationReason(err)})
 		}
-		if err := validateGroupContent(binding.ContentBinding, plugin.Manifest.ContentModes); err != nil {
+		if c.Kind == "templateVersion" {
+			if !containsString(plugin.Manifest.ContentModes, "text") || instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS {
+				fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding", Reason: "channel_mismatch"})
+			}
+		} else if err := validateGroupContent(binding.ContentBinding, plugin.Manifest.ContentModes); err != nil {
 			fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding", Reason: groupValidationReason(err)})
 		}
 	}

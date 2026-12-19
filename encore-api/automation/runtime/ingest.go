@@ -120,6 +120,11 @@ func (r *Runtime) evaluateForDevice(ctx context.Context, e *store.IngestEvent, s
 			r.recordEvaluationError(ctx, rule, e, berr)
 			continue
 		}
+		// Binding lookup returns broad candidates. An unrelated input (especially
+		// a relayed alarm) must not replay a previously true telemetry value.
+		if !subscribesTo(effective.Definition.Trigger, e) && (effective.Definition.Recovery == nil || !subscribesTo(*effective.Definition.Recovery, e)) {
+			continue
+		}
 		if err := r.evaluateRule(ctx, effective, e, seq, now); err != nil {
 			// One broken rule must not block the others or lose the receipt.
 			r.recordEvaluationError(ctx, rule, e, err)
@@ -180,6 +185,24 @@ func (r *Runtime) evaluateRule(ctx context.Context, rule *store.Rule, e *store.I
 
 	if def.Kind == domain.KindAlarm {
 		return r.applyAlarmVerdict(ctx, rule, e.DeviceID, scope, res, seq, now, causeOf(e))
+	}
+
+	if _, ok := linkedAlarm(def); ok {
+		c := causeOf(e)
+		switch res.Verdict {
+		case domain.VerdictTrue:
+			c.linkEdge = TransitionQualified
+		case domain.VerdictFalse:
+			res = domain.Evaluate(*def.Recovery, r.evalContext(ctx, rule, e.DeviceID, &sample, now))
+			if res.Verdict != domain.VerdictTrue {
+				return nil
+			}
+			c.linkEdge = TransitionClear
+		default:
+			return nil
+		}
+		_, err := r.acceptRun(ctx, rule, e.DeviceID, e.EventID, c, res, now, seq)
+		return err
 	}
 
 	switch res.Verdict {
@@ -275,4 +298,15 @@ func (r *Runtime) holdPending(ctx context.Context, rule *store.Rule, deviceID, s
 			"verdict": string(res.Verdict), "reasons": res.Reasons,
 		})
 	return nil
+}
+
+func subscribesTo(trigger domain.Trigger, event *store.IngestEvent) bool {
+	for _, group := range trigger.Groups {
+		for _, c := range group.Conditions {
+			if c.Signal == event.Signal && c.Key == event.Key && (c.Source != "device" || c.DeviceID == event.DeviceID) {
+				return true
+			}
+		}
+	}
+	return false
 }

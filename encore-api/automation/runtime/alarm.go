@@ -404,7 +404,7 @@ func (r *Runtime) decideQualified(ctx context.Context, tx *sql.Tx, in decisionIn
 		}); err != nil {
 			return Decision{}, err
 		}
-		if err := r.publishAlarmEvent(ctx, tx, rule, ep, in.seq, TransitionQualified, "active", tid, in.c); err != nil {
+		if err := r.publishAlarmEvent(ctx, tx, rule, ep, in.seq, TransitionQualified, "active", tid, in); err != nil {
 			return Decision{}, err
 		}
 		return Decision{Outcome: OutcomeQualified, EpisodeID: ep.ID, TransitionID: tid}, nil
@@ -466,6 +466,7 @@ func (r *Runtime) decideClear(ctx context.Context, tx *sql.Tx, in decisionInput,
 				return Decision{Outcome: OutcomeNoTransition, ReasonCode: ReasonWaitingRecovery,
 					EpisodeID: active.ID}, nil
 			}
+			in.res = rec
 			evidence = evidenceBytes(rec, in.source+":recovery", in.evidence)
 		case domain.VerdictFalse:
 			if err := r.recordFactBytes(ctx, tx, active, TransitionNoTransition, in.seq, evidence); err != nil {
@@ -512,7 +513,7 @@ func (r *Runtime) decideClear(ctx context.Context, tx *sql.Tx, in decisionInput,
 	}); err != nil {
 		return Decision{}, err
 	}
-	if err := r.publishAlarmEvent(ctx, tx, rule, active, in.seq, TransitionClear, "cleared", tid, in.c); err != nil {
+	if err := r.publishAlarmEvent(ctx, tx, rule, active, in.seq, TransitionClear, "cleared", tid, in); err != nil {
 		return Decision{}, err
 	}
 	return Decision{Outcome: OutcomeCleared, EpisodeID: active.ID, TransitionID: tid}, nil
@@ -562,7 +563,8 @@ func (r *Runtime) recordFactBytes(ctx context.Context, tx *sql.Tx, ep *store.Epi
 // for whoever consumes it), the policy and subject, the sequence and the causal
 // chain, so a linked rule can be traced back and stopped at the hop limit.
 func (r *Runtime) publishAlarmEvent(ctx context.Context, tx *sql.Tx, rule *store.Rule,
-	ep *store.Episode, seq int64, kind, state, transitionID string, c cause) error {
+	ep *store.Episode, seq int64, kind, state, transitionID string, in decisionInput) error {
+	c := in.c
 
 	root := c.Root
 	if root == "" {
@@ -579,7 +581,7 @@ func (r *Runtime) publishAlarmEvent(ctx context.Context, tx *sql.Tx, rule *store
 	if _, err := r.store.PublishEvent(ctx, tx, NewID(), rule.TenantID, "alarm."+kind, ep.ID, payload); err != nil {
 		return err
 	}
-	return r.enqueueAlarmNotification(ctx, tx, rule, ep, transitionID, kind)
+	return r.enqueueAlarmNotification(ctx, tx, rule, ep, transitionID, kind, in)
 }
 
 // enqueueAlarmNotification writes the notification intent in the same transaction
@@ -591,19 +593,35 @@ func (r *Runtime) publishAlarmEvent(ctx context.Context, tx *sql.Tx, rule *store
 // here — group revision, occurrence time and expiry — so a later edit of the
 // notification group cannot rewrite a message that is already queued.
 func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule *store.Rule,
-	ep *store.Episode, transitionID, kind string) error {
+	ep *store.Episode, transitionID, kind string, inputs ...decisionInput) error {
 
 	spec := rule.Definition.Alarm
+	source := rule.BindingSource
+	if source == "" {
+		source = ep.Source
+	}
+	trace := map[string]any{"source": source, "ruleId": rule.ID, "deviceId": ep.SubjectID, "bindingId": rule.BindingID}
+	save := func(reason string) error {
+		trace["reason"] = reason
+		return r.store.FreezeAlarmTrace(ctx, tx, rule.TenantID, transitionID, trace)
+	}
 	if spec == nil || (spec.NotifyPolicyID == "" && !spec.NotifyUseDefault && spec.NotifyAliasID == "") {
-		return nil
+		return save("disabled")
 	}
 	// Only the two real state changes notify. An "unknown" note is a fact for the
 	// operator, not a reason to page somebody at 3am.
 	if kind != TransitionQualified && kind != TransitionClear {
 		return nil
 	}
+	trace["mode"] = "explicit"
 	policyID, revision, resolutionError := spec.NotifyPolicyID, spec.NotifyRevision, ""
 	if spec.NotifyUseDefault || spec.NotifyAliasID != "" {
+		if spec.NotifyAliasID != "" {
+			trace["mode"] = "alias"
+			trace["aliasId"] = spec.NotifyAliasID
+		} else {
+			trace["mode"] = "default"
+		}
 		resolver, ok := r.notif.(ports.NotificationPolicyResolver)
 		if !ok {
 			resolutionError = "notification policy resolver not configured"
@@ -612,19 +630,22 @@ func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule
 			if err != nil {
 				resolutionError = "notification policy unavailable"
 			} else if !snapshot.Configured {
-				return nil // No default: persist the alarm without a delivery intent.
+				if spec.NotifyAliasID != "" {
+					return save("alias_missing")
+				}
+				return save("no_default")
 			} else {
 				policyID, revision = snapshot.PolicyID, snapshot.GroupRevision
 			}
 		}
 	}
 	now := r.Now()
-	text := "告警触发：" + rule.Name
-	subject := "设备告警触发"
-	if kind == TransitionClear {
-		text = "告警恢复：" + rule.Name
-		subject = "设备告警恢复"
+	var in decisionInput
+	if len(inputs) > 0 {
+		in = inputs[0]
 	}
+	meta := r.alarmMetadata(ctx, rule.TenantID, ep.SubjectID)
+	subject, text := alarmMail(rule, ep, kind, in, meta, now)
 	body, _ := json.Marshal(map[string]any{
 		"policy_id":        policyID,
 		"group_revision":   revision,
@@ -640,8 +661,18 @@ func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule
 			"transition_id": transitionID, "kind": kind,
 		},
 	})
+	eventID := NewID()
+	trace["policyId"], trace["revision"] = policyID, revision
+	trace["eventId"], trace["actionId"] = eventID, "alarm:"+transitionID+":notify"
+	reason := "queued"
+	if resolutionError != "" {
+		reason = "resolution_failed"
+	}
+	if err := save(reason); err != nil {
+		return err
+	}
 	_, err := r.store.EnqueueOutbox(ctx, tx, &store.OutboxItem{
-		ID: NewID(), TenantID: rule.TenantID, Kind: "notification",
+		ID: eventID, TenantID: rule.TenantID, Kind: "notification",
 		ScopeKey: "alarm:" + ep.ID, Generation: 0,
 		// The transition id makes the intent exactly-once per transition, no
 		// matter how many times the decision is replayed.
@@ -713,6 +744,25 @@ func (r *Runtime) performAlarm(ctx context.Context, run *store.Run, stepID strin
 		return stepFailed, nil
 	}
 	subject := run.DeviceID
+	// A manually invoked rule can lack a trigger device. Resolve "target"
+	// only from the frozen selection, never from arbitrary request input.
+	if subject == "" && step.DeviceRef == "target" {
+		targets, err := r.store.ListTargets(ctx, run.ID)
+		if err != nil {
+			return stepFailed, err
+		}
+		var reason string
+		subject, reason = singleAlarmTarget(targets)
+		if reason == "" {
+			if problem, unavailable := r.recheckTargets(ctx, run, nil, []string{subject})[subject]; unavailable {
+				reason = problem.code
+			}
+		}
+		if reason != "" {
+			detail, _ := json.Marshal(map[string]string{"reason": reason, "policy_id": policy.ID})
+			return stepFailed, r.store.UpdateStepStatus(ctx, stepID, "failed", string(detail))
+		}
+	}
 	if step.DeviceRef != "" && step.DeviceRef != "self" && step.DeviceRef != "target" {
 		subject = step.DeviceRef
 	}
@@ -723,15 +773,28 @@ func (r *Runtime) performAlarm(ctx context.Context, run *store.Run, stepID strin
 	// The action id is the run's step identity: stable across retries, different
 	// for a second run. That is what makes "重投不重复执行" true at the alarm
 	// owner instead of relying on the dispatcher to behave.
+	var frozen struct {
+		Observation *alarmObservation `json:"alarm_observation"`
+	}
+	if json.Unmarshal(run.Snapshot, &frozen) != nil {
+		frozen.Observation = nil
+	}
+	payload := map[string]any{"run_id": run.ID, "causal_root": run.CausalRoot, "causal_hop": run.CausalHop}
+	if frozen.Observation != nil {
+		payload["observation"] = frozen.Observation
+		payload["observation_device_id"] = run.DeviceID
+		// A target may differ from the sensor that triggered the scene.
+		if subject != run.DeviceID {
+			frozen.Observation = nil
+		}
+	}
 	dec, err := r.SubmitAlarmEvent(ctx, run.TenantID, policy.ID, AlarmEventRequest{
 		ActionID:  stepID,
 		Source:    "automation",
 		Kind:      kind,
 		SubjectID: subject,
-		Payload: map[string]any{
-			"run_id": run.ID, "causal_root": run.CausalRoot, "causal_hop": run.CausalHop,
-		},
-		Cause: cause{Root: run.CausalRoot, Hop: run.CausalHop, EventID: run.TriggerEventID},
+		Payload:   payload,
+		Cause:     cause{Scene: frozen.Observation, Root: run.CausalRoot, Hop: run.CausalHop, EventID: run.TriggerEventID},
 	})
 	if err != nil {
 		return stepFailed, err
@@ -773,4 +836,24 @@ func (r *Runtime) PolicyRevision(ctx context.Context, tenantID, policyID string)
 		return nil, fmt.Errorf("%w: rule %s is not an alarm policy", store.ErrNotFound, policyID)
 	}
 	return rule, nil
+}
+
+func singleAlarmTarget(targets []store.Target) (string, string) {
+	var subject string
+	for _, target := range targets {
+		if !target.Selected {
+			continue
+		}
+		if target.DeviceID == "" {
+			return "", "missing_subject"
+		}
+		if subject != "" && subject != target.DeviceID {
+			return "", "ambiguous_alarm_subject"
+		}
+		subject = target.DeviceID
+	}
+	if subject == "" {
+		return "", "missing_subject"
+	}
+	return subject, ""
 }

@@ -14,6 +14,7 @@ var (
 )
 
 type DefaultPolicySummary struct {
+	EventType     string `json:"eventType,omitempty"`
 	NativeGroupID string `json:"nativeGroupId"`
 	AliasGroupID  string `json:"aliasGroupId"`
 	Name          string `json:"name"`
@@ -52,10 +53,10 @@ func GetTenantDefaultPolicy(ctx context.Context, tenantID string) (TenantDefault
 	view.Version = selected.Version
 	view.AvailablePolicies = make([]DefaultPolicySummary, 0, len(available))
 	for _, state := range available {
-		if !summaryFromNativeState(state).Ready || !defaultPolicySnapshotReady(ctx, bridge, tenantID, state) {
-			continue
+		summary := checkedPolicySummary(ctx, bridge, tenantID, state)
+		if summary.Ready {
+			view.AvailablePolicies = append(view.AvailablePolicies, summary)
 		}
-		view.AvailablePolicies = append(view.AvailablePolicies, summaryFromNativeState(state))
 	}
 	if selected.NativeGroupID != nil && selected.AliasGroupID != nil {
 		nativeID, aliasID := *selected.NativeGroupID, *selected.AliasGroupID
@@ -63,11 +64,13 @@ func GetTenantDefaultPolicy(ctx context.Context, tenantID string) (TenantDefault
 		state, stateErr := dal.GetNativePublishState(ctx, key, nativeID)
 		if stateErr != nil {
 			state = dal.NativePublishState{NativeGroupID: nativeID, LegacyGroupID: aliasID, GroupRevision: selected.GroupRevision, Status: "unavailable", Engine: "legacy"}
-		} else if summaryFromNativeState(state).Ready && !defaultPolicySnapshotReady(ctx, bridge, tenantID, state) {
-			state.Status = "unavailable"
-			state.Published = false
 		}
-		view.Selected = ptrDefaultPolicySummary(summaryFromNativeState(state))
+		summary := checkedPolicySummary(ctx, bridge, tenantID, state)
+		if summary.EventType == "direct" {
+			summary.Ready = false
+			summary.Status = "unavailable"
+		}
+		view.Selected = &summary
 	}
 	return view, nil
 }
@@ -79,6 +82,7 @@ func SetTenantDefaultPolicy(ctx context.Context, tenantID, nativeGroupID string,
 		return view, ErrDefaultPolicyInvalid
 	}
 	aliasID := ""
+	var checkedRevision int64
 	if nativeGroupID != "" {
 		aliasID = deterministicNativeAliasID(bridge.DeploymentID(), tenantID, nativeGroupID)
 		key := dal.SourceRouteKey{DeploymentID: bridge.DeploymentID(), TenantID: tenantID, LegacyGroup: aliasID}
@@ -86,11 +90,13 @@ func SetTenantDefaultPolicy(ctx context.Context, tenantID, nativeGroupID string,
 		if err != nil {
 			return view, ErrDefaultPolicyUnavailable
 		}
-		if !summaryFromNativeState(state).Ready || !defaultPolicySnapshotReady(ctx, bridge, tenantID, state) {
+		summary := checkedPolicySummary(ctx, bridge, tenantID, state)
+		if !summary.Ready || summary.EventType == "direct" {
 			return view, ErrDefaultPolicyInvalid
 		}
+		checkedRevision = summary.GroupRevision
 	}
-	if _, err := dal.SetTenantDefaultPolicy(ctx, bridge.DeploymentID(), tenantID, nativeGroupID, aliasID, expectedVersion); err != nil {
+	if _, err := dal.SetCheckedTenantDefaultPolicy(ctx, bridge.DeploymentID(), tenantID, nativeGroupID, aliasID, expectedVersion, checkedRevision); err != nil {
 		switch {
 		case errors.Is(err, dal.ErrDefaultPolicyConflict):
 			return view, ErrDefaultPolicyConflict
@@ -103,27 +109,34 @@ func SetTenantDefaultPolicy(ctx context.Context, tenantID, nativeGroupID string,
 	return GetTenantDefaultPolicy(ctx, tenantID)
 }
 
-// defaultPolicySnapshotReady reuses the same bounded, TLS-verified Core
-// snapshot check used before publishing. It runs only in management reads and
-// writes, never while an alarm transaction holds its routing locks.
-func defaultPolicySnapshotReady(ctx context.Context, bridge *SourceBridge, tenantID string, state dal.NativePublishState) bool {
-	if bridge == nil || !bridge.Enabled() || tenantID == "" || !state.Published || !state.Enabled || state.Engine != "encore" || state.LegacyGroupID == "" || state.NativeGroupID == "" || state.GroupRevision < 1 {
-		return false
+// Reuse the verified tenant and revision snapshot; never make a second
+// lookup of the current template version to decide eligibility.
+func checkedPolicySummary(ctx context.Context, bridge *SourceBridge, tenantID string, state dal.NativePublishState) DefaultPolicySummary {
+	summary := summaryFromNativeState(state)
+	if !summary.Ready {
+		return summary
 	}
-	request := SourceGroupProjectionRequest{
-		SourceDeploymentID: bridge.DeploymentID(), TenantID: tenantID,
-		LegacyGroupID: state.LegacyGroupID, NotificationGroupID: state.NativeGroupID,
-		GroupRevision: state.GroupRevision,
+	if bridge == nil || !bridge.Enabled() || tenantID == "" || state.LegacyGroupID == "" || state.NativeGroupID == "" || state.GroupRevision < 1 {
+		summary.Ready = false
+		summary.Status = "unavailable"
+		return summary
 	}
-	return bridge.ValidateNativePublishSnapshot(ctx, request) == nil
+	eventType, err := bridge.nativePublishPurpose(ctx, SourceGroupProjectionRequest{
+		SourceDeploymentID: bridge.DeploymentID(), TenantID: tenantID, LegacyGroupID: state.LegacyGroupID, NotificationGroupID: state.NativeGroupID, GroupRevision: state.GroupRevision,
+	})
+	if err != nil {
+		summary.Status = "unavailable"
+		summary.Ready = false
+	} else {
+		summary.EventType = eventType
+	}
+	return summary
 }
 
 func summaryFromNativeState(state dal.NativePublishState) DefaultPolicySummary {
 	return DefaultPolicySummary{NativeGroupID: state.NativeGroupID, AliasGroupID: state.LegacyGroupID, Name: state.Name,
 		GroupRevision: state.GroupRevision, RouteVersion: state.RouteVersion, Status: state.Status, Ready: state.Published && state.Enabled && state.Engine == "encore"}
 }
-
-func ptrDefaultPolicySummary(value DefaultPolicySummary) *DefaultPolicySummary { return &value }
 
 func validNativeGroupIDOrEmpty(value string) bool {
 	if value == "" {

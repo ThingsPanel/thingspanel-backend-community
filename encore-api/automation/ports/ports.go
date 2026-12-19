@@ -462,6 +462,7 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 			NotificationID string   `json:"notificationId"`
 			DeliveryIDs    []string `json:"deliveryIds"`
 			IntakeStatus   string   `json:"intakeStatus"`
+			BlockedReason  string   `json:"blockedReason"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(payload, &envelope); err != nil {
@@ -477,6 +478,15 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 	}
 	switch {
 	case resp.StatusCode == http.StatusAccepted && envelope.Data.Accepted:
+		// A blocked plan has a request ID for audit, but no deliveries.
+		// Never convert its HTTP 202 into a successful automation step.
+		if envelope.Data.IntakeStatus == "blocked" {
+			reason := envelope.Data.BlockedReason
+			if reason == "" {
+				reason = "notification_blocked"
+			}
+			return NotificationResult{State: NotificationFailed, NotificationID: envelope.Data.NotificationID, Message: reason}, nil
+		}
 		if isProviderUnknown(envelope.Data.IntakeStatus, envelope.Data.DeliveryIDs) {
 			return NotificationResult{
 				State: NotificationProviderUnknown, NotificationID: envelope.Data.NotificationID,
@@ -512,6 +522,14 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 // The community device list returns is_online as 0/1, not as a boolean, and it
 // exposes no capability list. Both are represented faithfully here instead of
 // being coerced into a convenient but wrong shape.
+type AlarmMetadata struct {
+	DeviceName, TemplateName string
+	Measurements             map[string]Measurement
+}
+type Measurement struct{ Name, Unit string }
+type AlarmDirectory interface {
+	AlarmMetadata(context.Context, string, string) (AlarmMetadata, error)
+}
 type Device struct {
 	ID             string   `json:"id"`
 	TenantID       string   `json:"tenant_id"`

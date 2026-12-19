@@ -93,6 +93,18 @@ func GetTenantDefaultPolicy(ctx context.Context, deploymentID, tenantID string) 
 // that also protects first-row creation. It takes locks in the same order as
 // source alarm resolution (tenant policy, then native alias route).
 func SetTenantDefaultPolicy(ctx context.Context, deploymentID, tenantID, nativeGroupID, aliasGroupID string, expectedVersion int64) (TenantDefaultPolicyRecord, error) {
+	return setTenantDefaultPolicy(ctx, deploymentID, tenantID, nativeGroupID, aliasGroupID, expectedVersion, 0)
+}
+
+// SetCheckedTenantDefaultPolicy rejects a publication change between the Core
+// snapshot check and acquiring the alias lock.
+func SetCheckedTenantDefaultPolicy(ctx context.Context, deploymentID, tenantID, nativeGroupID, aliasGroupID string, expectedVersion, checkedRevision int64) (TenantDefaultPolicyRecord, error) {
+	if nativeGroupID != "" && checkedRevision < 1 {
+		return TenantDefaultPolicyRecord{}, ErrDefaultPolicyInvalid
+	}
+	return setTenantDefaultPolicy(ctx, deploymentID, tenantID, nativeGroupID, aliasGroupID, expectedVersion, checkedRevision)
+}
+func setTenantDefaultPolicy(ctx context.Context, deploymentID, tenantID, nativeGroupID, aliasGroupID string, expectedVersion, checkedRevision int64) (TenantDefaultPolicyRecord, error) {
 	var out TenantDefaultPolicyRecord
 	if global.DB == nil || deploymentID == "" || tenantID == "" || expectedVersion < 0 {
 		return out, ErrDefaultPolicyInvalid
@@ -134,6 +146,9 @@ func SetTenantDefaultPolicy(ctx context.Context, deploymentID, tenantID, nativeG
 				WHERE source_deployment_id = ? AND tenant_id = ? AND legacy_group_id = ? FOR UPDATE`, deploymentID, tenantID, aliasGroupID).Scan(&route)
 			if routeResult.Error != nil || routeResult.RowsAffected != 1 || route.Engine != "encore" || route.ActiveID == nil || *route.ActiveID != nativeGroupID || route.Revision < 1 {
 				return ErrDefaultPolicyInvalid
+			}
+			if checkedRevision > 0 && route.Revision != checkedRevision {
+				return ErrDefaultPolicyConflict
 			}
 			var alias struct {
 				Status string `gorm:"column:status"`
@@ -269,6 +284,7 @@ func saveAlarmWithDefault(ctx context.Context, deploymentID, tenantID string, al
 			return err
 		}
 		if !found {
+			setAlarmRemark(alarm, "no_default")
 			if err := tx.Create(alarm).Error; err != nil {
 				return err
 			}
@@ -283,6 +299,8 @@ func saveAlarmWithDefault(ctx context.Context, deploymentID, tenantID string, al
 		}
 		if route.Engine == "blocked" {
 			setAlarmRemark(alarm, "default_policy_unavailable")
+		} else {
+			setAlarmRemark(alarm, "notification_default")
 		}
 		if err := tx.Create(alarm).Error; err != nil {
 			return err

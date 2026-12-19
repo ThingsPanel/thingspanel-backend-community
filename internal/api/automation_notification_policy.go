@@ -62,10 +62,10 @@ func selectAutomationPolicy(view service.TenantDefaultPolicyView, alias string) 
 		if view.Selected == nil {
 			return nil, true
 		}
-		return view.Selected, view.Selected.Ready && view.Selected.NativeGroupID != "" && view.Selected.GroupRevision > 0
+		return view.Selected, view.Selected.Ready && view.Selected.EventType != "direct" && view.Selected.NativeGroupID != "" && view.Selected.GroupRevision > 0
 	}
 	for _, p := range view.AvailablePolicies {
-		if p.AliasGroupID == alias && p.Ready && p.NativeGroupID != "" && p.GroupRevision > 0 {
+		if p.AliasGroupID == alias && p.Ready && p.EventType != "direct" && p.NativeGroupID != "" && p.GroupRevision > 0 {
 			return &p, true
 		}
 	}

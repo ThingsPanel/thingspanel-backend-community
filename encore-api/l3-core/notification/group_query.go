@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 
@@ -94,4 +95,59 @@ func attachGroupProjections(ctx context.Context, store groupQueryStore, tenant s
 		group.SourceProjections = []contract.SourceGroupProjection{}
 	}
 	return group, nil
+}
+
+// Bindings are encrypted. Inspect only tenant-owned drafts and revisions
+// registered with the source, without exposing the other targets or content.
+func (s *Store) recipientPolicyReferences(ctx context.Context, tenant, id string, q url.Values) (any, error) {
+	page, size, err := parseNotificationGroupPage(q)
+	if err != nil {
+		return nil, coreFailure(400, "invalid_request")
+	}
+	groups, err := s.ListGroups(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	items := []any{}
+	total := 0
+	for _, g := range groups {
+		projections, e := s.ListGroupProjections(ctx, tenant, g.ID)
+		if e != nil {
+			return nil, e
+		}
+		revisions := map[int64]bool{g.Revision: false}
+		for _, p := range projections {
+			revisions[p.GroupRevision] = true
+		}
+		matched := false
+		for rev := range revisions {
+			v := g
+			if rev != g.Revision {
+				v, e = s.GetGroupRevision(ctx, tenant, g.ID, rev)
+				if e != nil {
+					return nil, e
+				}
+			}
+			for _, b := range v.Bindings {
+				var a recipientBinding
+				if json.Unmarshal(b.RecipientSource, &a) != nil {
+					return nil, storeErr(StoreErrorUnavailable)
+				}
+				if a.Kind == "recipientGroup" && a.GroupID == id {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if matched {
+			if total >= (page-1)*size && len(items) < size {
+				items = append(items, map[string]any{"id": g.ID, "name": g.Name, "version": g.Version})
+			}
+			total++
+		}
+	}
+	return map[string]any{"items": items, "total": total, "page": page, "pageSize": size}, nil
 }

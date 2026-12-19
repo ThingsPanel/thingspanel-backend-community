@@ -32,6 +32,7 @@ type SourceResolver struct {
 }
 
 type recipientBinding struct {
+	GroupID      string              `json:"recipientGroupId,omitempty"`
 	Kind         string              `json:"kind"`
 	Recipient    *contract.Recipient `json:"recipient,omitempty"`
 	UserID       *string             `json:"userId,omitempty"`
@@ -39,6 +40,7 @@ type recipientBinding struct {
 }
 
 type contentBinding struct {
+	VersionID     string             `json:"templateVersionId,omitempty"`
 	Kind          string             `json:"kind"`
 	Title         *string            `json:"title,omitempty"`
 	Text          *string            `json:"text,omitempty"`
@@ -96,11 +98,37 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 	if !mapped {
 		return blocked("source_projection_unavailable")
 	}
+	// Automation uses direct templates. Preserve the signed sourceType for history.
+	eventType := "alarm"
+	if string(event.Payload.Variables["sourceType"]) == `"automation"` {
+		eventType = "direct"
+	}
+	return r.planBindings(ctx, tenant, event, group, eventType, newBindingReport())
+}
+
+type bindingCatalog interface {
+	GetInstance(context.Context, string, string) (contract.InstanceView, error)
+	GetTemplateVersion(context.Context, string, string) (TemplateVersion, error)
+	ResolveRecipientGroup(context.Context, string, string, string, MemberResolver) (RecipientGroupResolution, error)
+}
+
+func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event contract.SourceEventV1, group contract.GroupView, eventType string, report *bindingReport) (SourceAcceptancePlan, error) {
+	plan := SourceAcceptancePlan{Event: event}
+	blocked := func(reason string) (SourceAcceptancePlan, error) {
+		plan.Deliveries = nil
+		plan.BlockedReason = reason
+		return plan, nil
+	}
+	var err error
+	cache := map[[2]string]RecipientGroupResolution{}
 	if len(group.Bindings) == 0 {
 		return blocked("group_has_no_targets")
 	}
+	// Count the array brackets and commas as well as the encoded deliveries.
+	size := 2
 	seen := map[string]bool{}
-	for _, binding := range group.Bindings {
+	for index, binding := range group.Bindings {
+		report.field = "bindings[" + itoa(index) + "]"
 		if binding.BindingID == "" || binding.InstanceID == "" {
 			return blocked("invalid_group_binding")
 		}
@@ -109,8 +137,51 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 		if contract.DecodeStrictJSON(binding.RecipientSource, &source) != nil || contract.DecodeStrictJSON(binding.ContentBinding, &contentSpec) != nil {
 			return blocked("invalid_group_binding")
 		}
+		if !validReferenceShapes(source, contentSpec) {
+			return blocked("invalid_group_binding")
+		}
+		catalog, _ := r.Groups.(bindingCatalog)
+		var channel contract.Channel
+		if source.Kind == "recipientGroup" || contentSpec.Kind == "templateVersion" {
+			if catalog == nil {
+				return plan, ErrGroupResolution
+			}
+			instance, e := catalog.GetInstance(ctx, tenant, binding.InstanceID)
+			var storageErr *StoreError
+			if e != nil && (!errors.As(e, &storageErr) || storageErr.Kind != StoreErrorNotFound) {
+				return SourceAcceptancePlan{Event: event}, ErrGroupResolution
+			}
+			if e != nil || !instance.Enabled || instance.ID != binding.InstanceID {
+				return blocked("binding_target_unavailable")
+			}
+			channel = instance.Channel
+			if channel != contract.ChannelEmail && channel != contract.ChannelSMS {
+				return blocked("channel_mismatch")
+			}
+		}
 		targets := []contract.Recipient{}
 		switch source.Kind {
+		case "recipientGroup":
+			key := [2]string{source.GroupID, string(channel)}
+			res, ok := cache[key]
+			if !ok {
+				res, err = catalog.ResolveRecipientGroup(ctx, tenant, source.GroupID, string(channel), r.Members)
+				if err != nil {
+					return bindingLookupFailure(err, "recipient_group_unavailable", blocked)
+				}
+				cache[key] = res
+			}
+			if v, ok := report.GroupVersions[source.GroupID]; ok && v != res.Version {
+				return plan, ErrGroupResolution
+			}
+			report.GroupVersions[source.GroupID] = res.Version
+			for _, m := range res.Missing {
+				report.Errors = append(report.Errors, bindingIssue{Reason: m.Reason, Field: report.field + ".recipientSource", MemberID: m.ID})
+			}
+			if len(res.Missing) > 0 || len(res.Targets) == 0 {
+				return blocked("missing_address")
+			}
+			targets = res.Targets
 		case "literal":
 			if source.Recipient == nil || source.UserID != nil || source.ContactField != nil {
 				return blocked("invalid_group_binding")
@@ -141,7 +212,29 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 		default:
 			return blocked("invalid_group_binding")
 		}
-		content, err := resolveBindingContent(contentSpec, event.Payload)
+		var content contract.Content
+		if contentSpec.Kind == "templateVersion" {
+			v, e := catalog.GetTemplateVersion(ctx, tenant, contentSpec.VersionID)
+			if e != nil {
+				return bindingLookupFailure(e, "template_version_unavailable", blocked)
+			}
+			if v.Channel != channel {
+				return blocked("channel_mismatch")
+			}
+			if v.EventType != eventType {
+				return blocked("event_type_mismatch")
+			}
+			title, text, e := v.Render(channel, event.Payload)
+			if e != nil {
+				return blocked("missing_variable")
+			}
+			content = contract.Content{Kind: "text", Text: &text}
+			if channel == contract.ChannelEmail {
+				content.Title = &title
+			}
+		} else {
+			content, err = resolveBindingContent(contentSpec, event.Payload)
+		}
 		if err != nil {
 			return blocked("template_variable_unavailable")
 		}
@@ -150,12 +243,23 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 			if strings.TrimSpace(target.Address) == "" {
 				return blocked("member_contact_unavailable")
 			}
-			wire, _ := json.Marshal(delivery)
+			wire, e := json.Marshal(delivery)
+			if e != nil {
+				return SourceAcceptancePlan{Event: event}, ErrGroupResolution
+			}
 			if seen[string(wire)] {
+				report.Deduplicated++
 				continue
 			}
 			if len(plan.Deliveries) >= 500 {
 				return blocked("target_limit_exceeded")
+			}
+			if len(plan.Deliveries) > 0 {
+				size++
+			}
+			size += len(wire)
+			if size > 1<<20 {
+				return blocked("expanded_intent_limit_exceeded")
 			}
 			if err := r.ValidateTarget(ctx, tenant, delivery); err != nil {
 				var storeError *StoreError
@@ -170,13 +274,6 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 	}
 	if len(plan.Deliveries) == 0 {
 		return blocked("app_no_active_devices")
-	}
-	encoded, err := json.Marshal(plan.Deliveries)
-	if err != nil {
-		return plan, ErrGroupResolution
-	}
-	if len(encoded) > 1<<20 {
-		return blocked("expanded_intent_limit_exceeded")
 	}
 	return plan, nil
 }

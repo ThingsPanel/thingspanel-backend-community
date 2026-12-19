@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"strings"
 	"time"
 
 	dal "project/internal/dal"
@@ -112,10 +114,41 @@ func (*UiElements) ServeUiElementsListByAuthority(u *utils.UserClaims) (map[stri
 		})
 	}
 
-	return map[string]interface{}{
-		"total": total,
-		"list":  list,
-	}, nil
+	response := map[string]interface{}{"total": total, "list": list}
+	enabled, configured := os.LookupEnv("TP_NOTIFICATION_CENTER_TENANTS")
+	if !configured {
+		enabled = "*"
+	}
+	if scope := notificationMenuScope(u, enabled); scope != "" {
+		response["notificationCenter"] = scope
+	}
+	return response, nil
+}
+
+// The existing permission-filtered list remains authoritative for each page.
+func notificationMenuScope(u *utils.UserClaims, enabled string) string {
+	if u == nil || (u.TenantID == "" && u.Authority != "SYS_ADMIN") {
+		return ""
+	}
+	for _, tenant := range strings.Split(enabled, ",") {
+		tenant = strings.TrimSpace(tenant)
+		if tenant == "" {
+			continue
+		}
+		if u.Authority == "SYS_ADMIN" && u.TenantID == "" {
+			return "platform"
+		}
+		if tenant != "*" && tenant != u.TenantID {
+			continue
+		}
+		switch u.Authority {
+		case "TENANT_ADMIN":
+			return "tenant"
+		case "SYS_ADMIN":
+			return "platform"
+		}
+	}
+	return ""
 }
 
 // 获取租户下权限配置表单树
