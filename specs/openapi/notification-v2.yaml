@@ -23,6 +23,49 @@ tags:
 security:
   - UserJWT: []
 paths:
+  /api/v2/notification-plugin-installations:
+    post:
+      tags: [PluginRegistry]
+      operationId: installNotificationPlugin
+      description: Activate a signed local release and register it without granting any tenant access.
+      security: [{UserJWT: []}]
+      x-required-permission: notification:plugin:manage
+      x-required-role: SYS_ADMIN
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pluginId, pluginVersion]
+              properties:
+                pluginId: {type: string, enum: [thingspanel.dingtalk]}
+                pluginVersion: {type: string, enum: ['1.0.1']}
+      responses:
+        '200':
+          description: Registered, including a retry of an existing installation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/EnvelopeBase'}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [pluginId, pluginVersion, status]
+                        properties:
+                          pluginId: {type: string}
+                          pluginVersion: {type: string}
+                          status: {type: string, enum: [registered]}
+        '400': {$ref: '#/components/responses/DomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
+        '422': {$ref: '#/components/responses/DomainError'}
+        '503': {$ref: '#/components/responses/RuntimeOrDomainError'}
   /api/v2/notification-plugins:
     get:
       tags: [PluginRegistry]
@@ -57,7 +100,7 @@ paths:
         '503': {$ref: '#/components/responses/DomainError'}
   /api/v2/notification-plugins/{id}/settings:
     parameters:
-      - {name: id, in: path, required: true, schema: {type: string, enum: [thingspanel.smtp, thingspanel.unipush]}}
+      - {name: id, in: path, required: true, schema: {type: string, enum: [thingspanel.smtp, thingspanel.unipush, thingspanel.legacywebhook]}}
     get:
       tags: [PluginRegistry]
       operationId: getProviderSettings
