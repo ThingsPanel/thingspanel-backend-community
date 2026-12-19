@@ -85,19 +85,8 @@ func initService() (*Service, error) {
 	if err != nil {
 		return nil, errors.New("notification management is unavailable")
 	}
-	bootstrap, err := defaultSMTPBootstrapConfigFromEnv(os.Getenv)
-	if err != nil {
-		return nil, errors.New("notification default SMTP bootstrap configuration is invalid")
-	}
-	if err := management.BootstrapDefaultSMTP(context.Background(), bootstrap); err != nil {
-		return nil, errors.New("notification default SMTP bootstrap failed")
-	}
-	appPush, err := defaultPluginConfigFromEnv(os.Getenv, "NOTIFICATION_DEFAULT_UNIPUSH")
-	if err != nil {
-		return nil, errors.New("notification default UniPush configuration is invalid")
-	}
-	if err := management.bootstrapOfficialPlugin(context.Background(), appPush, "thingspanel.unipush", "default-unipush-bootstrap-v1", "platform-default-unipush-bootstrap"); err != nil {
-		return nil, errors.New("notification default UniPush bootstrap failed")
+	if err := management.bootstrapBuiltinPlugins(context.Background(), os.Getenv); err != nil {
+		return nil, err
 	}
 	validator := &TargetValidator{Instances: store, Plugins: store}
 	planner := &SourceResolver{Groups: store, Projections: store, ValidateTarget: validator.Validate}
@@ -114,4 +103,29 @@ func initService() (*Service, error) {
 		return nil, errors.New("notification worker could not start")
 	}
 	return &Service{api: api, store: store, worker: worker, managedSources: managedSources}, nil
+}
+
+func (management *ManagementService) bootstrapBuiltinPlugins(ctx context.Context, getenv func(string) string) error {
+	bootstrap, err := defaultSMTPBootstrapConfigFromEnv(getenv)
+	if err != nil {
+		return errors.New("notification default SMTP bootstrap configuration is invalid")
+	}
+	if err := management.BootstrapDefaultSMTP(ctx, bootstrap); err != nil {
+		return errors.New("notification default SMTP bootstrap failed")
+	}
+	appPush, err := defaultPluginConfigFromEnv(getenv, "NOTIFICATION_DEFAULT_UNIPUSH")
+	if err != nil {
+		return errors.New("notification default UniPush configuration is invalid")
+	}
+	if err := management.bootstrapOfficialPlugin(ctx, appPush, "thingspanel.unipush", "default-unipush-bootstrap-v1", "platform-default-unipush-bootstrap"); err != nil {
+		return errors.New("notification default UniPush bootstrap failed")
+	}
+	webhook, err := defaultPluginConfigFromEnv(getenv, "NOTIFICATION_DEFAULT_WEBHOOK")
+	if err != nil {
+		return errors.New("notification default Webhook configuration is invalid")
+	}
+	if err := management.bootstrapOfficialPlugin(ctx, webhook, "thingspanel.legacywebhook", "default-webhook-bootstrap-v1", "platform-default-webhook-bootstrap"); err != nil {
+		return errors.New("notification default Webhook bootstrap failed")
+	}
+	return nil
 }

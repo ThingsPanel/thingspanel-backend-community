@@ -48,6 +48,12 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		// Account validation can carry secret fields. Only the explicit
 		// platform-selected tenant route is allowed to read and validate it.
 		writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+	case path == "/api/v2/notification-plugin-installations" && r.Method == http.MethodPost:
+		if requireUserCapability(principal, "plugin_manage") != nil || !containsRole(principal.Roles, "SYS_ADMIN") {
+			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+			return
+		}
+		h.installNotificationPlugin(w, r.WithContext(ctx), data, bearer)
 	case path == "/api/v2/notification-plugin-grants":
 		if err := requireUserCapability(principal, "plugin_manage"); err != nil || !containsRole(principal.Roles, "SYS_ADMIN") {
 			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)

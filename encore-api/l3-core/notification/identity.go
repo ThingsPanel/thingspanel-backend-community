@@ -233,7 +233,7 @@ func requireUserCapability(principal UserPrincipal, capability string) error {
 	for _, role := range principal.Roles {
 		switch strings.ToUpper(role) {
 		case "SYS_ADMIN":
-			if capability == "read" || capability == "manage" || capability == "send_test" || capability == "send" || capability == "plugin_manage" {
+			if capability == "platform_read" || capability == "read" || capability == "manage" || capability == "send_test" || capability == "send" || capability == "plugin_manage" {
 				allowed = true
 			}
 		case "TENANT_ADMIN":

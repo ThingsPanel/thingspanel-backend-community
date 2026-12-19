@@ -76,3 +76,8 @@ func (s *Service) SourceGroupSnapshotV1(w http.ResponseWriter, r *http.Request) 
 
 //encore:api public raw method=GET,PUT path=/api/v2/notification-plugins/:id/settings
 func (s *Service) PluginSettingsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
+
+//encore:api public raw method=POST path=/api/v2/notification-plugin-installations
+func (s *Service) InstallNotificationPlugin(w http.ResponseWriter, r *http.Request) {
+	s.api.ServeHTTP(w, r)
+}

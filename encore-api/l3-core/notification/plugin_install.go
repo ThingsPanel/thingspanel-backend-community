@@ -1,0 +1,119 @@
+package notification
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"encore.app/l1-access/authn"
+	"encore.app/l3-core/notification/contract"
+)
+
+type installSelection struct {
+	ID      string `json:"pluginId"`
+	Version string `json:"pluginVersion"`
+}
+
+// Only a release identifier crosses the boundary. Executable paths, secrets
+// and service addresses can never be selected by the browser.
+func activateLocalPlugin(ctx context.Context, selection installSelection) (contract.PluginRegistration, error) {
+	var empty contract.PluginRegistration
+	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
+	if socket == "" {
+		return empty, ErrManagementUnavailable
+	}
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	body, _ := json.Marshal(selection)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/install", bytes.NewReader(body))
+	if err != nil {
+		return empty, ErrManagementUnavailable
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return empty, ErrManagementUnavailable
+	}
+	defer res.Body.Close()
+	var reply struct {
+		Origin string `json:"origin"`
+		Token  string `json:"token"`
+	}
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&reply) != nil || !validPluginOriginShape(reply.Origin) || reply.Token == "" {
+		return empty, ErrManagementUnavailable
+	}
+	return contract.PluginRegistration{PluginID: selection.ID, PluginVersion: selection.Version, Origin: reply.Origin, AuthSecret: reply.Token}, nil
+}
+
+func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter, r *http.Request, data *authn.Data, bearer string) {
+	var selection installSelection
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	key := r.Header.Get("Idempotency-Key")
+	sum := sha256.Sum256(append([]byte("install-v1:"), raw...))
+	digest := hex.EncodeToString(sum[:])
+	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || selection.ID != "thingspanel.dingtalk" || selection.Version != "1.0.1" || !validManagementRequest(key, digest) {
+		writeManagementError(w, r, 400, ErrManagementInvalid)
+		return
+	}
+	if h.service.platformPlugins == nil || h.service.pluginHTTP == nil || h.service.privacy == nil || h.service.privacy.Check() != nil {
+		writeManagementError(w, r, 503, ErrManagementUnavailable)
+		return
+	}
+	ctx := r.Context()
+	request, err := activateLocalPlugin(ctx, selection)
+	if err != nil {
+		writeManagementError(w, r, 503, err)
+		return
+	}
+	manifestRaw, manifest, err := h.service.pluginHTTP.FetchManifest(ctx, request.Origin, request.AuthSecret)
+	if err != nil || manifest.PluginID != selection.ID || manifest.PluginVersion != selection.Version || validatePluginManifest(manifest) != nil {
+		writeManagementError(w, r, 422, ErrPluginManifest)
+		return
+	}
+	request.ManifestDigest = pluginManifestDigest(manifestRaw)
+	items, err := h.service.platformPlugins.ListPlatformPlugins(ctx)
+	if err != nil {
+		writeManagementError(w, r, 503, ErrManagementUnavailable)
+		return
+	}
+	result := map[string]string{"pluginId": selection.ID, "pluginVersion": selection.Version, "status": "registered"}
+	for _, p := range items {
+		if p.PluginID != selection.ID {
+			continue
+		}
+		store, ok := h.service.platformPlugins.(interface {
+			platformHealthRuntime(context.Context, string) (PluginRuntime, error)
+		})
+		if !ok {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+		current, err := store.platformHealthRuntime(ctx, p.ID)
+		if err != nil {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) != 1 || p.PluginVersion != selection.Version || p.Origin != request.Origin || p.ManifestDigest != request.ManifestDigest {
+			writeManagementError(w, r, 409, ErrManagementInvalid)
+			return
+		}
+		writeManagementSuccess(w, r, 200, result)
+		return
+	}
+	_, err = h.service.RegisterPlugin(ctx, data, bearer, key, digest, request)
+	if err != nil {
+		writeManagementError(w, r, managementStatus(err), err)
+		return
+	}
+	writeManagementSuccess(w, r, 200, result)
+}

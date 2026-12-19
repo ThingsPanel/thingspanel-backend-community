@@ -3,9 +3,13 @@ package notification
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"encore.app/l3-core/notification/contract"
 )
@@ -160,6 +164,100 @@ func TestDefaultSMTPBootstrapPersistsOnceAndPreservesCredential(t *testing.T) {
 		}
 		if count != want {
 			t.Fatalf("bootstrap object count for %s: got %d want %d", table, count, want)
+		}
+	}
+}
+
+type localBuiltinClient struct {
+	*SafePluginClient
+	origins map[string]string
+	fetches int
+}
+
+func (c *localBuiltinClient) FetchManifest(ctx context.Context, origin, token string) ([]byte, contract.PluginManifestV1, error) {
+	c.fetches++
+	for i := 0; i < 50; i++ {
+		raw, m, err := c.SafePluginClient.FetchManifest(ctx, c.origins[origin], token)
+		if err == nil || i == 49 {
+			return raw, m, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	panic("unreachable")
+}
+
+func TestBuiltinPluginRestartPreservesDisabledState(t *testing.T) {
+	store, _ := newMigratedTestStore(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "infra.json")
+	if err := os.WriteFile(path, []byte(`{"log_config":"info"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	privacy, err := newPrivacyGuard(func() ([]byte, error) {
+		return []byte("ENCORE_INFRA_CONFIG_PATH=" + path + "\x00NOTIFICATION_ENCORE_INFRA_CONFIG_PATH=" + path + "\x00"), nil
+	}, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := os.Getenv("NOTIFICATION_BUILTIN_BIN_DIR")
+	if dir == "" {
+		t.Skip("NOTIFICATION_BUILTIN_BIN_DIR required")
+	}
+	transport, err := NewSafePluginClient(PluginHTTPOptions{TestMode: true, AllowHTTPTestOrigin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &localBuiltinClient{SafePluginClient: transport, origins: map[string]string{}}
+	service := &ManagementService{platformPlugins: store, pluginHTTP: client, privacy: privacy}
+	values := map[string]string{}
+	for name, key := range map[string]string{"smtp": "SMTP", "unipush": "UNIPUSH", "legacywebhook": "WEBHOOK"} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := listener.Addr().String()
+		listener.Close()
+		origin := "https://" + name + ".example.test"
+		client.origins[origin] = "http://" + address
+		prefix := "NOTIFICATION_DEFAULT_" + key
+		values[prefix+"_BOOTSTRAP"] = "true"
+		values[prefix+"_PLUGIN_ORIGIN"] = origin
+		values[prefix+"_PLUGIN_TOKEN"] = "fixture-bootstrap-credential"
+		cmd := exec.Command(filepath.Join(dir, name))
+		cmd.Env = []string{"NOTIFICATION_PLUGIN_LISTEN=" + address, "NOTIFICATION_PLUGIN_TOKEN=fixture-bootstrap-credential", "NOTIFICATION_ALLOW_UNCONFIGURED=true"}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	}
+	boot := func() {
+		t.Helper()
+		if err := service.bootstrapBuiltinPlugins(ctx, func(key string) string { return values[key] }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot()
+	initial, err := store.ListPlatformPlugins(ctx)
+	if err != nil || len(initial) != 3 {
+		t.Fatalf("initial registrations=%d err=%v", len(initial), err)
+	}
+	for _, v := range initial {
+		if !v.Enabled {
+			t.Fatal("new plugin disabled")
+		}
+		if _, err := store.UpdatePlatformPlugin(ctx, "fixture-admin", v.ID, "disable-"+v.PluginID, strings.Repeat("a", 64), contract.PluginUpdate{ExpectedVersion: v.Version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot()
+	items, err := store.ListPlatformPlugins(ctx)
+	if err != nil || len(items) != 3 || client.fetches != 3 {
+		t.Fatalf("registrations=%d fetches=%d err=%v", len(items), client.fetches, err)
+	}
+	for _, v := range items {
+		if v.Enabled {
+			t.Fatalf("%s re-enabled", v.PluginID)
 		}
 	}
 }
