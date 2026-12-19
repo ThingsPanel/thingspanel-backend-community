@@ -39,7 +39,7 @@ func activateLocalPlugin(ctx context.Context, selection installSelection) (contr
 		return empty, ErrManagementUnavailable
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: transport, Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return empty, ErrManagementUnavailable
