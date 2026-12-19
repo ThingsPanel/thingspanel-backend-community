@@ -72,7 +72,7 @@ func (s *Store) platformHealthRuntime(ctx context.Context, registrationID string
 	if err != nil {
 		return PluginRuntime{}, err
 	}
-	return s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT id,registration_version,origin,auth_key_ref,auth_ciphertext,auth_aad_version FROM notification_plugin_registrations WHERE id=$1`, registrationID))
+	return s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT id,registration_version,origin,auth_key_ref,auth_ciphertext,auth_aad_version FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL`, registrationID))
 }
 
 func (s *Store) readRegistrationRuntime(ctx context.Context, row interface{ Scan(...any) error }) (PluginRuntime, error) {

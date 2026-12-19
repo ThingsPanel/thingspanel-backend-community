@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -61,5 +62,57 @@ func TestRejectUserSelectedCommands(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatalf("unexpected status %d", w.Code)
 		}
+	}
+}
+
+func TestUninstallRelease(t *testing.T) {
+	m := manager{state: t.TempDir()}
+	if err := m.ensureToken(); err != nil {
+		t.Fatal(err)
+	}
+	first := m.token
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	m.cmd = child
+	defer m.stop()
+	marker := filepath.Join(m.state, "installed")
+	cache := filepath.Join(m.state, "signed-"+ding.Version)
+	if err := os.WriteFile(marker, []byte("test"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	post := func(s Selection) int {
+		b, _ := json.Marshal(s)
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest("POST", "/uninstall", strings.NewReader(string(b))))
+		return w.Code
+	}
+	if post(Selection{"thingspanel.smtp", "1.0.1"}) != 400 {
+		t.Fatal("accepted builtin")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+	if post(ding) != 204 || post(ding) != 204 {
+		t.Fatal("uninstall is not retry safe")
+	}
+	for _, p := range []string{marker, cache, filepath.Join(m.state, "service-token")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatal("left uninstall state", p)
+		}
+	}
+	if m.cmd != nil || child.ProcessState == nil {
+		t.Fatal("plugin still running")
+	}
+	restarted := manager{state: m.state}
+	if err := restarted.restore(); err != nil || restarted.cmd != nil || restarted.token != "" {
+		t.Fatal("restart revived uninstalled plugin", err)
+	}
+	if err := m.ensureToken(); err != nil || first == m.token {
+		t.Fatal("credential not rotated")
 	}
 }

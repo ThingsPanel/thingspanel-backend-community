@@ -11,11 +11,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"encore.app/l1-access/authn"
 	"encore.app/l3-core/notification/contract"
 )
+
+var releaseMu sync.Mutex
 
 type installSelection struct {
 	ID      string `json:"pluginId"`
@@ -25,6 +28,9 @@ type installSelection struct {
 // Only a release identifier crosses the boundary. Executable paths, secrets
 // and service addresses can never be selected by the browser.
 func activateLocalPlugin(ctx context.Context, selection installSelection) (contract.PluginRegistration, error) {
+	return callInstaller(ctx, selection, "/install")
+}
+func callInstaller(ctx context.Context, selection installSelection, action string) (contract.PluginRegistration, error) {
 	var empty contract.PluginRegistration
 	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
 	if socket == "" {
@@ -34,7 +40,7 @@ func activateLocalPlugin(ctx context.Context, selection installSelection) (contr
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	body, _ := json.Marshal(selection)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/install", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+action, bytes.NewReader(body))
 	if err != nil {
 		return empty, ErrManagementUnavailable
 	}
@@ -45,6 +51,12 @@ func activateLocalPlugin(ctx context.Context, selection installSelection) (contr
 		return empty, ErrManagementUnavailable
 	}
 	defer res.Body.Close()
+	if action == "/uninstall" {
+		if res.StatusCode != 204 {
+			return empty, ErrManagementUnavailable
+		}
+		return empty, nil
+	}
 	var reply struct {
 		Origin string `json:"origin"`
 		Token  string `json:"token"`
@@ -69,7 +81,19 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		writeManagementError(w, r, 503, ErrManagementUnavailable)
 		return
 	}
+	releaseMu.Lock()
+	defer releaseMu.Unlock()
 	ctx := r.Context()
+	// An old install retry must not restart a release archived since that request.
+	actor := platformActorScope(UserPrincipal{UserID: data.UserID, Roles: data.Roles})
+	if _, _, replayErr := h.service.platformPlugins.FindPlatformPluginRegistrationReplay(ctx, actor, key, digest); replayErr != nil {
+		err := mapManagementError(replayErr)
+		if err == ErrManagementNotFound {
+			err = ErrManagementConflict
+		}
+		writeManagementError(w, r, managementStatus(err), err)
+		return
+	}
 	request, err := activateLocalPlugin(ctx, selection)
 	if err != nil {
 		writeManagementError(w, r, 503, err)

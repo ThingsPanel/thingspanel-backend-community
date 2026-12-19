@@ -80,7 +80,7 @@ func (s *Store) SetPluginGrant(ctx context.Context, tenantID, registrationID, id
 	// Locking the registration also serializes two expectedVersion=0 inserts
 	// for the same grant, where there is no grant row to lock yet.
 	var lockedRegistrationID string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM notification_plugin_registrations WHERE id=$1 FOR UPDATE`, registrationID).Scan(&lockedRegistrationID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL FOR UPDATE`, registrationID).Scan(&lockedRegistrationID)
 	if err == sql.ErrNoRows {
 		return contract.PluginGrantView{}, false, storeErr(StoreErrorNotFound)
 	}
@@ -182,21 +182,21 @@ func (s *Store) ListPluginGrants(ctx context.Context, registrationID string, pag
 		return contract.PluginGrantPage{}, err
 	}
 	var total int64
-	countQuery := `SELECT count(*) FROM notification_plugin_grants`
+	countQuery := `SELECT count(*) FROM notification_plugin_grants WHERE registration_id IN (SELECT id FROM notification_plugin_registrations WHERE archived_at IS NULL)`
 	listQuery := `
 		SELECT tenant_id,registration_id,enabled,version,created_at,updated_at
-		FROM notification_plugin_grants
+		FROM notification_plugin_grants WHERE registration_id IN (SELECT id FROM notification_plugin_registrations WHERE archived_at IS NULL)
 		ORDER BY registration_id,tenant_id
 		LIMIT $1 OFFSET $2
 	`
 	countArgs := []any{}
 	listArgs := []any{pageSize, (page - 1) * pageSize}
 	if registrationID != "" {
-		countQuery += ` WHERE registration_id=$1`
+		countQuery += ` AND registration_id=$1`
 		listQuery = `
 			SELECT tenant_id,registration_id,enabled,version,created_at,updated_at
 			FROM notification_plugin_grants
-			WHERE registration_id=$1
+			WHERE registration_id IN (SELECT id FROM notification_plugin_registrations WHERE archived_at IS NULL) AND registration_id=$1
 			ORDER BY tenant_id
 			LIMIT $2 OFFSET $3
 		`
@@ -271,7 +271,7 @@ func (s *Store) UpdatePlatformPlugin(ctx context.Context, actorTenantID, registr
 		return s.getPlatformPluginVersion(ctx, registrationID, record.ResourceVersion)
 	}
 	var currentVersion int64
-	err = tx.QueryRowContext(ctx, `SELECT version FROM notification_plugin_registrations WHERE id=$1 FOR UPDATE`, registrationID).Scan(&currentVersion)
+	err = tx.QueryRowContext(ctx, `SELECT version FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL FOR UPDATE`, registrationID).Scan(&currentVersion)
 	if err == sql.ErrNoRows {
 		return contract.PluginView{}, storeErr(StoreErrorNotFound)
 	}
@@ -345,7 +345,7 @@ func (s *Store) ListPlatformPlugins(ctx context.Context) ([]contract.PluginView,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,version FROM notification_plugin_registrations ORDER BY plugin_id,plugin_version,id`)
+	rows, err := db.QueryContext(ctx, `SELECT id,version FROM notification_plugin_registrations WHERE archived_at IS NULL ORDER BY plugin_id,plugin_version,id`)
 	if err != nil {
 		return nil, classifyStoreError(err)
 	}
@@ -391,7 +391,7 @@ func (s *Store) getPlatformPluginVersion(ctx context.Context, registrationID str
 		SELECT r.id,r.plugin_id,r.plugin_version,r.origin,r.manifest_digest,r.manifest,s.enabled,s.health,s.version
 		FROM notification_plugin_registrations r
 		JOIN notification_plugin_registration_states s ON s.registration_id=r.id
-		WHERE r.id=$1 AND s.version=COALESCE(NULLIF($2,0),r.version)
+		WHERE r.id=$1 AND r.archived_at IS NULL AND s.version=COALESCE(NULLIF($2,0),r.version)
 	`, registrationID, version).Scan(&view.ID, &view.PluginID, &view.PluginVersion, &view.Origin, &view.ManifestDigest, &manifest, &enabled, &health, &view.Version)
 	if err != nil {
 		return contract.PluginView{}, classifyStoreError(err)

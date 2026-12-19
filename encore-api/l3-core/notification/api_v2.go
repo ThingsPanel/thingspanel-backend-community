@@ -81,3 +81,8 @@ func (s *Service) PluginSettingsV2(w http.ResponseWriter, r *http.Request) { s.a
 func (s *Service) InstallNotificationPlugin(w http.ResponseWriter, r *http.Request) {
 	s.api.ServeHTTP(w, r)
 }
+
+//encore:api public raw method=POST path=/api/v2/notification-plugin-installations/uninstall
+func (s *Service) UninstallNotificationPlugin(w http.ResponseWriter, r *http.Request) {
+	s.api.ServeHTTP(w, r)
+}
