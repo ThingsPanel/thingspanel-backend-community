@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=$(mktemp -d)
 name="tp-gateway-test-$$"
-cleanup() { docker rm -f "$name-manager" "$name-gateway" >/dev/null 2>&1 || true; rm -rf "$build"; }
+cleanup() { docker rm -f "$name-manager" "$name-gateway" >/dev/null 2>&1 || true; docker image rm "$name" >/dev/null 2>&1 || true; rm -rf "$build"; }
 trap cleanup EXIT INT TERM
 arch=$(docker info --format '{{.Architecture}}')
 case "$arch" in aarch64) arch=arm64;; x86_64) arch=amd64;; esac
