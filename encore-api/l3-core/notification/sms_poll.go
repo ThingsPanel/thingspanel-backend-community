@@ -8,15 +8,19 @@ import (
 	"encore.app/l3-core/notification/contract"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 )
 
 type smsReceiptQuery struct {
-	DeliveryID        string            `json:"delivery_id"`
-	ProviderMessageID string            `json:"provider_message_id"`
-	Phone             string            `json:"phone"`
-	SentAt            time.Time         `json:"sent_at"`
-	Config            map[string]string `json:"config"`
+	GenericConfig     map[string]json.RawMessage `json:"-"`
+	APIVersion        string                     `json:"api_version,omitempty"`
+	Recipient         *contract.Recipient        `json:"recipient,omitempty"`
+	DeliveryID        string                     `json:"delivery_id"`
+	ProviderMessageID string                     `json:"provider_message_id"`
+	Phone             string                     `json:"phone,omitempty"`
+	SentAt            time.Time                  `json:"sent_at"`
+	Config            map[string]string          `json:"config"`
 }
 
 // Only accepted deliveries can be polled. They never enter the send queue.
@@ -26,9 +30,33 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 	var p ReceiptPrincipal
 	var q smsReceiptQuery
 	var version int64
+	var generic bool
 	db, err := s.database()
 	if err != nil {
 		return p, 0, q, err
+	}
+	var legacyReady bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND d.provider_message_id IS NOT NULL AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=$1) AND p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms')`, s.now()).Scan(&legacyReady); err != nil {
+		return p, 0, q, err
+	}
+	var genericPending bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND (p.origin=$1 OR ($2 AND p.origin='http://127.0.0.1:45930')))`, genericPluginOrigin, os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1").Scan(&genericPending); err != nil {
+		return p, 0, q, err
+	}
+	var entries []genericCatalogEntry
+	if genericPending && !legacyReady {
+		_, entries, _ = fetchGenericCatalog(ctx)
+	}
+	allowed := make([]map[string]string, 0)
+	for _, entry := range entries {
+		if entry.UI.QueryReceipt {
+			allowed = append(allowed, map[string]string{"id": entry.PluginID, "version": entry.PluginVersion})
+		}
+	}
+	allowedRaw, _ := json.Marshal(allowed)
+	testOrigin := ""
+	if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
+		testOrigin = "http://127.0.0.1:45930"
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -38,14 +66,14 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 	var snap ProtectedSnapshot
 	now := s.now()
 	err = tx.QueryRowContext(ctx, `SELECT d.tenant_id,d.instance_id,d.config_version,d.id,d.provider_message_id,d.updated_at,
- d.recipient_key_ref,d.recipient_ciphertext,d.recipient_aad_version
+ d.recipient_key_ref,d.recipient_ciphertext,d.recipient_aad_version,p.plugin_id <> 'thingspanel.aliyunsms'
  FROM notification_deliveries d
  JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version)
  JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id
  WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND d.provider_message_id IS NOT NULL
  AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=$1)
- AND p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms'
- ORDER BY d.next_attempt_at NULLS FIRST,d.updated_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`, now).Scan(&p.TenantID, &p.InstanceID, &version, &q.DeliveryID, &q.ProviderMessageID, &q.SentAt, &snap.KeyRef, &snap.Ciphertext, &snap.AADVersion)
+ AND ((p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms') OR (p.origin IN ($3,$4) AND EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS a(id text,version text) WHERE a.id=p.plugin_id AND a.version=p.plugin_version)))
+ ORDER BY d.next_attempt_at NULLS FIRST,d.updated_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`, now, string(allowedRaw), genericPluginOrigin, testOrigin).Scan(&p.TenantID, &p.InstanceID, &version, &q.DeliveryID, &q.ProviderMessageID, &q.SentAt, &snap.KeyRef, &snap.Ciphertext, &snap.AADVersion, &generic)
 	if err != nil {
 		return p, 0, q, err
 	}
@@ -78,16 +106,35 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 		return p, 0, q, err
 	}
 	var recipient contract.Recipient
-	if json.Unmarshal(raw, &recipient) != nil || recipient.Kind != "phone" || recipient.Address == "" {
+	if json.Unmarshal(raw, &recipient) != nil || (!generic && recipient.Kind != "phone") || recipient.Address == "" {
 		return p, 0, q, ErrPluginManifest
 	}
-	q.Phone = recipient.Address
+	if generic {
+		q.APIVersion = "1.0"
+		q.Recipient = &recipient
+	} else {
+		q.Phone = recipient.Address
+	}
 	tx, err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return p, 0, q, err
 	}
 	defer tx.Rollback()
 	q.Config, err = s.readInstanceSecretsTx(ctx, tx, p.TenantID, p.InstanceID, version)
+	if err == nil && generic {
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT config FROM notification_instance_configs WHERE tenant_id=$1 AND instance_id=$2 AND config_version=$3`, p.TenantID, p.InstanceID, version).Scan(&raw)
+		if err == nil {
+			err = json.Unmarshal(raw, &q.GenericConfig)
+		}
+		for key, value := range q.Config {
+			encoded, _ := json.Marshal(value)
+			if q.GenericConfig == nil {
+				q.GenericConfig = make(map[string]json.RawMessage)
+			}
+			q.GenericConfig[key] = encoded
+		}
+	}
 	return p, version, q, err
 }
 
@@ -133,6 +180,16 @@ func (c *SafePluginClient) querySMS(ctx context.Context, runtime PluginRuntime, 
 		return nil, err
 	}
 	body, err := json.Marshal(q)
+	if q.APIVersion != "" {
+		body, err = json.Marshal(struct {
+			APIVersion        string                     `json:"api_version"`
+			DeliveryID        string                     `json:"delivery_id"`
+			ProviderMessageID string                     `json:"provider_message_id"`
+			SentAt            time.Time                  `json:"sent_at"`
+			Recipient         *contract.Recipient        `json:"recipient"`
+			Config            map[string]json.RawMessage `json:"config"`
+		}{q.APIVersion, q.DeliveryID, q.ProviderMessageID, q.SentAt, q.Recipient, q.GenericConfig})
+	}
 	if err != nil {
 		return nil, err
 	}

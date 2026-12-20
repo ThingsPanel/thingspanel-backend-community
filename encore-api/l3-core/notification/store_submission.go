@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
@@ -57,6 +58,10 @@ func (s *Store) AcceptSourcePlan(ctx context.Context, tenantID, idempotencyKey, 
 }
 
 func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemKey, digest string, source contract.SourceRef, deploymentID, eventID, actionID, groupID string, groupRevision int64, blockedReason string, deliveries []contract.SubmitDelivery, expires time.Time) (contract.AcceptedData, error) {
+	if err := s.validateGenericPersistedTargets(ctx, tenantID, deliveries); err != nil {
+		return contract.AcceptedData{}, err
+	}
+
 	db, err := s.database()
 	if err != nil {
 		return contract.AcceptedData{}, err
@@ -66,6 +71,25 @@ func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemK
 		return contract.AcceptedData{}, classifyStoreError(err)
 	}
 	defer tx.Rollback()
+	pluginIDs := make(map[string]bool)
+	for _, delivery := range deliveries {
+		var pluginID string
+		if err = tx.QueryRowContext(ctx, `SELECT p.plugin_id FROM notification_instances i JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(i.tenant_id,i.id,i.current_config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE i.tenant_id=$1 AND i.id=$2`, tenantID, delivery.InstanceID).Scan(&pluginID); err != nil {
+			return contract.AcceptedData{}, err
+		}
+		pluginIDs[pluginID] = true
+	}
+	keys := make([]string, 0, len(pluginIDs))
+	for key := range pluginIDs {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,742190643))`, key); err != nil {
+			return contract.AcceptedData{}, err
+		}
+	}
+
 	requestID := uuid.NewString()
 	if rec, replay, err := beginIdempotencyTx(ctx, tx, tenantID, operation, idemKey, digest, "notification", requestID, 1); err != nil {
 		return contract.AcceptedData{}, err
@@ -117,6 +141,10 @@ func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemK
 		if err != nil {
 			return contract.AcceptedData{}, classifyStoreError(err)
 		}
+		simulated, err := s.deliverySimulationSnapshot(ctx, tx, tenantID, delivery.InstanceID, configVersion)
+		if err != nil {
+			return contract.AcceptedData{}, err
+		}
 		deliveryID := uuid.NewString()
 		recipientJSON, err := json.Marshal(delivery.Recipient)
 		if err != nil {
@@ -134,7 +162,7 @@ func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemK
 		if err != nil {
 			return contract.AcceptedData{}, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO notification_deliveries(tenant_id,id,request_id,ordinal,instance_id,config_version,recipient_kind,recipient_display,recipient_key_ref,recipient_ciphertext,recipient_aad_version,content_key_ref,content_ciphertext,content_aad_version,expires_at,dispatch_status,delivery_status,next_attempt_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'queued','pending',NOW())`, tenantID, deliveryID, requestID, ordinal, delivery.InstanceID, configVersion, delivery.Recipient.Kind, maskRecipient(delivery.Recipient.Address), rp.KeyRef, rp.Ciphertext, rp.AADVersion, cp.KeyRef, cp.Ciphertext, cp.AADVersion, expires)
+		_, err = tx.ExecContext(ctx, `INSERT INTO notification_deliveries(tenant_id,id,request_id,ordinal,instance_id,config_version,recipient_kind,recipient_display,recipient_key_ref,recipient_ciphertext,recipient_aad_version,content_key_ref,content_ciphertext,content_aad_version,expires_at,dispatch_status,delivery_status,next_attempt_at,simulated) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'queued','pending',NOW(),$16)`, tenantID, deliveryID, requestID, ordinal, delivery.InstanceID, configVersion, delivery.Recipient.Kind, maskRecipient(delivery.Recipient.Address), rp.KeyRef, rp.Ciphertext, rp.AADVersion, cp.KeyRef, cp.Ciphertext, cp.AADVersion, expires, simulated)
 		if err != nil {
 			return contract.AcceptedData{}, classifyStoreError(err)
 		}
@@ -180,4 +208,38 @@ func maskRecipient(address string) string {
 		return "****"
 	}
 	return strings.Repeat("*", len(trimmed)-4) + trimmed[len(trimmed)-4:]
+}
+
+// Snapshot the signed simulation predicate against the exact immutable config
+// version stored with this delivery; later account edits cannot relabel history.
+func (s *Store) deliverySimulationSnapshot(ctx context.Context, tx *sql.Tx, tenant, instance string, version int64) (bool, error) {
+	var id, pluginVersion, origin string
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT p.plugin_id,p.plugin_version,p.origin,c.config FROM notification_instance_configs c JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE c.tenant_id=$1 AND c.instance_id=$2 AND c.config_version=$3`, tenant, instance, version).Scan(&id, &pluginVersion, &origin, &raw); err != nil {
+		return false, err
+	}
+	var config map[string]json.RawMessage
+	if json.Unmarshal(raw, &config) != nil {
+		return false, ErrPluginManifest
+	}
+	if id == "thingspanel.aliyunvoice" && pluginVersion == "1.0.0" {
+		return equalManifestJSON(config["mode"], []byte(`"simulate"`)), nil
+	}
+	if !validGenericOrigin(origin) {
+		return false, nil
+	}
+	_, entries, err := fetchGenericCatalog(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.PluginID == id && entry.PluginVersion == pluginVersion {
+			condition := entry.UI.Simulation
+			if condition.ConfigField == "" {
+				return false, nil
+			}
+			return equalManifestJSON(config[condition.ConfigField], condition.Equals), nil
+		}
+	}
+	return false, ErrPluginManifest
 }

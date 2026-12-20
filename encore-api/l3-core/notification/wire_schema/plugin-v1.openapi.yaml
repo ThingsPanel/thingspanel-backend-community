@@ -28,6 +28,60 @@ tags:
   - name: ThingsPanel
     description: 由 ThingsPanel 提供；已验供应商回执的插件调用
 paths:
+  /v1/validate-binding:
+    post:
+      tags: [Plugin]
+      operationId: validateNotificationBinding
+      description: Read-only validation; called only when signed ui.validateBinding is true. Must never send.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_version, tenant_id, instance_id, config_version, config, recipient, content]
+              properties:
+                api_version: {type: string, const: '1.0'}
+                tenant_id: {type: string, minLength: 1}
+                instance_id: {type: string, minLength: 1}
+                config_version: {type: integer, minimum: 1}
+                config: {type: object, additionalProperties: true}
+                recipient: {$ref: '#/components/schemas/Recipient'}
+                content: {$ref: '#/components/schemas/Content'}
+      responses:
+        '200':
+          description: Validation result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidateResult'}
+  /v1/query-receipt:
+    post:
+      tags: [Plugin]
+      operationId: queryNotificationReceipt
+      description: Signed ui.queryReceipt enables read-only polling. Failed or uncertain reads never resend. Legacy SMS phone contract remains supported separately.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_version, delivery_id, provider_message_id, sent_at, recipient, config]
+              properties:
+                api_version: {type: string, const: '1.0'}
+                delivery_id: {type: string, minLength: 1}
+                provider_message_id: {type: string, minLength: 1}
+                sent_at: {type: string, format: date-time}
+                recipient: {$ref: '#/components/schemas/Recipient'}
+                config: {type: object, additionalProperties: true}
+      responses:
+        '204': {description: No terminal result}
+        '200':
+          description: Terminal receipt matching the queried delivery and provider message
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Receipt'}
   /v1/manifest:
     get:
       tags: [Plugin]

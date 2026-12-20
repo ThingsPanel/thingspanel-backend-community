@@ -12,12 +12,14 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-smtp ./cmd/smtp && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-unipush ./cmd/unipush && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-legacywebhook ./cmd/legacywebhook
 RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-installer ./cmd/installer
 
+RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-gateway ./cmd/gateway
 FROM alpine:latest
 ARG VERSION=dev
 LABEL description="ThingsPanel Go Backend"
 WORKDIR /go/src/app
-RUN apk update && apk add --no-cache tzdata
-COPY --from=builder /out/notification-smtp /out/notification-unipush /out/notification-legacywebhook /out/notification-installer /usr/local/bin/
+RUN apk update && apk add --no-cache tzdata docker-cli ca-certificates
+COPY --from=builder /out/notification-smtp /out/notification-unipush /out/notification-legacywebhook /out/notification-installer /out/notification-gateway /usr/local/bin/
+COPY notification-adapters/catalog/catalog-root.pub /etc/thingspanel/catalog-root.pub
 COPY notification-adapters/cmd/installer/publisher.pub /usr/local/share/notification-publisher.pub
 COPY --from=builder /out/ThingsPanel-Go ./ThingsPanel-Go
 COPY sql ./sql

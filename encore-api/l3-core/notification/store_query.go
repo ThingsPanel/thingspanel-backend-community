@@ -57,7 +57,7 @@ func (s *Store) GetDelivery(ctx context.Context, tenantID, deliveryID string) (c
 	var created time.Time
 	var provider string
 	var errorCode sql.NullString
-	err = db.QueryRowContext(ctx, `SELECT d.id,d.dispatch_status,d.delivery_status,d.attempt_count,COALESCE(d.provider_message_id,''),r.id,d.instance_id,d.config_version,d.recipient_kind,d.recipient_display,r.source_type,r.source_id,d.created_at,d.error_code FROM notification_deliveries d JOIN notification_requests r ON r.tenant_id=d.tenant_id AND r.id=d.request_id WHERE d.tenant_id=$1 AND d.id=$2`, tenantID, deliveryID).Scan(&v.DeliveryID, &v.DispatchStatus, &v.DeliveryStatus, &v.AttemptCount, &provider, &v.NotificationID, &v.InstanceID, &v.ConfigVersion, &v.Recipient.Kind, &v.Recipient.Display, &sourceType, &sourceID, &created, &errorCode)
+	err = db.QueryRowContext(ctx, `SELECT d.id,d.dispatch_status,d.delivery_status,d.attempt_count,COALESCE(d.provider_message_id,''),r.id,d.instance_id,d.config_version,d.recipient_kind,d.recipient_display,r.source_type,r.source_id,d.created_at,d.error_code,d.simulated FROM notification_deliveries d JOIN notification_requests r ON r.tenant_id=d.tenant_id AND r.id=d.request_id WHERE d.tenant_id=$1 AND d.id=$2`, tenantID, deliveryID).Scan(&v.DeliveryID, &v.DispatchStatus, &v.DeliveryStatus, &v.AttemptCount, &provider, &v.NotificationID, &v.InstanceID, &v.ConfigVersion, &v.Recipient.Kind, &v.Recipient.Display, &sourceType, &sourceID, &created, &errorCode, &v.Simulated)
 	if err != nil {
 		return contract.DeliveryView{}, classifyStoreError(err)
 	}
@@ -113,7 +113,7 @@ func (s *Store) ListDeliveries(ctx context.Context, tenantID string, filter Deli
 	pageArgs := append(append([]any(nil), args...), filter.PageSize, (filter.Page-1)*filter.PageSize)
 	limitPos := len(args) + 1
 	offsetPos := len(args) + 2
-	query := "SELECT d.id,d.dispatch_status,d.delivery_status,d.attempt_count,COALESCE(d.provider_message_id,''),r.id,d.instance_id,d.config_version,d.recipient_kind,d.recipient_display,r.source_type,r.source_id,d.created_at,d.error_code FROM notification_deliveries d JOIN notification_requests r ON r.tenant_id=d.tenant_id AND r.id=d.request_id WHERE " + clause + " ORDER BY d.created_at DESC,d.id LIMIT $" + itoa(limitPos) + " OFFSET $" + itoa(offsetPos)
+	query := "SELECT d.id,d.dispatch_status,d.delivery_status,d.attempt_count,COALESCE(d.provider_message_id,''),r.id,d.instance_id,d.config_version,d.recipient_kind,d.recipient_display,r.source_type,r.source_id,d.created_at,d.error_code,d.simulated FROM notification_deliveries d JOIN notification_requests r ON r.tenant_id=d.tenant_id AND r.id=d.request_id WHERE " + clause + " ORDER BY d.created_at DESC,d.id LIMIT $" + itoa(limitPos) + " OFFSET $" + itoa(offsetPos)
 	rows, err := db.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return DeliveryPage{}, classifyStoreError(err)
@@ -126,7 +126,7 @@ func (s *Store) ListDeliveries(ctx context.Context, tenantID string, filter Deli
 		var created time.Time
 		var provider string
 		var errorCode sql.NullString
-		if err := rows.Scan(&v.DeliveryID, &v.DispatchStatus, &v.DeliveryStatus, &v.AttemptCount, &provider, &v.NotificationID, &v.InstanceID, &v.ConfigVersion, &v.Recipient.Kind, &v.Recipient.Display, &sourceType, &sourceID, &created, &errorCode); err != nil {
+		if err := rows.Scan(&v.DeliveryID, &v.DispatchStatus, &v.DeliveryStatus, &v.AttemptCount, &provider, &v.NotificationID, &v.InstanceID, &v.ConfigVersion, &v.Recipient.Kind, &v.Recipient.Display, &sourceType, &sourceID, &created, &errorCode, &v.Simulated); err != nil {
 			return DeliveryPage{}, classifyStoreError(err)
 		}
 		v.ProviderMessageID = provider

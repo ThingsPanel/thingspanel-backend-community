@@ -1,0 +1,16 @@
+[Unit]
+Description=Renew ThingsPanel signed notification catalog
+[Service]
+Type=oneshot
+User=tp-notification-sign
+Group=tp-notification-sign
+UMask=0077
+LoadCredential=catalog-key:/etc/thingspanel-notification/catalog-key
+Environment=CATALOG_DIR=/var/lib/thingspanel-notification/catalog
+ExecStart=/usr/local/libexec/thingspanel-notification-renew
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/thingspanel-notification/catalog
+RestrictAddressFamilies=AF_UNIX

@@ -171,6 +171,11 @@ func NewManagementService(plugins PluginManagementRepository, instances Instance
 	if err := privacy.Check(); err != nil {
 		return nil, ErrPrivacyGuardClosed
 	}
+	if store, ok := instances.(*Store); ok {
+		if client, ok := pluginHTTP.(*SafePluginClient); ok {
+			store.genericBindingClient = client
+		}
+	}
 	return &ManagementService{
 		plugins: plugins, platformPlugins: platformPluginRepository(plugins), pluginGrants: pluginGrantRepository(plugins),
 		instances: instances, replays: replays, credentials: credentials,

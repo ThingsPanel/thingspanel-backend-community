@@ -89,7 +89,7 @@ func (h *NotificationHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		_ = json.NewEncoder(w).Encode(ack)
 		return
 	}
-	if path == "/api/v2/notification-plugin-installations" || path == "/api/v2/notification-plugin-installations/uninstall" || strings.HasPrefix(path, platformNotificationTenantPrefix) || path == "/api/v2/notification-plugin-grants" || strings.HasPrefix(path, "/api/v2/notification-plugins/") || path == "/api/v2/notification-plugins" || path == "/api/v2/notification-instances" || path == "/api/v2/notification-instances/validate" || (strings.HasPrefix(path, "/api/v2/notification-instances/") && !strings.HasSuffix(path, "/test")) {
+	if path == "/api/v2/notification-plugin-catalog" || path == "/api/v2/notification-plugin-installations" || path == "/api/v2/notification-plugin-installations/uninstall" || strings.HasPrefix(path, platformNotificationTenantPrefix) || path == "/api/v2/notification-plugin-grants" || strings.HasPrefix(path, "/api/v2/notification-plugins/") || path == "/api/v2/notification-plugins" || path == "/api/v2/notification-instances" || path == "/api/v2/notification-instances/validate" || (strings.HasPrefix(path, "/api/v2/notification-instances/") && !strings.HasSuffix(path, "/test")) {
 		if h.Management == nil {
 			writeNotificationFailure(w, r, coreFailure(503, "notification_unavailable"))
 			return

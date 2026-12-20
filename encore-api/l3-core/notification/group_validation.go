@@ -97,6 +97,42 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 			fields = append(fields, contract.FieldError{Field: prefix, Reason: "invalid_group_binding"})
 			continue
 		}
+		if validGenericOrigin(plugin.Origin) {
+			_, entries, catalogErr := fetchGenericCatalog(ctx)
+			var metadata *genericCatalogEntry
+			for i := range entries {
+				if entries[i].PluginID == plugin.Manifest.PluginID && entries[i].PluginVersion == plugin.Manifest.PluginVersion {
+					metadata = &entries[i]
+					break
+				}
+			}
+			if catalogErr != nil || metadata == nil {
+				fields = append(fields, contract.FieldError{Field: prefix, Reason: "plugin_metadata_unavailable"})
+				continue
+			}
+			if enabled && metadata.UI.ValidateBinding {
+				validator, ok := reader.(interface {
+					validateGenericPolicy(context.Context, string, contract.InstanceView, recipientBinding, contentBinding) error
+				})
+				if !ok || validator.validateGenericPolicy(ctx, tenant, instance, a, c) != nil {
+					fields = append(fields, contract.FieldError{Field: prefix, Reason: "plugin_binding_validation_failed"})
+					continue
+				}
+			}
+			if fixed := metadata.UI.Recipient.Fixed; fixed != nil {
+				if a.Kind != "literal" || a.Recipient == nil || string(a.Recipient.Kind) != fixed.Kind || a.Recipient.Address != fixed.Address {
+					fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: "fixed_recipient_required"})
+					continue
+				}
+			}
+			if key := metadata.UI.Templates.ConfigField; key != "" {
+				var allowed []string
+				if c.Kind != "template" || c.TemplateID == nil || json.Unmarshal(instance.Config[key], &allowed) != nil || !containsString(allowed, *c.TemplateID) {
+					fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding", Reason: "template_not_allowed"})
+					continue
+				}
+			}
+		}
 		if a.Kind == "recipientGroup" {
 			if instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS && instance.Channel != contract.ChannelVoice {
 				fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: "channel_mismatch"})

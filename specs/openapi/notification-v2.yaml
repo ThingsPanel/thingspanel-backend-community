@@ -23,6 +23,57 @@ tags:
 security:
   - UserJWT: []
 paths:
+  /api/v2/notification-plugin-catalog:
+    get:
+      tags: [PluginRegistry]
+      operationId: listNotificationPluginCatalog
+      x-required-permission: notification:read
+      description: Verified compatible releases. With progress=1 only SYS_ADMIN can read the latest local operation stage.
+      parameters:
+        - in: query
+          name: progress
+          schema: {type: string, enum: ['1']}
+      responses:
+        '200':
+          description: Releases ordered by plugin ID then descending version.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/EnvelopeBase'}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        oneOf:
+                            - type: object
+                              required: [pluginId, pluginVersion, stage, updatedAt]
+                              properties:
+                                pluginId: {type: string}
+                                pluginVersion: {type: string}
+                                stage: {type: string, enum: ['', verifying, starting, routed, removing, removed, failed, interrupted]}
+                                updatedAt: {type: integer}
+                            - type: object
+                              required: [items]
+                              properties:
+                                items:
+                                  type: array
+                                  items:
+                                    type: object
+                                    required: [pluginId, pluginVersion, channel, name, manifestSha256]
+                                    properties:
+                                      pluginId: {type: string}
+                                      pluginVersion: {type: string}
+                                      name: {type: string}
+                                      channel: {type: string, enum: [email, sms, voice, im, webhook]}
+                                      manifestSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+                                      summary: {type: string}
+                                      instructions: {type: array, items: {type: string}}
+                                      ui: {type: object}
+                                      disabled: {type: boolean}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '503': {$ref: '#/components/responses/RuntimeOrDomainError'}
   /api/v2/notification-plugin-installations:
     post:
       tags: [PluginRegistry]
@@ -41,8 +92,8 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms, thingspanel.aliyunvoice]}
-                pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
+                pluginId: {type: string, maxLength: 80, pattern: '^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)+$'}
+                pluginVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,8})([.](0|[1-9][0-9]{0,8})){2}$'}
       responses:
         '200':
           description: Registered, including a retry of an existing installation.
@@ -84,8 +135,8 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms, thingspanel.aliyunvoice]}
-                pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
+                pluginId: {type: string, maxLength: 80, pattern: '^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)+$'}
+                pluginVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,8})([.](0|[1-9][0-9]{0,8})){2}$'}
       responses:
         '200':
           description: Uninstalled or already absent.
@@ -1920,8 +1971,9 @@ components:
       allOf:
         - {$ref: '#/components/schemas/DeliverySummary'}
         - type: object
-          required: [notificationId, instanceId, configVersion, recipient, source, createdAt]
+          required: [notificationId, instanceId, configVersion, recipient, source, createdAt, simulated]
           properties:
+            simulated: {type: boolean, description: Immutable simulation marker captured from the signed capability and delivery config version}
             notificationId: {$ref: '#/components/schemas/NonEmptyString'}
             instanceId: {$ref: '#/components/schemas/NonEmptyString'}
             configVersion: {type: integer, minimum: 1}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily ThingsPanel notification catalog renewal
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1800
+[Install]
+WantedBy=timers.target

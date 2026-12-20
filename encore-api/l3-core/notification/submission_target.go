@@ -56,6 +56,11 @@ func (v *TargetValidator) Validate(ctx context.Context, tenant string, delivery 
 	if !modeOK {
 		return coreFailure(422, "content_mode_unsupported")
 	}
+	if validGenericOrigin(plugin.Origin) {
+		if err := validateGenericDeliveryMetadata(ctx, plugin, instance, delivery); err != nil {
+			return err
+		}
+	}
 	schema, err := CompileNotificationSchema(plugin.Manifest.RecipientSchema)
 	if err != nil {
 		return coreFailure(422, "recipient_schema_unsupported")
@@ -63,6 +68,62 @@ func (v *TargetValidator) Validate(ctx context.Context, tenant string, delivery 
 	raw, err := json.Marshal(delivery.Recipient)
 	if err != nil || ValidateNotificationSchema(schema, raw) != nil {
 		return coreFailure(422, "recipient_invalid")
+	}
+	return nil
+}
+
+func validateGenericDeliveryMetadata(ctx context.Context, plugin contract.PluginView, instance contract.InstanceView, delivery contract.SubmitDelivery) error {
+	_, entries, err := fetchGenericCatalog(ctx)
+	if err != nil {
+		return coreFailure(503, "plugin_metadata_unavailable")
+	}
+	for _, entry := range entries {
+		if entry.PluginID != plugin.Manifest.PluginID || entry.PluginVersion != plugin.Manifest.PluginVersion {
+			continue
+		}
+		if fixed := entry.UI.Recipient.Fixed; fixed != nil && (string(delivery.Recipient.Kind) != fixed.Kind || delivery.Recipient.Address != fixed.Address) {
+			return coreFailure(422, "fixed_recipient_required")
+		}
+		if key := entry.UI.Templates.ConfigField; key != "" {
+			var allowed []string
+			if delivery.Content.Kind != "template" || delivery.Content.Template == nil || json.Unmarshal(instance.Config[key], &allowed) != nil || !containsString(allowed, delivery.Content.Template.ID) {
+				return coreFailure(422, "template_not_allowed")
+			}
+		}
+		return nil
+	}
+	return coreFailure(503, "plugin_metadata_unavailable")
+}
+
+// Persistence enforces the same target restrictions as the public API, so a
+// caller using source plans or internal submissions cannot bypass fixed targets.
+func (s *Store) validateGenericPersistedTargets(ctx context.Context, tenant string, deliveries []contract.SubmitDelivery) error {
+	for _, delivery := range deliveries {
+		db, err := s.database()
+		if err != nil {
+			return err
+		}
+		var origin string
+		err = db.QueryRowContext(ctx, `SELECT p.origin FROM notification_instances i JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(i.tenant_id,i.id,i.current_config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE i.tenant_id=$1 AND i.id=$2`, tenant, delivery.InstanceID).Scan(&origin)
+		if err != nil {
+			return err
+		}
+		if !validGenericOrigin(origin) {
+			continue
+		}
+		instance, err := s.GetInstance(ctx, tenant, delivery.InstanceID)
+		if err != nil {
+			return err
+		}
+		plugin, err := s.GetPlugin(ctx, tenant, instance.PluginRegistrationID)
+		if err != nil {
+			return err
+		}
+		if validGenericOrigin(plugin.Origin) {
+			if err = validateGenericDeliveryMetadata(ctx, plugin, instance, delivery); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
