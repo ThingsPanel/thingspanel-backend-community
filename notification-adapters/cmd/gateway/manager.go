@@ -267,6 +267,18 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 					e = fmt.Errorf("manifest identity mismatch")
 					return v, e
 				}
+				healthReq, _ := http.NewRequest("GET", v.Target+"/healthz", nil)
+				healthReq.Header.Set("Authorization", "Bearer "+token)
+				hr, he := client.Do(healthReq)
+				if he != nil {
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				hr.Body.Close()
+				if hr.StatusCode != 200 {
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
 				v.Receipts = manifest.Capabilities.Receipts
 				return v, nil
 			}
