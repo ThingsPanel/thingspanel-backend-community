@@ -45,7 +45,11 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 
 	switch {
 	case path == "/api/v2/notification-plugin-catalog" && r.Method == http.MethodGet:
-		if requireUserCapability(principal, "read") != nil {
+		readCapability := "read"
+		if containsRole(principal.Roles, "SYS_ADMIN") {
+			readCapability = "platform_read"
+		}
+		if requireUserCapability(principal, readCapability) != nil {
 			writeManagementError(w, r, 403, ErrIdentityForbidden)
 			return
 		}
