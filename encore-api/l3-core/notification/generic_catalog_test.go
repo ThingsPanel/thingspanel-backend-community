@@ -2,9 +2,17 @@ package notification
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"encore.app/l3-core/notification/contract"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -38,7 +46,7 @@ func TestGenericUpgradePreservesRegistration(t *testing.T) {
 	store, db := newMigratedTestStore(t)
 	_ = db
 	ctx := context.Background()
-	m := contract.PluginManifestV1{APIVersion: "1.0", PluginID: "example.robot", PluginVersion: "1.0.0", Name: "Robot", Channels: []contract.Channel{contract.ChannelIM}, ContentModes: []string{"text"}, ConfigSchema: json.RawMessage(`{"type":"object"}`), RecipientSchema: json.RawMessage(`{"type":"object"}`), SecretFields: []string{"token"}}
+	m := contract.PluginManifestV1{APIVersion: "1.0", PluginID: "example.robot", PluginVersion: "1.0.0", Name: "Robot", Channels: []contract.Channel{contract.ChannelIM}, ContentModes: []string{"text"}, ConfigSchema: json.RawMessage(`{"type":"object","properties":{"token":{"type":"string"},"limit":{"type":"integer","maximum":9007199254740993}}}`), RecipientSchema: json.RawMessage(`{"type":"object"}`), SecretFields: []string{"token"}}
 	request := contract.PluginRegistration{PluginID: m.PluginID, PluginVersion: m.PluginVersion, Origin: genericPluginOrigin, AuthSecret: "unique-plugin-token", ManifestDigest: strings.Repeat("a", 64)}
 	p, err := store.RegisterPlatformPlugin(ctx, "platform:generic-test", "generic-register-001", strings.Repeat("b", 64), request, m)
 	if err != nil {
@@ -87,5 +95,103 @@ func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGenericCatalogCacheAndFreshInstall(t *testing.T) {
+	dir, dirErr := os.MkdirTemp("/tmp", "ng-")
+	if dirErr != nil {
+		t.Fatal(dirErr)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("NOTIFICATION_INSTALL_SOCKET", filepath.Join(dir, "install.sock"))
+	listener, err := net.Listen("unix", filepath.Join(dir, "generic.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = fmt.Fprintf(w, `{"items":[{"pluginId":"example.robot","pluginVersion":"1.0.0","manifestSha256":"%s"}]}`, strings.Repeat("a", 64))
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	for i := 0; i < 3; i++ {
+		if _, _, err = fetchGenericCatalog(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("runtime catalog requests = %d", calls.Load())
+	}
+	if _, err = selectedGenericEntry(context.Background(), installSelection{"example.robot", "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatal("installation reused runtime metadata cache")
+	}
+}
+
+func TestGenericDirectTargetRestrictions(t *testing.T) {
+	t.Setenv("NOTIFICATION_INSTALL_SOCKET", "/isolated/direct-target/install.sock")
+	metadata := genericCatalogEntry{PluginID: "example.robot", PluginVersion: "1.0.0"}
+	metadata.UI.Recipient.Fixed = &struct {
+		Kind    string `json:"kind"`
+		Address string `json:"address"`
+	}{"chat_id", "default"}
+	metadata.UI.Templates.ConfigField = "templates"
+	genericCatalogCache.Lock()
+	genericCatalogCache.socket = genericSocket()
+	genericCatalogCache.expires = time.Now().Add(time.Minute)
+	genericCatalogCache.entries = []genericCatalogEntry{metadata}
+	genericCatalogCache.err = nil
+	genericCatalogCache.Unlock()
+	plugin := contract.PluginView{Manifest: contract.PluginManifestSummary{PluginID: metadata.PluginID, PluginVersion: metadata.PluginVersion}}
+	instance := contract.InstanceView{Config: map[string]json.RawMessage{"templates": json.RawMessage(`["approved"]`)}}
+	delivery := contract.SubmitDelivery{Recipient: contract.Recipient{Kind: "chat_id", Address: "attacker"}, Content: contract.Content{Kind: "template", Template: &contract.TemplateContent{ID: "approved"}}}
+	if validateGenericDeliveryMetadata(context.Background(), plugin, instance, delivery) == nil {
+		t.Fatal("direct submission overwrote fixed target")
+	}
+	delivery.Recipient.Address = "default"
+	delivery.Content.Template.ID = "other"
+	if validateGenericDeliveryMetadata(context.Background(), plugin, instance, delivery) == nil {
+		t.Fatal("direct submission bypassed template allowlist")
+	}
+	delivery.Content.Template.ID = "approved"
+	if err := validateGenericDeliveryMetadata(context.Background(), plugin, instance, delivery); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyReceiptPollingDoesNotFetchGenericCatalog(t *testing.T) {
+	store, _ := newMigratedTestStore(t)
+	dir, dirErr := os.MkdirTemp("/tmp", "ng-")
+	if dirErr != nil {
+		t.Fatal(dirErr)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("NOTIFICATION_INSTALL_SOCKET", filepath.Join(dir, "install.sock"))
+	listener, err := net.Listen("unix", filepath.Join(dir, "generic.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "unavailable", 503) })}
+	go server.Serve(listener)
+	defer server.Close()
+	if _, _, _, err = store.claimSMSQuery(context.Background()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("empty polling: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("legacy polling fetched generic catalog %d times", calls.Load())
+	}
+}
+
+func TestGenericManifestJSONComparisonPreservesNumbers(t *testing.T) {
+	if !equalManifestJSON([]byte(`{"type":"object","properties":{"a":{"type":"string"},"b":{"maximum":9007199254740993}}}`), []byte(`{"properties":{"b":{"maximum":9007199254740993},"a":{"type":"string"}},"type":"object"}`)) {
+		t.Fatal("object order changed compatibility")
+	}
+	if equalManifestJSON([]byte(`{"maximum":9007199254740993}`), []byte(`{"maximum":9007199254740992}`)) {
+		t.Fatal("large integer precision lost")
 	}
 }

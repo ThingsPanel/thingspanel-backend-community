@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -51,7 +52,7 @@ func genericSocket() string {
 	}
 	return filepath.Join(filepath.Dir(s), "generic.sock")
 }
-func fetchGenericCatalog(ctx context.Context) (json.RawMessage, []genericCatalogEntry, error) {
+func fetchGenericCatalogUncached(ctx context.Context) (json.RawMessage, []genericCatalogEntry, error) {
 	socket := genericSocket()
 	if socket == "" {
 		return nil, nil, ErrManagementUnavailable
@@ -94,8 +95,40 @@ func fetchGenericCatalog(ctx context.Context) (json.RawMessage, []genericCatalog
 	}
 	return raw, catalog.Items, nil
 }
+
+var genericCatalogCache = struct {
+	sync.Mutex
+	socket  string
+	expires time.Time
+	raw     json.RawMessage
+	entries []genericCatalogEntry
+	err     error
+}{}
+
+// Cache both positive metadata and short failures; polling never refreshes the
+// manager more than once per cache interval, including across tenant requests.
+func fetchGenericCatalog(ctx context.Context) (json.RawMessage, []genericCatalogEntry, error) {
+	genericCatalogCache.Lock()
+	defer genericCatalogCache.Unlock()
+	socket := genericSocket()
+	if socket == genericCatalogCache.socket && time.Now().Before(genericCatalogCache.expires) {
+		return genericCatalogCache.raw, genericCatalogCache.entries, genericCatalogCache.err
+	}
+	raw, entries, err := fetchGenericCatalogUncached(ctx)
+	ttl := 30 * time.Second
+	if err != nil {
+		ttl = 5 * time.Second
+	}
+	genericCatalogCache.socket = socket
+	genericCatalogCache.expires = time.Now().Add(ttl)
+	genericCatalogCache.raw = raw
+	genericCatalogCache.entries = entries
+	genericCatalogCache.err = err
+	return raw, entries, err
+}
+
 func selectedGenericEntry(ctx context.Context, s installSelection) (genericCatalogEntry, error) {
-	_, entries, err := fetchGenericCatalog(ctx)
+	_, entries, err := fetchGenericCatalogUncached(ctx)
 	if err != nil {
 		return genericCatalogEntry{}, err
 	}

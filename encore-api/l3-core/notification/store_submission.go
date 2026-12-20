@@ -57,6 +57,10 @@ func (s *Store) AcceptSourcePlan(ctx context.Context, tenantID, idempotencyKey, 
 }
 
 func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemKey, digest string, source contract.SourceRef, deploymentID, eventID, actionID, groupID string, groupRevision int64, blockedReason string, deliveries []contract.SubmitDelivery, expires time.Time) (contract.AcceptedData, error) {
+	if err := s.validateGenericPersistedTargets(ctx, tenantID, deliveries); err != nil {
+		return contract.AcceptedData{}, err
+	}
+
 	db, err := s.database()
 	if err != nil {
 		return contract.AcceptedData{}, err

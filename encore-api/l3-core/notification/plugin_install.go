@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -280,7 +281,7 @@ func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.P
 		old.Name = manifest.Name
 		a, _ := json.Marshal(old)
 		b, _ := json.Marshal(manifest)
-		if !bytes.Equal(a, b) {
+		if !equalManifestJSON(a, b) {
 			return ErrPluginManifest
 		}
 	}
@@ -326,4 +327,19 @@ func (s *Store) lockGenericRelease(ctx context.Context) (func(), error) {
 		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(742190643)`)
 		_ = conn.Close()
 	}, nil
+}
+
+// JSONB normalizes object ordering. Decode numbers without float conversion so
+// large integer bounds cannot become accidentally equal through rounding.
+func equalManifestJSON(a, b []byte) bool {
+	decode := func(raw []byte) (any, error) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var value any
+		err := decoder.Decode(&value)
+		return value, err
+	}
+	av, ae := decode(a)
+	bv, be := decode(b)
+	return ae == nil && be == nil && reflect.DeepEqual(av, bv)
 }

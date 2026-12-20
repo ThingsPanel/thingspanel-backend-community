@@ -97,7 +97,7 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 			fields = append(fields, contract.FieldError{Field: prefix, Reason: "invalid_group_binding"})
 			continue
 		}
-		if genericSelection(installSelection{plugin.Manifest.PluginID, plugin.Manifest.PluginVersion}) {
+		if validGenericOrigin(plugin.Origin) {
 			_, entries, catalogErr := fetchGenericCatalog(ctx)
 			var metadata *genericCatalogEntry
 			for i := range entries {

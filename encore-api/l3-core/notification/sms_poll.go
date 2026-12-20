@@ -31,9 +31,22 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 	var q smsReceiptQuery
 	var version int64
 	var generic bool
-	// The verified catalog is an allowlist, not an instruction to query all plugins.
-	// Offline catalog failure leaves legacy accepted jobs queryable.
-	_, entries, _ := fetchGenericCatalog(ctx)
+	db, err := s.database()
+	if err != nil {
+		return p, 0, q, err
+	}
+	var legacyReady bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND d.provider_message_id IS NOT NULL AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=$1) AND p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms')`, s.now()).Scan(&legacyReady); err != nil {
+		return p, 0, q, err
+	}
+	var genericPending bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND (p.origin=$1 OR ($2 AND p.origin='http://127.0.0.1:45930')))`, genericPluginOrigin, os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1").Scan(&genericPending); err != nil {
+		return p, 0, q, err
+	}
+	var entries []genericCatalogEntry
+	if genericPending && !legacyReady {
+		_, entries, _ = fetchGenericCatalog(ctx)
+	}
 	allowed := make([]map[string]string, 0)
 	for _, entry := range entries {
 		if entry.UI.QueryReceipt {
@@ -44,10 +57,6 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 	testOrigin := ""
 	if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
 		testOrigin = "http://127.0.0.1:45930"
-	}
-	db, err := s.database()
-	if err != nil {
-		return p, 0, q, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
