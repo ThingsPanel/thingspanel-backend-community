@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,4 +173,33 @@ func requireCommunitySessionError(t *testing.T, err error, want errs.ErrCode) {
 
 func sessionTestIdentity() *Data {
 	return &Data{UserID: "user-1", TenantID: "tenant-1", Roles: []string{"TENANT_USER"}}
+}
+
+func TestCommunitySessionSlowResponseThenRevocation(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) != 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		time.Sleep(2200 * time.Millisecond)
+		fmt.Fprint(w, `{"code":200,"data":{"id":"user-1","tenant_id":"tenant-1","authority":"TENANT_USER","status":"N"}}`)
+	}))
+	defer server.Close()
+	if err := checkCommunitySession(context.Background(), server.URL, "same-token", sessionTestIdentity()); err != nil {
+		t.Fatal(err)
+	}
+	requireCommunitySessionError(t, checkCommunitySession(context.Background(), server.URL, "same-token", sessionTestIdentity()), errs.Unauthenticated)
+}
+
+func TestCommunitySessionStalledVerifierFailsClosed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			t.Error("client failed to cancel stalled verification")
+		}
+	}))
+	defer server.Close()
+	requireCommunitySessionError(t, checkCommunitySession(context.Background(), server.URL, "token", sessionTestIdentity()), errs.Unavailable)
 }
