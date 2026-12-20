@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encore.app/notification-adapters/catalog"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type manager struct {
+	mu     sync.Mutex
+	state  string
+	store  *catalog.Store
+	routes registry
+}
+
+func docker(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	b, e := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if e != nil {
+		return "", fmt.Errorf("docker operation failed: %w: %.400s", e, b)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+func runManager(state string) error {
+	s, e := catalog.New(env("TP_CATALOG_URL", "/catalog"), env("TP_CATALOG_PUBLIC_KEY", "/run/catalog.pub"), filepath.Join(state, "catalog"))
+	if e != nil {
+		return e
+	}
+	r, e := readRoutes(filepath.Join(state, "routes.json"))
+	if e != nil {
+		return e
+	}
+	m := &manager{state: state, store: s, routes: r}
+	for id, v := range r {
+		if _, _, err := s.Restore(v.ID, v.Version); err != nil {
+			m.remove(v)
+			delete(r, id)
+			continue
+		}
+		if _, err := docker("start", v.Container); err != nil {
+			return err
+		}
+		ip, err := docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", v.Container)
+		if err != nil {
+			return err
+		}
+		v.Target = "http://" + ip + ":8080"
+		r[id] = v
+	}
+	if e = saveRoutes(filepath.Join(state, "routes.json"), r); e != nil {
+		return e
+	}
+	socket := filepath.Join(env("TP_INSTALL_SOCKET_DIR", state), "generic.sock")
+	if c, e := net.DialTimeout("unix", socket, time.Second); e == nil {
+		c.Close()
+		return fmt.Errorf("manager already active")
+	}
+	os.Remove(socket)
+	l, e := net.Listen("unix", socket)
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	if e = os.Chmod(socket, 0600); e != nil {
+		return e
+	}
+	return (&http.Server{Handler: m, ReadHeaderTimeout: 5 * time.Second}).Serve(l)
+}
+func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.Method == "GET" && r.URL.Path == "/catalog" {
+		items, e := m.store.List(r.Context())
+		if e != nil {
+			items = []catalog.Entry{}
+			for _, v := range m.routes {
+				if entry, _, err := m.store.Restore(v.ID, v.Version); err == nil {
+					entry.Disabled = true
+					items = append(items, entry)
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+		return
+	}
+	if r.Method != "POST" || (r.URL.Path != "/install" && r.URL.Path != "/uninstall") {
+		http.NotFound(w, r)
+		return
+	}
+	var s struct {
+		ID      string `json:"pluginId"`
+		Version string `json:"pluginVersion"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	d.DisallowUnknownFields()
+	if d.Decode(&s) != nil || d.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid selection", 400)
+		return
+	}
+	old, exists := m.routes[s.ID]
+	if r.URL.Path == "/uninstall" {
+		if exists {
+			delete(m.routes, s.ID)
+			if e := saveRoutes(filepath.Join(m.state, "routes.json"), m.routes); e != nil {
+				m.routes[s.ID] = old
+				http.Error(w, "persistence failed", 503)
+				return
+			}
+			m.remove(old)
+		}
+		w.WriteHeader(204)
+		return
+	}
+	entry, b, e := m.store.Fetch(r.Context(), s.ID, s.Version)
+	if e != nil {
+		http.Error(w, "package verification failed", 503)
+		return
+	}
+	if exists && old.Version == s.Version {
+		origin := "https://notification-gateway:5443"
+		if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
+			origin = "http://127.0.0.1:45930"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"origin": origin, "token": old.Token})
+		return
+	}
+	token := old.Token
+	if token == "" {
+		raw := make([]byte, 32)
+		if _, e = rand.Read(raw); e != nil {
+			http.Error(w, "entropy unavailable", 503)
+			return
+		}
+		token = hex.EncodeToString(raw)
+	}
+	candidate, e := m.launch(entry, b, token)
+	if e != nil {
+		http.Error(w, "candidate failed: "+e.Error(), 503)
+		return
+	}
+	if exists {
+		copy := old
+		copy.Previous = nil
+		candidate.Previous = &copy
+	}
+	m.routes[s.ID] = candidate
+	if e = saveRoutes(filepath.Join(m.state, "routes.json"), m.routes); e != nil {
+		if exists {
+			m.routes[s.ID] = old
+		} else {
+			delete(m.routes, s.ID)
+		}
+		m.remove(candidate)
+		http.Error(w, "persistence failed", 503)
+		return
+	}
+	if exists {
+		m.remove(old)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	origin := "https://notification-gateway:5443"
+	if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
+		origin = "http://127.0.0.1:45930"
+	}
+	json.NewEncoder(w).Encode(map[string]string{"origin": origin, "token": token})
+}
+func (m *manager) remove(v route) {
+	docker("rm", "-f", v.Container)
+	docker("network", "disconnect", "-f", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
+	docker("network", "disconnect", "-f", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
+	docker("network", "rm", v.Network)
+}
+func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, error) {
+	sum := sha256.Sum256([]byte(entry.PluginID + entry.PluginVersion + time.Now().String()))
+	name := "tp-notify-" + hex.EncodeToString(sum[:8])
+	v := route{EgressHosts: entry.EgressHosts, ID: entry.PluginID, Version: entry.PluginVersion, Token: token, Container: name, Network: name}
+	gatewayContainer := env("TP_GATEWAY_CONTAINER", "notification-gateway")
+	image, e := docker("image", "inspect", "--format", "{{.Id}}", env("TP_PLUGIN_IMAGE", "alpine:3.21"))
+	if e != nil {
+		return v, e
+	}
+	if _, e = docker("network", "create", "--internal", v.Network); e != nil {
+		return v, e
+	}
+	defer func() {
+		if e != nil {
+			m.remove(v)
+		}
+	}()
+	if _, e = docker("network", "connect", v.Network, gatewayContainer); e != nil {
+		return v, e
+	}
+	if _, e = docker("network", "connect", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager")); e != nil {
+		return v, e
+	}
+	args := []string{"create", "--name", name, "--network", v.Network, "--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5", "--restart", "unless-stopped", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "-e", "NOTIFICATION_PLUGIN_LISTEN=0.0.0.0:8080", "-e", "NOTIFICATION_PLUGIN_TOKEN=" + token, "-e", "HTTPS_PROXY=http://plugin:" + proxyToken(token) + "@" + gatewayContainer + ":5444", "--entrypoint", "/plugin", image}
+	if _, e = docker(args...); e != nil {
+		return v, e
+	}
+	f, err := os.CreateTemp(m.state, "binary-")
+	if err != nil {
+		e = err
+		return v, e
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(b)
+	f.Close()
+	if e != nil {
+		return v, e
+	}
+	os.Chmod(f.Name(), 0755)
+	if _, e = docker("cp", f.Name(), name+":/plugin"); e != nil {
+		return v, e
+	}
+	if _, e = docker("start", name); e != nil {
+		return v, e
+	}
+	ip, err := docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
+	if err != nil {
+		e = err
+		return v, e
+	}
+	v.Target = "http://" + ip + ":8080"
+	client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for i := 0; i < 50; i++ {
+		req, _ := http.NewRequest("GET", v.Target+"/v1/manifest", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := client.Do(req)
+		if err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 65537))
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				digest := sha256.Sum256([]byte(strings.TrimSpace(string(body))))
+				if hex.EncodeToString(digest[:]) != entry.ManifestSHA256 {
+					e = fmt.Errorf("manifest digest mismatch")
+					return v, e
+				}
+				var manifest struct {
+					ID           string `json:"plugin_id"`
+					Version      string `json:"plugin_version"`
+					Capabilities struct {
+						Receipts bool `json:"delivery_receipts"`
+					} `json:"capabilities"`
+				}
+				if json.Unmarshal(body, &manifest) != nil || manifest.ID != v.ID || manifest.Version != v.Version {
+					e = fmt.Errorf("manifest identity mismatch")
+					return v, e
+				}
+				v.Receipts = manifest.Capabilities.Receipts
+				return v, nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	e = fmt.Errorf("plugin startup timed out")
+	return v, e
+}
