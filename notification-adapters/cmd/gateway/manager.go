@@ -267,9 +267,9 @@ func (m *manager) owned(kind, name string) bool {
 	if e != nil {
 		return false
 	}
-	format := "{{index .Labels \"" + ownerLabel + "\"}}"
+	format := fmt.Sprintf(`{{index .Labels %q}}`, ownerLabel)
 	if kind == "container" {
-		format = "{{index .Config.Labels \"" + ownerLabel + "\"}}"
+		format = fmt.Sprintf(`{{index .Config.Labels %q}}`, ownerLabel)
 	}
 	v, e := docker(kind, "inspect", "--format", format, name)
 	return e == nil && v == owner
