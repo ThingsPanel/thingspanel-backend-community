@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +15,8 @@ import (
 	"encore.app/l3-core/notification/contract"
 )
 
-// TestInstalledAliyunVoiceWorker requires an isolated installer with the test-only
-// adapter package. The provider endpoint is a loopback HTTP fixture.
+// TestInstalledAliyunVoiceWorker requires an isolated installer with a signed
+// release. The account explicitly selects the offline simulation mode.
 func TestInstalledAliyunVoiceWorker(t *testing.T) {
 	if os.Getenv("NOTIFICATION_INSTALL_SOCKET") == "" || os.Getenv("ALIYUNVOICE_LOOPBACK_FIXTURE") != "1" {
 		t.Skip("isolated installer with loopback package required")
@@ -87,12 +88,24 @@ func TestInstalledAliyunVoiceWorker(t *testing.T) {
 	install := "/api/v2/notification-plugin-installations"
 	selection := installSelection{"thingspanel.aliyunvoice", "1.0.0"}
 	check("POST", install, tenantToken, "deny-install", selection, 403)
-	ui := ""
+	ui := os.Getenv("NOTIFICATION_KIT_UI")
+	if ui != "" {
+		server := httptest.NewServer(handler)
+		defer server.Close()
+		cmd := exec.Command(filepath.Join(ui, "node_modules/.bin/vitest"), "run", "--no-cache", "src/__tests__/unit/notification-plugins-page.test.ts", "-t", "installs and grants against")
+		cmd.Dir = ui
+		cmd.Env = append(os.Environ(), "KIT_PLUGIN=thingspanel.aliyunvoice", "KIT_HTTP_ORIGIN="+server.URL, "KIT_ADMIN_TOKEN="+adminToken)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("UI installation: %v %s", err, strings.ReplaceAll(string(output), adminToken, "[redacted]"))
+		}
+		t.Log("resource center installed and granted through local HTTP")
+	}
 	check("POST", install, adminToken, "fixture-install", selection, 200)
 	check("POST", install, adminToken, "fixture-install", selection, 200)
 	plugins, err := store.ListPlatformPlugins(ctx)
 	if err != nil || len(plugins) != 1 || plugins[0].PluginID != selection.ID {
-		t.Fatal("expected one DingTalk registration")
+		t.Fatal("expected one voice registration")
 	}
 	id := plugins[0].ID
 	path := "/api/v2/notification-plugins/" + id
@@ -106,7 +119,7 @@ func TestInstalledAliyunVoiceWorker(t *testing.T) {
 	check("GET", path, tenantToken, "", nil, 200)
 	check("GET", path, installerToken, "", nil, 404)
 	accounts := "/api/v2/platform/notification-tenants/tenant-target/notification-instances"
-	account := contract.InstanceCreate{PluginRegistrationID: id, Name: "北站值班群", Channel: contract.ChannelVoice, Config: json.RawMessage(`{"mode":"simulate","access_key_id":"test","access_key_secret":"test-secret","region":"cn-hangzhou","tts_code":"TTS_123","message_param":"message"}`), ProviderIdentity: map[string]string{}}
+	account := contract.InstanceCreate{PluginRegistrationID: id, Name: "北站语音值班", Channel: contract.ChannelVoice, Config: json.RawMessage(`{"mode":"simulate","access_key_id":"test","access_key_secret":"test-secret","region":"cn-hangzhou","tts_code":"TTS_123","message_param":"message"}`), ProviderIdentity: map[string]string{}}
 	check("POST", accounts, tenantToken, "deny-create", account, 403)
 	created := check("POST", accounts, adminToken, "fixture-create", account, 201)
 	var envelope contract.Envelope[contract.InstanceView]
