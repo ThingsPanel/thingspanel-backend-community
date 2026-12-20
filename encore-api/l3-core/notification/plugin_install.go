@@ -30,7 +30,7 @@ type installSelection struct {
 // Only a release identifier crosses the boundary. Executable paths, secrets
 // and service addresses can never be selected by the browser.
 func validInstallSelection(s installSelection) bool {
-	return s == (installSelection{"thingspanel.wecom", "1.0.0"}) || s == (installSelection{"thingspanel.aliyunvoice", "1.0.0"}) || s == (installSelection{"thingspanel.dingtalk", "1.0.1"}) || s == (installSelection{"thingspanel.aliyunsms", "1.0.2"})
+	return genericSelection(s) || s == (installSelection{"thingspanel.wecom", "1.0.0"}) || s == (installSelection{"thingspanel.aliyunvoice", "1.0.0"}) || s == (installSelection{"thingspanel.dingtalk", "1.0.1"}) || s == (installSelection{"thingspanel.aliyunsms", "1.0.2"})
 }
 
 func validRemoval(s installSelection) bool {
@@ -38,6 +38,9 @@ func validRemoval(s installSelection) bool {
 }
 
 func installerSocket(selection installSelection) string {
+	if genericSelection(selection) {
+		return genericSocket()
+	}
 	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
 	if socket != "" && selection.ID == "thingspanel.wecom" {
 		return filepath.Join(filepath.Dir(socket), "wecom.sock")
@@ -118,10 +121,47 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		writeManagementError(w, r, managementStatus(err), err)
 		return
 	}
+	// Check ownership before the installer can mutate an existing release.
+	itemsBefore, listErr := h.service.platformPlugins.ListPlatformPlugins(ctx)
+	if listErr != nil {
+		writeManagementError(w, r, 503, ErrManagementUnavailable)
+		return
+	}
+	for _, existing := range itemsBefore {
+		if existing.PluginID == selection.ID && !validInstalledOrigin(selection, existing.Origin) {
+			writeManagementError(w, r, 409, ErrManagementConflict)
+			return
+		}
+	}
+	var catalogEntry genericCatalogEntry
+	if genericSelection(selection) {
+		catalogEntry, err = selectedGenericEntry(ctx, selection)
+		if err != nil {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+	}
 	request, err := activateLocalPlugin(ctx, selection)
 	if err != nil {
 		writeManagementError(w, r, 503, err)
 		return
+	}
+	committed := false
+	if genericSelection(selection) {
+		defer func() {
+			if committed {
+				return
+			}
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			for _, prior := range itemsBefore {
+				if prior.PluginID == selection.ID {
+					_, _ = callInstaller(restoreCtx, installSelection{selection.ID, prior.PluginVersion}, "/install")
+					return
+				}
+			}
+			_, _ = callInstaller(restoreCtx, selection, "/uninstall")
+		}()
 	}
 	manifestRaw, manifest, err := h.service.pluginHTTP.FetchManifest(ctx, request.Origin, request.AuthSecret)
 	if err != nil || manifest.PluginID != selection.ID || manifest.PluginVersion != selection.Version || validatePluginManifest(manifest) != nil {
@@ -129,6 +169,10 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		return
 	}
 	request.ManifestDigest = pluginManifestDigest(manifestRaw)
+	if genericSelection(selection) && (request.Origin != genericPluginOrigin || strings.TrimPrefix(request.ManifestDigest, "sha256:") != catalogEntry.ManifestSHA256) {
+		writeManagementError(w, r, 422, ErrPluginManifest)
+		return
+	}
 	items, err := h.service.platformPlugins.ListPlatformPlugins(ctx)
 	if err != nil {
 		writeManagementError(w, r, 503, ErrManagementUnavailable)
@@ -151,12 +195,13 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 			writeManagementError(w, r, 503, ErrManagementUnavailable)
 			return
 		}
-		if selection.ID == "thingspanel.aliyunsms" && p.PluginVersion == "1.0.1" && p.Origin == request.Origin && validInstalledOrigin(selection, request.Origin) && subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) == 1 {
+		if ((selection.ID == "thingspanel.aliyunsms" && p.PluginVersion == "1.0.1") || (request.Origin == genericPluginOrigin && p.PluginVersion != selection.Version)) && p.Origin == request.Origin && validInstalledOrigin(selection, request.Origin) && subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) == 1 {
 			s, ok := h.service.platformPlugins.(*Store)
 			if !ok || s.upgradeAliyun(ctx, p.ID, request, manifest) != nil {
 				writeManagementError(w, r, 503, ErrManagementUnavailable)
 				return
 			}
+			committed = true
 			writeManagementSuccess(w, r, 200, result)
 			return
 		}
@@ -164,6 +209,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 			writeManagementError(w, r, 409, ErrManagementInvalid)
 			return
 		}
+		committed = true
 		writeManagementSuccess(w, r, 200, result)
 		return
 	}
@@ -172,6 +218,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		writeManagementError(w, r, managementStatus(err), err)
 		return
 	}
+	committed = true
 	writeManagementSuccess(w, r, 200, result)
 }
 
@@ -182,15 +229,33 @@ func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.P
 	if err != nil {
 		return err
 	}
+	if request.Origin == genericPluginOrigin {
+		var oldRaw []byte
+		if err := db.QueryRowContext(ctx, `SELECT manifest FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL`, id).Scan(&oldRaw); err != nil {
+			return err
+		}
+		var old contract.PluginManifestV1
+		if json.Unmarshal(oldRaw, &old) != nil {
+			return ErrPluginManifest
+		}
+		// Existing account versions must remain readable across both upgrade and rollback.
+		old.PluginVersion = manifest.PluginVersion
+		old.Name = manifest.Name
+		a, _ := json.Marshal(old)
+		b, _ := json.Marshal(manifest)
+		if !bytes.Equal(a, b) {
+			return ErrPluginManifest
+		}
+	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
 	var updated string
 	return db.QueryRowContext(ctx, `WITH upgraded AS (
- UPDATE notification_plugin_registrations SET plugin_version='1.0.2',manifest=$2,manifest_digest=$3,version=version+1,health='unknown'
- WHERE id=$1 AND archived_at IS NULL AND plugin_id='thingspanel.aliyunsms' AND plugin_version='1.0.1' AND origin=$4
+ UPDATE notification_plugin_registrations SET plugin_version=$5,manifest=$2,manifest_digest=$3,version=version+1,health='unknown'
+ WHERE id=$1 AND archived_at IS NULL AND plugin_id=$6 AND origin=$4
  RETURNING id,version,enabled,health)
  INSERT INTO notification_plugin_registration_states(registration_id,version,enabled,health)
- SELECT id,version,enabled,health FROM upgraded RETURNING registration_id`, id, string(raw), strings.TrimPrefix(request.ManifestDigest, "sha256:"), request.Origin).Scan(&updated)
+ SELECT id,version,enabled,health FROM upgraded RETURNING registration_id`, id, string(raw), strings.TrimPrefix(request.ManifestDigest, "sha256:"), request.Origin, request.PluginVersion, request.PluginID).Scan(&updated)
 }

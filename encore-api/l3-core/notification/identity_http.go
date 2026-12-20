@@ -44,6 +44,17 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	switch {
+	case path == "/api/v2/notification-plugin-catalog" && r.Method == http.MethodGet:
+		if requireUserCapability(principal, "read") != nil {
+			writeManagementError(w, r, 403, ErrIdentityForbidden)
+			return
+		}
+		raw, _, err := fetchGenericCatalog(ctx)
+		if err != nil {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+		writeManagementSuccess(w, r, 200, raw)
 	case path == "/api/v2/notification-instances/validate" && r.Method == http.MethodPost:
 		// Account validation can carry secret fields. Only the explicit
 		// platform-selected tenant route is allowed to read and validate it.

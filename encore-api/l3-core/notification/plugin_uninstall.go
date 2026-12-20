@@ -107,7 +107,12 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
 	return "", tx.Commit()
 }
 
+const genericPluginOrigin = "https://notification-gateway:5443"
+
 func validInstalledOrigin(selection installSelection, origin string) bool {
+	if origin == genericPluginOrigin {
+		return validManifestToken(selection.ID) && validManifestToken(selection.Version)
+	}
 	if !validRemoval(selection) {
 		return false
 	}
