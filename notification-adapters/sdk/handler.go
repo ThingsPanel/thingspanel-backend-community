@@ -52,7 +52,12 @@ func NewHandler(token string, plugin Plugin, options HandlerOptions) (http.Handl
 	mux.HandleFunc("/healthz", h.health)
 	mux.HandleFunc("/v1/validate", h.validate)
 	mux.HandleFunc("/v1/send", h.send)
-	if q, ok := plugin.(ReceiptQuerier); ok {
+	if b, ok := plugin.(BindingValidator); ok {
+		mux.HandleFunc("/v1/validate-binding", h.binding(b))
+	}
+	if q, ok := plugin.(GenericReceiptQuerier); ok {
+		mux.HandleFunc("/v1/query-receipt", h.genericReceipt(q))
+	} else if q, ok := plugin.(ReceiptQuerier); ok {
 		mux.HandleFunc("/v1/query-receipt", h.receiptQuery(q))
 	}
 	h.allowedOrigins = origins

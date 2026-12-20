@@ -16,6 +16,7 @@ import (
 )
 
 type route struct {
+	Bindings    bool     `json:"validateBinding,omitempty"`
 	EgressHosts []string `json:"egressHosts,omitempty"`
 	ID          string   `json:"pluginId"`
 	Version     string   `json:"pluginVersion"`
@@ -66,6 +67,7 @@ func saveRoutes(path string, r registry) error {
 	return os.Rename(f.Name(), path)
 }
 func gateway(path string) http.Handler {
+	transport := &http.Transport{Proxy: nil, ResponseHeaderTimeout: 75 * time.Second, IdleConnTimeout: 30 * time.Second}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		switch r.URL.Path {
@@ -74,7 +76,7 @@ func gateway(path string) http.Handler {
 				http.Error(w, "method", 405)
 				return
 			}
-		case "/v1/validate", "/v1/send", "/v1/query-receipt":
+		case "/v1/validate", "/v1/send", "/v1/query-receipt", "/v1/validate-binding":
 			if r.Method != "POST" {
 				http.Error(w, "method", 405)
 				return
@@ -109,13 +111,17 @@ func gateway(path string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if r.URL.Path == "/v1/validate-binding" && !found.Bindings {
+			http.NotFound(w, r)
+			return
+		}
 		target, e := url.Parse(found.Target)
 		if e != nil || target.Scheme != "http" || target.Host == "" {
 			http.Error(w, "route unavailable", 503)
 			return
 		}
 		p := httputil.NewSingleHostReverseProxy(target)
-		p.Transport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 75 * time.Second}
+		p.Transport = transport
 		p.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) { http.Error(w, "plugin unavailable", 502) }
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		p.ServeHTTP(w, r)
