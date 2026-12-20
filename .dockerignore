@@ -80,3 +80,8 @@
 !notification-adapters/cmd/installer/
 !notification-adapters/cmd/installer/*.go
 !notification-adapters/cmd/installer/publisher.pub
+!notification-adapters/catalog/
+!notification-adapters/catalog/*.go
+!notification-adapters/catalog/catalog-root.pub
+!notification-adapters/cmd/gateway/
+!notification-adapters/cmd/gateway/*.go
