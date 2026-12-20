@@ -1,0 +1,25 @@
+services:
+  frontend:
+    ports: !override ["127.0.0.1:16490:8080","127.0.0.1:16491:19090","127.0.0.1:16492:1502"]
+  backend:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  broker-owner:
+    ports: !reset []
+  thingsvis-server:
+    ports: !reset []
+  thingsvis-studio:
+    ports: !reset []
+  notification-wecom:
+    extra_hosts: {qyapi.weixin.qq.com: 127.0.0.1}
+  notification-aliyunvoice:
+    extra_hosts: {dyvmsapi.aliyuncs.com: 127.0.0.1}
+  notification-aliyunsms:
+    extra_hosts: {dysmsapi.aliyuncs.com: 127.0.0.1}
+networks:
+  thingspanel_network:
+    ipam:
+      config: [{subnet: 10.236.81.0/24}]

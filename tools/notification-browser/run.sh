@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p browser-catalog
+python3 prepareqa.py
+(cd ../../notification-adapters; go build -o ../tools/notification-browser/notifyctl ./cmd/notifyctl)
+./notifyctl keygen -key test-dev
+./notifyctl keygen -key test-root
+cp test-root.pub browser-catalog/root.pub
+bash browser-pack.sh qa148
+python3 -m pip install --quiet requests playwright
+python3 -m playwright install chromium --only-shell
+pull() {
+ docker image inspect "$1" >/dev/null 2>&1 && return 0
+ docker pull "$1" || {
+   local image=${1#registry.cn-hangzhou.aliyuncs.com/}
+   docker pull "ghcr.io/$image" && docker tag "ghcr.io/$image" "$1" || { docker pull "$image" && docker tag "$image" "$1"; }
+ }
+}
+start(){
+ local instance=$1
+ local root="$PWD/$instance"
+ mkdir -p "$root"
+ cp -a "../../$2/." "$root/"
+ sed "s/1648/$3/g;s/236.80/236.$4/g" "$5.yml" > "$root/qa.yml"
+ (
+ cd "$root"
+ if [ ! -f .env ]; then
+  cat >.env <<ENV
+COMPOSE_PROJECT_NAME=tp-generic-$instance
+COMPOSE_FILE=docker-compose.yml:qa.yml
+TP_THINGSVIS_SERVER_CONTAINER=tp-generic-$instance-vis
+TP_THINGSVIS_STUDIO_CONTAINER=tp-generic-$instance-studio
+TP_AGENT_RUN_MOUNT=agent_run
+ENV
+ fi
+ python3 -B config/native/prepare.py
+ for image in $(docker compose config --images | sort -u); do pull "$image";done
+ python3 -B config/native/prepare.py --bootstrap --refresh-devices
+ docker compose up -d --pull never --wait --wait-timeout 300
+ python3 -B config/native/prepare.py --verify
+ )
+}
+exercise(){
+ local d="$1-$2"
+ TP_QA_ONLY_IDENTITIES=1 python3 "$d/setup.py"
+ python3 browser.py "$d" install
+ TP_QA_UI_ACCOUNT_READY=1 python3 "$d/setup.py"
+ for phase in seed policy rise clear;do python3 "$d/run-hydro.py" "$phase";done
+ python3 browser.py "$d" records
+}
+if [ "$SCENARIO" = upgrade ];then
+ start upgrade previous 1649 81 upgrade
+ exercise upgrade wecom
+ start upgrade proposed 1649 81 fresh
+ python3 browser.py upgrade-wecom verify
+ python3 upgrade-wecom/run-hydro.py rise-again
+ python3 upgrade-wecom/run-hydro.py clear-again
+ exercise upgrade generic
+else
+ start fresh proposed 1648 80 fresh
+ exercise fresh generic
+fi

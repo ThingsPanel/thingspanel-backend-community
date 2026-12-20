@@ -1,0 +1,54 @@
+services:
+  frontend:
+    image: tp-notify-generic:ui
+    ports: !override ["127.0.0.1:16480:8080","127.0.0.1:16481:19090","127.0.0.1:16482:1502"]
+  backend:
+    image: tp-notify-generic:gin
+    ports: !reset []
+  redis:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  broker-owner:
+    image: registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-mosquitto:v1.4.7
+    ports: !reset []
+  thingsvis-server:
+    ports: !reset []
+  thingsvis-studio:
+    ports: !reset []
+  encore-api:
+    image: tp-notify-generic:core
+  notification-core:
+    image: tp-notify-generic:core
+  automation-scheduler:
+    image: tp-notify-generic:gin
+  mosquitto:
+    image: registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-mosquitto:v1.4.7
+  notification-wecom:
+    image: tp-notify-generic:gin
+    extra_hosts: {qyapi.weixin.qq.com: 127.0.0.1}
+  notification-smtp:
+    image: tp-notify-generic:gin
+  notification-unipush:
+    image: tp-notify-generic:gin
+  notification-webhook:
+    image: tp-notify-generic:gin
+  notification-dingtalk:
+    image: tp-notify-generic:gin
+  notification-manager:
+    image: tp-notify-generic:gin
+    environment:
+      TP_CATALOG_URL: /catalog
+      TP_CATALOG_PUBLIC_KEY: /catalog/root.pub
+    volumes:
+      - ../browser-catalog:/catalog:ro
+  notification-aliyunvoice:
+    image: tp-notify-generic:gin
+    extra_hosts: {dyvmsapi.aliyuncs.com: 127.0.0.1}
+  notification-aliyunsms:
+    image: tp-notify-generic:gin
+    extra_hosts: {dysmsapi.aliyuncs.com: 127.0.0.1}
+networks:
+  thingspanel_network:
+    ipam:
+      config: [{subnet: 10.236.80.0/24}]

@@ -1,0 +1,62 @@
+name: Isolated notification browser acceptance
+on:
+  push:
+    branches: [codex/notification-148-browser-qa]
+permissions:
+  contents: read
+jobs:
+  accept:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-installer
+          ref: d9e419fe7e7fcdbc07cf8561b20d4a6c4190db00
+          path: proposed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-installer
+          ref: v1.4.7
+          path: previous
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-frontend-community
+          ref: e7ef35a1c184a9236922f0fc548531fda7d16d6e
+          path: frontend
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: encore-api/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.0'
+      - name: Build community containers
+        run: |
+          set -eu
+          docker build -t tp-notify-generic:gin --build-arg VERSION=v1.4.8 .
+          curl -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check
+          export ENCORE_INSTALL=$RUNNER_TEMP/encore
+          mkdir -p "$ENCORE_INSTALL"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$ENCORE_INSTALL"
+          (cd encore-api && "$ENCORE_INSTALL/bin/encore" build docker tp-notify-generic:core --arch=amd64 --services=authn,thingmodel,devicemetadata,fileassets,connectorcatalog,automation,notification,marketinstall,platformconfig --skip-config)
+          cd frontend
+          corepack enable
+          corepack prepare pnpm@10.8.0 --activate
+          pnpm install --frozen-lockfile
+          VITE_SERVICE_ENV=prod NODE_OPTIONS=--max-old-space-size=4096 pnpm exec vite build
+          docker build -f deploy/release/Dockerfile -t tp-notify-generic:ui .
+      - name: Run browser and telemetry checks
+        run: bash tools/notification-browser/run.sh
