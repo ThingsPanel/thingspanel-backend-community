@@ -12,6 +12,16 @@ python3 -m pip install --quiet requests playwright
 python3 -m playwright install chromium --only-shell
 pull() {
  docker image inspect "$1" >/dev/null 2>&1 && return 0
+ if [[ "$1" == *thingspanel-*:v1.4.* ]]; then
+   local ref=${1#registry.cn-hangzhou.aliyuncs.com/}
+   if [[ "$ref" == *:v1.4.8 ]]; then
+     for n in {1..40}; do
+       if docker pull "ghcr.io/$ref" && docker tag "ghcr.io/$ref" "$1"; then return; fi
+       sleep 15
+     done
+   fi
+   if docker pull "ghcr.io/$ref" && docker tag "ghcr.io/$ref" "$1"; then return;fi
+ fi
  docker pull "$1" || {
    local image=${1#registry.cn-hangzhou.aliyuncs.com/}
    docker pull "ghcr.io/$image" && docker tag "ghcr.io/$image" "$1" || { docker pull "$image" && docker tag "$image" "$1"; }

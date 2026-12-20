@@ -37,7 +37,7 @@ def act():
  btn('本地').wait_for()
  p.wait_for_timeout(1800)
  if mode=='install':
-  click('可安装');p.wait_for_timeout(1800)
+  click('可安装');p.get_by_text('水位模拟机器人' if group else '企业微信群机器人',exact=False).first.wait_for(timeout=45000)
   save('available')
   card=p.locator('article.plugin-tile').filter(has_text=pid)
   if not card.count():card=p.get_by_role('row').filter(has_text='水位模拟机器人' if group else '企业微信群机器人')
@@ -48,7 +48,7 @@ def act():
   if wait.value.status!=200:raise Exception(str(wait.value.json())[:220])
   save('installed');click('本地')
  if mode in ('install','grant','channel','enable','verify'):
-  p.wait_for_timeout(1300);save('local')
+  p.get_by_text(pid,exact=False).first.wait_for(timeout=45000);save('local')
   card=p.locator('article.plugin-tile').filter(has_text=pid)
   if not card.count():card=p.get_by_role('row').filter(has_text=pid)
   if not card.count():card=p.locator('.n-card').filter(has_text=pid).last
@@ -66,12 +66,10 @@ def act():
    else:
     print(p.locator('input:visible').evaluate_all("els=>els.map(x=>[x.placeholder,x.type,x.getAttribute('aria-label')])"))
     p.locator('input[type=password]:visible').last.fill('test-secret')
-    if p.locator('.n-modal .n-select:visible').count():
-     for box in p.locator('.n-modal .n-select:visible').all():
-      if 'simulate' not in box.inner_text():
-       box.click()
-       if txt('simulate').count():txt('simulate').last.click()
-       else:p.keyboard.press('Escape')
+    field=p.locator('.n-select:has(input[aria-label="mode"])')
+    field.click()
+    txt('simulate').last.click(timeout=8000)
+    field.get_by_text('simulate',exact=True).first.wait_for()
    click('校验配置');p.get_by_role('dialog').get_by_text('配置校验通过。',exact=True).wait_for(timeout=25000);save('validated')
    click('保存',p.get_by_role('dialog'))
   row=p.get_by_role('row').filter(has_text=name)
@@ -89,6 +87,6 @@ with sync_playwright() as pw:
  try:act()
  except Exception:
   save('fail-'+mode)
-  print('buttons',p.get_by_role('button').all_text_contents()[-30:])
+  print('validation',p.locator('.n-alert-body__content,.n-form-item-feedback').all_text_contents()[-8:]);print('buttons',p.get_by_role('button').all_text_contents()[-30:])
   raise
  finally:b.close()
