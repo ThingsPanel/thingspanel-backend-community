@@ -33,7 +33,9 @@ func docker(args ...string) (string, error) {
 	defer cancel()
 	b, e := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	if e != nil {
-		return "", fmt.Errorf("docker operation failed: %w: %.400s", e, b)
+		op := strings.Join(args[:min(2, len(args))], " ")
+		log.Printf("notification Docker %s failed: %v %.400s", op, e, b)
+		return "", fmt.Errorf("docker %s failed: %w: %.400s", op, e, b)
 	}
 	return strings.TrimSpace(string(b)), nil
 }
@@ -324,7 +326,7 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	if e != nil {
 		return v, e
 	}
-	if _, e = docker("network", "create", "--label", ownerLabel+"="+owner, "--internal", v.Network); e != nil {
+	if _, e = createPluginNetwork(v.Network, owner); e != nil {
 		return v, e
 	}
 	defer func() {
@@ -446,4 +448,25 @@ func (m *manager) reconcile() {
 			m.remove(v)
 		}
 	}
+}
+
+// Small explicit subnets avoid exhausting Docker's default bridge pool when
+// several platforms and candidate versions coexist. Docker checks overlap with
+// every existing network. Retry only that known collision, never other errors.
+func createPluginNetwork(name, owner string) (string, error) {
+	for attempt := 0; attempt < 32; attempt++ {
+		var b [3]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", err
+		}
+		subnet := fmt.Sprintf("10.%d.%d.%d/29", 64+int(b[0])%64, b[1], int(b[2]/8)*8)
+		out, err := docker("network", "create", "--label", ownerLabel+"="+owner, "--internal", "--subnet", subnet, name)
+		if err == nil {
+			return out, nil
+		}
+		if !strings.Contains(err.Error(), "Pool overlaps") && !strings.Contains(err.Error(), "pool overlaps") {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("notification network allocation exhausted after 32 checked candidates")
 }
