@@ -12,13 +12,14 @@ import (
 )
 
 type smsReceiptQuery struct {
-	APIVersion        string              `json:"api_version,omitempty"`
-	Recipient         *contract.Recipient `json:"recipient,omitempty"`
-	DeliveryID        string              `json:"delivery_id"`
-	ProviderMessageID string              `json:"provider_message_id"`
-	Phone             string              `json:"phone,omitempty"`
-	SentAt            time.Time           `json:"sent_at"`
-	Config            map[string]string   `json:"config"`
+	GenericConfig     map[string]json.RawMessage `json:"-"`
+	APIVersion        string                     `json:"api_version,omitempty"`
+	Recipient         *contract.Recipient        `json:"recipient,omitempty"`
+	DeliveryID        string                     `json:"delivery_id"`
+	ProviderMessageID string                     `json:"provider_message_id"`
+	Phone             string                     `json:"phone,omitempty"`
+	SentAt            time.Time                  `json:"sent_at"`
+	Config            map[string]string          `json:"config"`
 }
 
 // Only accepted deliveries can be polled. They never enter the send queue.
@@ -106,6 +107,20 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 	}
 	defer tx.Rollback()
 	q.Config, err = s.readInstanceSecretsTx(ctx, tx, p.TenantID, p.InstanceID, version)
+	if err == nil && generic {
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT config FROM notification_instance_configs WHERE tenant_id=$1 AND instance_id=$2 AND config_version=$3`, p.TenantID, p.InstanceID, version).Scan(&raw)
+		if err == nil {
+			err = json.Unmarshal(raw, &q.GenericConfig)
+		}
+		for key, value := range q.Config {
+			encoded, _ := json.Marshal(value)
+			if q.GenericConfig == nil {
+				q.GenericConfig = make(map[string]json.RawMessage)
+			}
+			q.GenericConfig[key] = encoded
+		}
+	}
 	return p, version, q, err
 }
 
@@ -151,6 +166,16 @@ func (c *SafePluginClient) querySMS(ctx context.Context, runtime PluginRuntime, 
 		return nil, err
 	}
 	body, err := json.Marshal(q)
+	if q.APIVersion != "" {
+		body, err = json.Marshal(struct {
+			APIVersion        string                     `json:"api_version"`
+			DeliveryID        string                     `json:"delivery_id"`
+			ProviderMessageID string                     `json:"provider_message_id"`
+			SentAt            time.Time                  `json:"sent_at"`
+			Recipient         *contract.Recipient        `json:"recipient"`
+			Config            map[string]json.RawMessage `json:"config"`
+		}{q.APIVersion, q.DeliveryID, q.ProviderMessageID, q.SentAt, q.Recipient, q.GenericConfig})
+	}
 	if err != nil {
 		return nil, err
 	}
