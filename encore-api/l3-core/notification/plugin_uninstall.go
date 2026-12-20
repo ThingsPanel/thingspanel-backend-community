@@ -20,7 +20,7 @@ func (h *ManagementHTTPHandler) uninstallNotificationPlugin(w http.ResponseWrite
 	key := r.Header.Get("Idempotency-Key")
 	hash := sha256.Sum256(raw)
 	digest := hex.EncodeToString(hash[:])
-	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || !validInstallSelection(selection) || !validManagementRequest(key, digest) {
+	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || !validRemoval(selection) || !validManagementRequest(key, digest) {
 		writeManagementError(w, r, 400, ErrManagementInvalid)
 		return
 	}
@@ -107,7 +107,7 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
 }
 
 func validInstalledOrigin(selection installSelection, origin string) bool {
-	if !validInstallSelection(selection) {
+	if !validRemoval(selection) {
 		return false
 	}
 	if selection.ID == "thingspanel.aliyunsms" {

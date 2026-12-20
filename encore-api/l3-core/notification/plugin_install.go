@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,11 @@ type installSelection struct {
 // Only a release identifier crosses the boundary. Executable paths, secrets
 // and service addresses can never be selected by the browser.
 func validInstallSelection(s installSelection) bool {
-	return s.Version == "1.0.1" && (s.ID == "thingspanel.dingtalk" || s.ID == "thingspanel.aliyunsms")
+	return s == (installSelection{"thingspanel.dingtalk", "1.0.1"}) || s == (installSelection{"thingspanel.aliyunsms", "1.0.2"})
+}
+
+func validRemoval(s installSelection) bool {
+	return validInstallSelection(s) || s == (installSelection{"thingspanel.aliyunsms", "1.0.1"})
 }
 
 func installerSocket(selection installSelection) string {
@@ -140,6 +145,15 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 			writeManagementError(w, r, 503, ErrManagementUnavailable)
 			return
 		}
+		if selection.ID == "thingspanel.aliyunsms" && p.PluginVersion == "1.0.1" && p.Origin == request.Origin && validInstalledOrigin(selection, request.Origin) && subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) == 1 {
+			s, ok := h.service.platformPlugins.(*Store)
+			if !ok || s.upgradeAliyun(ctx, p.ID, request, manifest) != nil {
+				writeManagementError(w, r, 503, ErrManagementUnavailable)
+				return
+			}
+			writeManagementSuccess(w, r, 200, result)
+			return
+		}
 		if subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) != 1 || p.PluginVersion != selection.Version || p.Origin != request.Origin || p.ManifestDigest != request.ManifestDigest {
 			writeManagementError(w, r, 409, ErrManagementInvalid)
 			return
@@ -153,4 +167,24 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		return
 	}
 	writeManagementSuccess(w, r, 200, result)
+}
+
+// The installer preserves the service token. Keep the registration and its
+// encryption AAD, account references and grant history across the upgrade.
+func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.PluginRegistration, manifest contract.PluginManifestV1) error {
+	db, err := s.database()
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	var updated string
+	return db.QueryRowContext(ctx, `WITH upgraded AS (
+ UPDATE notification_plugin_registrations SET plugin_version='1.0.2',manifest=$2,manifest_digest=$3,version=version+1,health='unknown'
+ WHERE id=$1 AND archived_at IS NULL AND plugin_id='thingspanel.aliyunsms' AND plugin_version='1.0.1' AND origin=$4
+ RETURNING id,version,enabled,health)
+ INSERT INTO notification_plugin_registration_states(registration_id,version,enabled,health)
+ SELECT id,version,enabled,health FROM upgraded RETURNING registration_id`, id, string(raw), strings.TrimPrefix(request.ManifestDigest, "sha256:"), request.Origin).Scan(&updated)
 }

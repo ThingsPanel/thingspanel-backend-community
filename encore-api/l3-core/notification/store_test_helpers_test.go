@@ -222,7 +222,7 @@ func newMigratedTestStore(t *testing.T) (*Store, *sql.DB) {
 	if err := runTestMigrationOnce(context.Background(), db, "0004", string(data)); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"0005_recipient_catalog.up.sql", "0006_template_catalog.up.sql", "0007_plugin_archive.up.sql"} {
+	for _, file := range []string{"0005_recipient_catalog.up.sql", "0006_template_catalog.up.sql", "0007_plugin_archive.up.sql", "0008_sms_poll_index.up.sql"} {
 		data, err := os.ReadFile("migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

@@ -5,7 +5,7 @@ import "testing"
 func TestIndependentInstallerSelection(t *testing.T) {
 	t.Setenv("NOTIFICATION_INSTALL_SOCKET", "/isolated/dingtalk.sock")
 	ding := installSelection{"thingspanel.dingtalk", "1.0.1"}
-	sms := installSelection{"thingspanel.aliyunsms", "1.0.1"}
+	sms := installSelection{"thingspanel.aliyunsms", "1.0.2"}
 	if installerSocket(ding) != "/isolated/dingtalk.sock" || installerSocket(sms) != "/isolated/aliyunsms.sock" {
 		t.Fatal("installer isolation failed")
 	}

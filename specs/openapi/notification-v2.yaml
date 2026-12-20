@@ -42,7 +42,7 @@ paths:
               required: [pluginId, pluginVersion]
               properties:
                 pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
-                pluginVersion: {type: string, enum: ['1.0.1']}
+                pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
       responses:
         '200':
           description: Registered, including a retry of an existing installation.
@@ -85,7 +85,7 @@ paths:
               required: [pluginId, pluginVersion]
               properties:
                 pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
-                pluginVersion: {type: string, enum: ['1.0.1']}
+                pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
       responses:
         '200':
           description: Uninstalled or already absent.
@@ -1915,6 +1915,7 @@ components:
         deliveryStatus: {$ref: '#/components/schemas/DeliveryStatus'}
         attemptCount: {type: integer, minimum: 0}
         providerMessageId: {type: string}
+        error: {$ref: '#/components/schemas/RedactedError'}
     Delivery:
       allOf:
         - {$ref: '#/components/schemas/DeliverySummary'}
