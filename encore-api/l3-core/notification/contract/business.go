@@ -264,6 +264,7 @@ type NotificationView struct {
 }
 
 type DeliverySummary struct {
+	Error             *RedactedError `json:"error,omitempty"`
 	DeliveryID        string         `json:"deliveryId"`
 	DispatchStatus    DispatchStatus `json:"dispatchStatus"`
 	DeliveryStatus    DeliveryStatus `json:"deliveryStatus"`
@@ -279,7 +280,6 @@ type DeliveryView struct {
 	Recipient      RedactedRecipient `json:"recipient"`
 	Source         SourceRef         `json:"source"`
 	CreatedAt      string            `json:"createdAt"`
-	Error          *RedactedError    `json:"error,omitempty"`
 }
 
 type RedactedRecipient struct {

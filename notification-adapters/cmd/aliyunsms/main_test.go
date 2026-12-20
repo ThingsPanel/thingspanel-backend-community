@@ -29,8 +29,8 @@ func TestLoadAppConfigDefaultsReportWorkerOff(t *testing.T) {
 	if err != nil || components.worker != nil || components.ledger != nil || components.provider == nil {
 		t.Fatalf("components=%+v err=%v", components, err)
 	}
-	if components.provider.Manifest().Capabilities.DeliveryReceipts {
-		t.Fatal("receipt capability must remain disabled")
+	if !components.provider.Manifest().Capabilities.DeliveryReceipts {
+		t.Fatal("receipt queries must be advertised")
 	}
 }
 
@@ -47,8 +47,8 @@ func TestLoadAndPrepareConfiguredWorkerUsesPrivateFixtureFiles(t *testing.T) {
 	if !config.reportWorker || components.provider == nil || components.worker == nil || components.ledger == nil {
 		t.Fatalf("configured worker did not prepare: config=%+v components=%+v", config, components)
 	}
-	if components.provider.Manifest().Capabilities.DeliveryReceipts {
-		t.Fatal("worker configuration alone must not advertise unverified queue payload support")
+	if !components.provider.Manifest().Capabilities.DeliveryReceipts {
+		t.Fatal("receipt queries must be advertised")
 	}
 	key, err := readPrivateFile(env["ALIYUN_SMS_LEDGER_KEY_FILE"], 32)
 	if err != nil {

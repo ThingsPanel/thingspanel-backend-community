@@ -104,6 +104,12 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 		} else if err := validateGroupRecipient(binding.RecipientSource, instance.Channel, plugin.Manifest.RecipientSchema, plugin.Manifest.PluginID); err != nil {
 			fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: groupValidationReason(err)})
 		}
+		if plugin.Manifest.PluginID == "thingspanel.aliyunsms" {
+			if reason := validateAliyunTemplate(c, instance.Config["template_allowlist"]); reason != "" {
+				fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding.templateId", Reason: reason})
+				continue
+			}
+		}
 		if c.Kind == "templateVersion" {
 			if !containsString(plugin.Manifest.ContentModes, "text") || instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS {
 				fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding", Reason: "channel_mismatch"})
@@ -113,6 +119,20 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 		}
 	}
 	return fields
+}
+
+func validateAliyunTemplate(c contentBinding, allowlist json.RawMessage) string {
+	if c.Kind != "template" || c.TemplateID == nil || c.Locale == nil {
+		return "unsupported_request"
+	}
+	if *c.Locale != "" && !strings.EqualFold(*c.Locale, "zh-CN") {
+		return "unsupported_locale"
+	}
+	var codes []string
+	if json.Unmarshal(allowlist, &codes) != nil || !containsString(codes, *c.TemplateID) {
+		return "template_not_allowed"
+	}
+	return ""
 }
 
 func validateGroupRecipient(raw json.RawMessage, channel contract.Channel, schemaRaw json.RawMessage, pluginIDs ...string) error {

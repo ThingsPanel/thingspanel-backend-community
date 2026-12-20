@@ -270,3 +270,13 @@ func parseAlibabaQueryTime(value string) (time.Time, error) {
 	}
 	return time.Time{}, errors.New("invalid provider time")
 }
+
+// QueryReceipt is read-only. Credentials and phone come from the accepted delivery snapshot.
+func (p *Provider) QueryReceipt(ctx context.Context, req sdk.ReceiptQuery) (*sdk.Receipt, error) {
+	result, err := p.PollAccepted(ctx, QueryCredentials{AccessKeyID: req.Config["access_key_id"], AccessKeySecret: req.Config["access_key_secret"], SecurityToken: req.Config["security_token"]}, QueryRequest{PhoneNumber: req.Phone, BizID: req.ProviderMessageID, SendDate: req.SentAt.In(alibabaChinaTime).Format("20060102"), InstanceNamespace: req.DeliveryID})
+	if err != nil || result.Pending {
+		return nil, err
+	}
+	result.Receipt.DeliveryID = req.DeliveryID
+	return result.Receipt, nil
+}

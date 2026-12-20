@@ -61,7 +61,7 @@ func TestSendSingleTemplateTargetAndMapsAccepted(t *testing.T) {
 			t.Errorf("missing signed API headers: %v", r.Header)
 		}
 		query := r.URL.Query()
-		if query.Get("PhoneNumbers") != "13800138000" || query.Get("SignName") != "Panel" || query.Get("TemplateCode") != "SMS_123" || query.Get("TemplateParam") != `{"code":"0000"}` || query.Get("Action") != "" {
+		if query.Has("Locale") || query.Get("PhoneNumbers") != "13800138000" || query.Get("SignName") != "Panel" || query.Get("TemplateCode") != "SMS_123" || query.Get("TemplateParam") != `{"code":"0000"}` || query.Get("Action") != "" {
 			t.Errorf("unexpected SMS params: %v", query)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -69,12 +69,13 @@ func TestSendSingleTemplateTargetAndMapsAccepted(t *testing.T) {
 	}))
 	defer server.Close()
 	provider := providerForTest(server, nil)
-	if provider.Manifest().Capabilities.DeliveryReceipts {
-		t.Fatal("manifest advertises receipts without a trusted queue/core sink")
+	if !provider.Manifest().Capabilities.DeliveryReceipts {
+		t.Fatal("receipt queries must be advertised")
 	}
 	request := smsRequest()
+	request.Content.Template.Locale = "zh-CN"
 	result, err := provider.Send(context.Background(), request)
-	if err != nil || calls.Load() != 1 || result.Outcome != "accepted" || result.ProviderMessageID != "biz-123" || result.ReceiptExpected || result.Error != nil {
+	if err != nil || calls.Load() != 1 || result.Outcome != "accepted" || result.ProviderMessageID != "biz-123" || !result.ReceiptExpected || result.Error != nil {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, calls.Load())
 	}
 }

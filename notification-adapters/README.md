@@ -26,7 +26,7 @@ The official Alibaba Go SDK was reviewed but is not used: it owns its HTTP clien
 
 Reference: [SendSms API](https://api.aliyun.com/document/Dysmsapi/2017-05-25/SendSms), [V3 request signing](https://www.alibabacloud.com/help/en/sdk/product-overview/v3-request-structure-and-signature), and [domestic SMS API error codes](https://help.aliyun.com/zh/sms/developer-reference/api-error-codes). The signer test includes an independently calculated fixed request vector and the RFC 4231 HMAC-SHA256 primitive vector.
 
-`NormalizeReports` maps a strict domestic `SmsReport` array into normalized receipt events. The module also contains an authenticated MNS REST queue adapter, encrypted send-correlation ledger, operator route resolver, worker, and fixed HTTPS core receipt poster. The worker is disabled by default and ACKs an MNS message only after the core returns HTTP 200. However, Alibaba's documented queue example wraps reports in an `arg` field without specifying a complete literal body or the field's type/encoding; the current parser deliberately accepts only a strict report array. There is no verified queue fixture or live core receipt-path evidence, so the manifest and accepted send response remain `delivery_receipts=false` / `receipt_expected=false`. The worker code is not an end-to-end receipt capability claim.
+Version 1.0.2 uses authenticated, read-only QuerySendDetails polling initiated by Core for accepted submissions. Enable dysms:SendSms and dysms:QuerySendDetails for the channel identity. The optional MNS consumer remains disabled by default. See the [standalone adapter](https://github.com/ThingsPanel/thingspanel-notification-aliyun-sms).
 
 ## SMTP email
 
@@ -55,11 +55,10 @@ for source ownership and deployment boundaries.
 Provider tests use local HTTP and SMTP fixtures. The Community worker integration
 test additionally runs a real PostgreSQL store and a separately built UniPush
 process; the directory and cloud remain fixtures. These checks do not send real
-DingTalk, Aliyun, SMTP, webhook or phone notifications. Alibaba trusted receipt
-delivery remains unverified and is not advertised by the manifest.
+DingTalk, Aliyun, SMTP, webhook or phone notifications.
 
 ### Aliyun SMS online installation
 
-Run a separate installer process with `TP_INSTALL_PLUGIN=aliyunsms`, a dedicated state volume, SMS publisher public key and TLS identity. Its socket is `aliyunsms.sock` in the shared IPC directory. An unset profile still selects DingTalk. The same profile must be set when packing SMS builds. Only the fixed 1.0.1 URL under https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.1/ is used. Verify the raw public key against SHA-256 `73f2af48a7053026a1f2635300d0b7187e1cb1e23fd48061ef465633c9bf2404`.
+Run a separate installer process with `TP_INSTALL_PLUGIN=aliyunsms`, a dedicated state volume, SMS publisher public key and TLS identity. Its socket is `aliyunsms.sock` in the shared IPC directory. An unset profile still selects DingTalk. The same profile must be set when packing SMS builds. Only the fixed 1.0.2 URL under https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.2/ is used. Verify the raw public key against SHA-256 `73f2af48a7053026a1f2635300d0b7187e1cb1e23fd48061ef465633c9bf2404`.
 
 The existing adapter implements the domestic API directly. [Notify](https://github.com/nikoksr/notify/blob/main/LICENSE) (MIT) would duplicate channel routing. The [official Go SDK](https://github.com/alibabacloud-go/dysmsapi-20170525) (Apache-2.0) provides typed API calls, but replacing the tested transport requires revalidating retry, redirect and timeout behavior. Neither library is bundled. Use approved template IDs and a single mainland phone number. Acceptance does not confirm delivery.

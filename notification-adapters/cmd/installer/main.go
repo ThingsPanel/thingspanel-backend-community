@@ -63,11 +63,11 @@ func main() {
 	case "", "dingtalk":
 	case "aliyunsms":
 		executable = "aliyunsms"
-		selectedRelease = Selection{"thingspanel.aliyunsms", "1.0.1"}
+		selectedRelease = Selection{"thingspanel.aliyunsms", "1.0.2"}
 		socketName = "aliyunsms.sock"
 		listen = "127.0.0.1:5004"
 		loopback = "127.0.0.1:45889"
-		baseURL = "https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.1/"
+		baseURL = "https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.2/"
 	default:
 		log.Fatal("unknown plugin profile")
 	}
@@ -165,9 +165,16 @@ type manager struct {
 	pub                                 ed25519.PublicKey
 	catalog, state, addr, origin, token string
 	cmd                                 *exec.Cmd
+	legacy                              bool
 }
 
 func (m *manager) verified() ([]byte, error) {
+	return m.verifySelection(selectedRelease)
+}
+
+var legacySMS = Selection{"thingspanel.aliyunsms", "1.0.1"}
+
+func (m *manager) verifySelection(expected Selection) ([]byte, error) {
 	get := func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(m.catalog, name)) }
 	meta, e := get("release.json")
 	if e != nil {
@@ -175,7 +182,7 @@ func (m *manager) verified() ([]byte, error) {
 	}
 	sig, e := get("release.sig")
 	var release Release
-	if e != nil || len(m.pub) != ed25519.PublicKeySize || !ed25519.Verify(m.pub, meta, sig) || json.Unmarshal(meta, &release) != nil || release.Selection != selectedRelease || release.OS != runtime.GOOS || release.Arch != runtime.GOARCH {
+	if e != nil || len(m.pub) != ed25519.PublicKeySize || !ed25519.Verify(m.pub, meta, sig) || json.Unmarshal(meta, &release) != nil || release.Selection != expected || release.OS != runtime.GOOS || release.Arch != runtime.GOARCH {
 		return nil, errors.New("invalid release")
 	}
 	b, e := get(executable)
@@ -230,6 +237,14 @@ func (m *manager) restore() error {
 		}
 		return err
 	}
+	if selectedRelease.ID == legacySMS.ID {
+		cached := manager{catalog: filepath.Join(m.state, "signed-"+legacySMS.Version), pub: m.pub}
+		old, err := cached.verifySelection(legacySMS)
+		if err == nil {
+			installed, err := os.ReadFile(filepath.Join(m.state, "installed"))
+			m.legacy = err == nil && bytes.Equal(installed, old)
+		}
+	}
 	return m.start()
 }
 func (m *manager) uninstall() error {
@@ -242,6 +257,12 @@ func (m *manager) uninstall() error {
 	if err := os.Remove(filepath.Join(m.state, "service-token")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	m.legacy = false
+	if selectedRelease.ID == legacySMS.ID {
+		if err := os.RemoveAll(filepath.Join(m.state, "signed-"+legacySMS.Version)); err != nil {
+			return err
+		}
+	}
 	return os.RemoveAll(filepath.Join(m.state, "signed-"+selectedRelease.Version))
 }
 func (m *manager) start() error {
@@ -251,11 +272,20 @@ func (m *manager) start() error {
 	if m.cmd != nil && m.healthy() {
 		return nil
 	}
-	m.stop()
-	binary, e := m.packageBytes()
+	var binary []byte
+	var e error
+	if m.legacy {
+		cached := manager{catalog: filepath.Join(m.state, "signed-"+legacySMS.Version), pub: m.pub}
+		binary, e = cached.verifySelection(legacySMS)
+	} else {
+		binary, e = m.packageBytes()
+	}
 	if e != nil {
 		return e
 	}
+	return m.launch(binary)
+}
+func (m *manager) launch(binary []byte) error {
 	file, e := os.CreateTemp(m.state, ".install-")
 	if e != nil {
 		return e
@@ -272,6 +302,7 @@ func (m *manager) start() error {
 		return e
 	}
 	path := filepath.Join(m.state, "installed")
+	m.stop()
 	if e = os.Rename(file.Name(), path); e != nil {
 		return e
 	}
@@ -302,7 +333,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if e != nil || decoder.Decode(&selection) != nil || decoder.Decode(new(any)) != io.EOF || selection != selectedRelease {
+	if e != nil || decoder.Decode(&selection) != nil || decoder.Decode(new(any)) != io.EOF || (selection != selectedRelease && !(r.URL.Path == "/uninstall" && selection == legacySMS && selectedRelease.ID == legacySMS.ID)) {
 		http.Error(w, "invalid release", 400)
 		return
 	}
@@ -316,7 +347,21 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if e = m.start(); e != nil {
+	if m.legacy {
+		// Verify the new package before interrupting a working legacy process.
+		var binary []byte
+		binary, e = m.packageBytes()
+		if e == nil {
+			if e = m.launch(binary); e == nil {
+				m.legacy = false
+			} else {
+				_ = m.start()
+			}
+		}
+	} else {
+		e = m.start()
+	}
+	if e != nil {
 		log.Print(e)
 		http.Error(w, "installation failed", 503)
 		return

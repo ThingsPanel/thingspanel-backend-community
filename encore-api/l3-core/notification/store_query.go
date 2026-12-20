@@ -22,15 +22,19 @@ func (s *Store) GetNotification(ctx context.Context, tenantID, notificationID st
 		return contract.NotificationView{}, classifyStoreError(err)
 	}
 	view.CreatedAt = created.UTC().Format(time.RFC3339Nano)
-	rows, err := db.QueryContext(ctx, `SELECT id,dispatch_status,delivery_status,attempt_count,COALESCE(provider_message_id,'') FROM notification_deliveries WHERE tenant_id=$1 AND request_id=$2 ORDER BY ordinal`, tenantID, notificationID)
+	rows, err := db.QueryContext(ctx, `SELECT id,dispatch_status,delivery_status,attempt_count,COALESCE(provider_message_id,''),COALESCE(error_code,'') FROM notification_deliveries WHERE tenant_id=$1 AND request_id=$2 ORDER BY ordinal`, tenantID, notificationID)
 	if err != nil {
 		return contract.NotificationView{}, classifyStoreError(err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d contract.DeliverySummary
-		if err := rows.Scan(&d.DeliveryID, &d.DispatchStatus, &d.DeliveryStatus, &d.AttemptCount, &d.ProviderMessageID); err != nil {
+		var code string
+		if err := rows.Scan(&d.DeliveryID, &d.DispatchStatus, &d.DeliveryStatus, &d.AttemptCount, &d.ProviderMessageID, &code); err != nil {
 			return contract.NotificationView{}, classifyStoreError(err)
+		}
+		if code != "" {
+			d.Error = &contract.RedactedError{Code: code, Message: "delivery failed"}
 		}
 		view.Deliveries = append(view.Deliveries, d)
 	}

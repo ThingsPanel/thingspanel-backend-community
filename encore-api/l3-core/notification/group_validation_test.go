@@ -106,3 +106,21 @@ func TestValidateGroupRejectsUnknownBindingFieldsAndExecutableTemplateSyntax(t *
 		t.Fatal("unclosed placeholder accepted")
 	}
 }
+
+func TestAliyunTemplateAllowlist(t *testing.T) {
+	for _, tc := range []struct{ code, language, want string }{
+		{"SMS_1", "", ""}, {"SMS_1", "zh-CN", ""}, {"SMS_1", "en", "unsupported_locale"},
+		{"SMS_10", "", "template_not_allowed"}, {"sms_1", "", "template_not_allowed"},
+	} {
+		c := contentBinding{Kind: "template", TemplateID: &tc.code, Locale: &tc.language}
+		if got := validateAliyunTemplate(c, json.RawMessage(`["SMS_1"]`)); got != tc.want {
+			t.Fatalf("%+v got %s", tc, got)
+		}
+		if got := validateAliyunTemplate(c, nil); got == "" {
+			t.Fatal("missing list allowed template")
+		}
+	}
+	if validateAliyunTemplate(contentBinding{Kind: "text"}, nil) != "unsupported_request" {
+		t.Fatal("accepted raw text")
+	}
+}
