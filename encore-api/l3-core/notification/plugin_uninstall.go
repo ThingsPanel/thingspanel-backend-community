@@ -20,7 +20,7 @@ func (h *ManagementHTTPHandler) uninstallNotificationPlugin(w http.ResponseWrite
 	key := r.Header.Get("Idempotency-Key")
 	hash := sha256.Sum256(raw)
 	digest := hex.EncodeToString(hash[:])
-	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || selection != (installSelection{"thingspanel.dingtalk", "1.0.1"}) || !validManagementRequest(key, digest) {
+	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || !validInstallSelection(selection) || !validManagementRequest(key, digest) {
 		writeManagementError(w, r, 400, ErrManagementInvalid)
 		return
 	}
@@ -67,7 +67,7 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
 		return "", err
 	}
 	if err == nil {
-		if origin != "https://notification-dingtalk:5443" && origin != "http://127.0.0.1:45878" {
+		if !validInstalledOrigin(selection, origin) {
 			return "plugin_in_use", nil
 		}
 		if enabled {
@@ -104,4 +104,14 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
 		return "", err
 	}
 	return "", tx.Commit()
+}
+
+func validInstalledOrigin(selection installSelection, origin string) bool {
+	if !validInstallSelection(selection) {
+		return false
+	}
+	if selection.ID == "thingspanel.aliyunsms" {
+		return origin == "https://notification-aliyunsms:5443"
+	}
+	return origin == "https://notification-dingtalk:5443" || origin == "http://127.0.0.1:45878"
 }
