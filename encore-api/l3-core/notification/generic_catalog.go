@@ -14,7 +14,9 @@ import (
 )
 
 type genericCatalogUI struct {
-	Recipient struct {
+	QueryReceipt    bool `json:"queryReceipt"`
+	ValidateBinding bool `json:"validateBinding"`
+	Recipient       struct {
 		Fixed *struct {
 			Kind    string `json:"kind"`
 			Address string `json:"address"`

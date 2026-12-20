@@ -128,6 +128,22 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		return
 	}
 	for _, existing := range itemsBefore {
+		if existing.PluginID == selection.ID && genericSelection(selection) && existing.PluginVersion != selection.Version {
+			store, ok := h.service.platformPlugins.(*Store)
+			if !ok {
+				writeManagementError(w, r, 503, ErrManagementUnavailable)
+				return
+			}
+			pending, err := store.genericReleasePending(ctx, existing.ID)
+			if err != nil {
+				writeManagementError(w, r, 503, ErrManagementUnavailable)
+				return
+			}
+			if pending {
+				writeManagementError(w, r, 409, ErrManagementConflict)
+				return
+			}
+		}
 		if existing.PluginID == selection.ID && !validInstalledOrigin(selection, existing.Origin) {
 			writeManagementError(w, r, 409, ErrManagementConflict)
 			return
@@ -230,6 +246,13 @@ func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.P
 		return err
 	}
 	if validGenericOrigin(request.Origin) {
+		var pending bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) WHERE c.plugin_registration_id=$1 AND ((d.dispatch_status='accepted' AND d.delivery_status='pending') OR d.dispatch_status IN ('sending','queued')))`, id).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return ErrManagementConflict
+		}
 		var oldRaw []byte
 		if err := db.QueryRowContext(ctx, `SELECT manifest FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL`, id).Scan(&oldRaw); err != nil {
 			return err
@@ -258,4 +281,14 @@ func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.P
  RETURNING id,version,enabled,health)
  INSERT INTO notification_plugin_registration_states(registration_id,version,enabled,health)
  SELECT id,version,enabled,health FROM upgraded RETURNING registration_id`, id, string(raw), strings.TrimPrefix(request.ManifestDigest, "sha256:"), request.Origin, request.PluginVersion, request.PluginID).Scan(&updated)
+}
+
+func (s *Store) genericReleasePending(ctx context.Context, id string) (bool, error) {
+	db, err := s.database()
+	if err != nil {
+		return false, err
+	}
+	var pending bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) WHERE c.plugin_registration_id=$1 AND ((d.dispatch_status='accepted' AND d.delivery_status='pending') OR d.dispatch_status IN ('sending','queued')))`, id).Scan(&pending)
+	return pending, err
 }
