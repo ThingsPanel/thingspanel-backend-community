@@ -52,3 +52,11 @@ withdraw -id vendor.robot@1.0.0 停止新装，revoke -id vendor.robot@1.0.0 同
 脚本先编译 Core 测试程序和管理服务，再生成随机插件 ID、两个版本和临时密钥。先启动空市场，再写入签名包。固定群机器人和手机号模板各自经过安装、进度权限、授权、配置、启用、策略、模拟触发与恢复、重放、升级、回退、撤销授权、卸载和历史保留验证。测试从通知服务的告警事件入口开始，使用本地签名目录和隔离的回环网关。浏览器跳转、生产 TLS、真实设备规则和运营商送达需要单独验收。
 
 超管可用 GET /api/v2/notification-plugin-catalog?progress=1 查询最近一次操作。routed 表示网关可用，平台登记仍可能失败，最终应检查安装响应和本地登记版本。管理服务重启会将未完成的阶段标记为 interrupted。若进程异常退出，排查残留资源时须核对 io.thingspanel.notification.instance 标签和本机状态卷中的 instance-id。
+
+## 正式托管与自动续签
+
+ops/install.sh 供资源中心 Linux 主机使用。运营在主机生成正式密钥，把 KEY_FILE、PUBLIC_KEY_FILE、NOTIFYCTL_SOURCE、CATALOG_SOURCE 设置为文件路径后执行脚本。公钥须与社区镜像及门户内置根一致。私钥值不得写入参数、环境变量、日志或代码仓库。应在受控加密离线介质保存恢复副本，安装脚本拒绝覆盖已有托管密钥。
+
+私钥保存在 /etc/thingspanel-notification/catalog-key，由root所有且权限0600。systemd LoadCredential 在运行时提供给专用无登录用户，每日续签30天目录。资源中心 NOTIFICATION_CATALOG_DIR 设置为 /var/lib/thingspanel-notification/catalog 并只读挂载。该目录独立于dist，门户重发保留发布包。发布和续签使用同一目录串行写入，保留revision。恢复前验证原目录签名及最新revision。
+
+通过 systemctl status thingspanel-notification-renew.timer 和 journalctl -u thingspanel-notification-renew.service 检查运行。监控应覆盖服务failed状态。签名私钥无证书有效期，续签的是目录的有效期。泄露后须更新两端信任根，重新审核受影响版本。提供安装文件不代表生产timer已启用，需要目标机实测确认。
