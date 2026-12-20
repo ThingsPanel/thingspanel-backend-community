@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,10 +17,29 @@ import (
 
 const (
 	communitySessionPath       = "/api/v1/auth/session-status"
-	communitySessionTimeout    = 2 * time.Second
+	communitySessionTimeout    = 5 * time.Second
 	communitySessionMaxBody    = 256 << 10
 	communitySessionRejectText = "invalid or expired token"
 )
+
+// Keep a small warm pool for parallel page reads, independent of other
+// upstreams. Only connections are reused, never authorization decisions.
+var communitySessionClient = func() *http.Client {
+	transport := &http.Transport{
+		Proxy:        http.ProxyFromEnvironment,
+		DialContext:  (&net.Dialer{Timeout: communitySessionTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns: 16, MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:   60 * time.Second,
+		ForceAttemptHTTP2: true,
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   communitySessionTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}()
 
 type communitySessionEnvelope struct {
 	Code *int            `json:"code"`
@@ -53,15 +73,15 @@ func checkCommunitySession(ctx context.Context, baseURL, token string, expected 
 	}
 	request.Header.Set("x-token", token)
 
-	client := &http.Client{
-		Timeout: communitySessionTimeout,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	response, err := client.Do(request)
+	response, err := communitySessionClient.Do(request)
 	if err != nil {
-		return unavailableCommunitySession("request")
+		if errors.Is(err, context.DeadlineExceeded) {
+			return unavailableCommunitySession("timeout")
+		}
+		if ctx.Err() != nil {
+			return unavailableCommunitySession("cancelled")
+		}
+		return unavailableCommunitySession("transport")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
