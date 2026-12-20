@@ -48,7 +48,7 @@ func TestSignedGenericWorker(t *testing.T) {
 	validator := &TargetValidator{Instances: store, Plugins: store}
 	core := &Core{Store: store, ValidateTarget: validator.Validate}
 	handler := &NotificationHTTPHandler{Verifier: service, Core: core, Store: store, Management: NewManagementHTTPHandler(service), Ready: privacy.Check}
-	adminToken := makePluginGrantToken(jwtKey, "platform-admin", "platform-admin-tenant", "SYS_ADMIN")
+	adminToken := makePluginGrantToken(jwtKey, "platform-admin", "", "SYS_ADMIN")
 	tenantToken := makePluginGrantToken(jwtKey, "tenant-admin", "tenant-target", "TENANT_ADMIN")
 	installerToken := makePluginGrantToken(jwtKey, "installer-admin", "platform-admin-tenant", "TENANT_ADMIN")
 	request := func(method, target, bearer, idempotencyKey string, body any) *httptest.ResponseRecorder {
