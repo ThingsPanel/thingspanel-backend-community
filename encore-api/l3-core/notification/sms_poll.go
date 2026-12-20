@@ -8,6 +8,7 @@ import (
 	"encore.app/l3-core/notification/contract"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -40,6 +41,10 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
 		}
 	}
 	allowedRaw, _ := json.Marshal(allowed)
+	testOrigin := ""
+	if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
+		testOrigin = "http://127.0.0.1:45930"
+	}
 	db, err := s.database()
 	if err != nil {
 		return p, 0, q, err
@@ -58,8 +63,8 @@ func (s *Store) claimSMSQuery(ctx context.Context) (ReceiptPrincipal, int64, sms
  JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id
  WHERE d.dispatch_status='accepted' AND d.delivery_status='pending' AND d.provider_message_id IS NOT NULL
  AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=$1)
- AND ((p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms') OR (p.origin=$3 AND EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS a(id text,version text) WHERE a.id=p.plugin_id AND a.version=p.plugin_version)))
- ORDER BY d.next_attempt_at NULLS FIRST,d.updated_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`, now, string(allowedRaw), genericPluginOrigin).Scan(&p.TenantID, &p.InstanceID, &version, &q.DeliveryID, &q.ProviderMessageID, &q.SentAt, &snap.KeyRef, &snap.Ciphertext, &snap.AADVersion, &generic)
+ AND ((p.plugin_id='thingspanel.aliyunsms' AND p.plugin_version='1.0.2' AND c.channel='sms') OR (p.origin IN ($3,$4) AND EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS a(id text,version text) WHERE a.id=p.plugin_id AND a.version=p.plugin_version)))
+ ORDER BY d.next_attempt_at NULLS FIRST,d.updated_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`, now, string(allowedRaw), genericPluginOrigin, testOrigin).Scan(&p.TenantID, &p.InstanceID, &version, &q.DeliveryID, &q.ProviderMessageID, &q.SentAt, &snap.KeyRef, &snap.Ciphertext, &snap.AADVersion, &generic)
 	if err != nil {
 		return p, 0, q, err
 	}

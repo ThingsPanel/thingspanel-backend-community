@@ -77,6 +77,7 @@ func initService() (*Service, error) {
 	if err != nil {
 		return nil, errors.New("notification plugin transport is unavailable")
 	}
+	store.genericBindingClient = pluginHTTP
 	options := ManagementOptions{TestMode: fixture, AllowHTTPTestOrigin: fixture}
 	if directory != nil {
 		options.TenantDirectory = directory

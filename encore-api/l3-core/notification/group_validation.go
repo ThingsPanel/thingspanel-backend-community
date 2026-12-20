@@ -110,6 +110,15 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 				fields = append(fields, contract.FieldError{Field: prefix, Reason: "plugin_metadata_unavailable"})
 				continue
 			}
+			if enabled && metadata.UI.ValidateBinding {
+				validator, ok := reader.(interface {
+					validateGenericPolicy(context.Context, string, contract.InstanceView, recipientBinding, contentBinding) error
+				})
+				if !ok || validator.validateGenericPolicy(ctx, tenant, instance, a, c) != nil {
+					fields = append(fields, contract.FieldError{Field: prefix, Reason: "plugin_binding_validation_failed"})
+					continue
+				}
+			}
 			if fixed := metadata.UI.Recipient.Fixed; fixed != nil {
 				if a.Kind != "literal" || a.Recipient == nil || string(a.Recipient.Kind) != fixed.Kind || a.Recipient.Address != fixed.Address {
 					fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: "fixed_recipient_required"})

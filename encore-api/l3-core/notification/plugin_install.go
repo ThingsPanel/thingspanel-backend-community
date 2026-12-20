@@ -111,6 +111,20 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 	releaseMu.Lock()
 	defer releaseMu.Unlock()
 	ctx := r.Context()
+	if genericSelection(selection) {
+		store, ok := h.service.platformPlugins.(*Store)
+		if !ok {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+		unlock, err := store.lockGenericRelease(ctx)
+		if err != nil {
+			writeManagementError(w, r, 503, ErrManagementUnavailable)
+			return
+		}
+		defer unlock()
+	}
+
 	// An old install retry must not restart a release archived since that request.
 	actor := platformActorScope(UserPrincipal{UserID: data.UserID, Roles: data.Roles})
 	if _, _, replayErr := h.service.platformPlugins.FindPlatformPluginRegistrationReplay(ctx, actor, key, digest); replayErr != nil {
@@ -185,7 +199,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		return
 	}
 	request.ManifestDigest = pluginManifestDigest(manifestRaw)
-	if genericSelection(selection) && (!validGenericOrigin(request.Origin) || strings.TrimPrefix(request.ManifestDigest, "sha256:") != catalogEntry.ManifestSHA256) {
+	if genericSelection(selection) && (!validGenericOrigin(request.Origin) || strings.TrimPrefix(pluginManifestDigest(bytes.TrimSpace(manifestRaw)), "sha256:") != catalogEntry.ManifestSHA256) {
 		writeManagementError(w, r, 422, ErrPluginManifest)
 		return
 	}
@@ -291,4 +305,25 @@ func (s *Store) genericReleasePending(ctx context.Context, id string) (bool, err
 	var pending bool
 	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON (c.tenant_id,c.instance_id,c.config_version)=(d.tenant_id,d.instance_id,d.config_version) WHERE c.plugin_registration_id=$1 AND ((d.dispatch_status='accepted' AND d.delivery_status='pending') OR d.dispatch_status IN ('sending','queued')))`, id).Scan(&pending)
 	return pending, err
+}
+
+// A database session lock spans external activation and the registration commit.
+// Submission and claim transactions take the shared side, across Core replicas.
+func (s *Store) lockGenericRelease(ctx context.Context) (func(), error) {
+	db, err := s.database()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(742190643)`); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(742190643)`)
+		_ = conn.Close()
+	}, nil
 }

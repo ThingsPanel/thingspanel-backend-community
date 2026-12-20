@@ -39,7 +39,7 @@ var genericVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 
 func genericSelection(s installSelection) bool {
 	switch s.ID {
-	case "thingspanel.smtp", "thingspanel.email", "thingspanel.unipush", "thingspanel.webhook", "thingspanel.wecom", "thingspanel.dingtalk", "thingspanel.aliyunsms", "thingspanel.aliyunvoice":
+	case "thingspanel.legacywebhook", "thingspanel.smtp", "thingspanel.email", "thingspanel.unipush", "thingspanel.webhook", "thingspanel.wecom", "thingspanel.dingtalk", "thingspanel.aliyunsms", "thingspanel.aliyunvoice":
 		return false
 	}
 	return len(s.ID) <= 80 && genericID.MatchString(s.ID) && genericVersion.MatchString(s.Version)

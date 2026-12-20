@@ -6,6 +6,7 @@ import (
 	"encore.app/l3-core/notification/contract"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGenericSelectionBoundaries(t *testing.T) {
@@ -57,5 +58,34 @@ func TestGenericUpgradePreservesRegistration(t *testing.T) {
 	m.ConfigSchema = json.RawMessage(`{"type":"object","required":["new"]}`)
 	if store.upgradeAliyun(ctx, p.ID, request, m) == nil {
 		t.Fatal("incompatible schema accepted")
+	}
+}
+
+func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
+	store, db := newMigratedTestStore(t)
+	unlock, err := store.lockGenericRelease(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(742190643)`)
+	_ = tx.Rollback()
+	unlock()
+	if err == nil {
+		t.Fatal("installation did not exclude parallel claims")
+	}
+	tx, err = db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
+		t.Fatal(err)
 	}
 }

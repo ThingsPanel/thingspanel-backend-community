@@ -57,6 +57,7 @@ type StoreOptions struct {
 }
 
 type Store struct {
+	genericBindingClient     *SafePluginClient
 	managedSourceFingerprint string
 	managedSourceDeployment  string
 	db                       *sql.DB

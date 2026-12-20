@@ -55,3 +55,36 @@ func (c *SafePluginClient) ValidateGenericBinding(ctx context.Context, runtime P
 	}
 	return result, nil
 }
+
+func (s *Store) validateGenericPolicy(ctx context.Context, tenant string, instance contract.InstanceView, a recipientBinding, c contentBinding) error {
+	if s.genericBindingClient == nil || a.Kind != "literal" || a.Recipient == nil {
+		return ErrPluginManifest
+	}
+	runtime, err := s.ResolveRegistrationRuntime(ctx, tenant, instance.PluginRegistrationID)
+	if err != nil {
+		return err
+	}
+	config, err := s.ResolveInstanceConfig(ctx, tenant, instance.ID, instance.ConfigVersion)
+	if err != nil {
+		return err
+	}
+	content := contract.PluginContentV1{Kind: c.Kind, Title: c.Title, Text: c.Text}
+	if c.Kind == "template" && c.TemplateID != nil {
+		params := make(map[string]json.RawMessage)
+		if c.ParamsMapping != nil {
+			for key, value := range *c.ParamsMapping {
+				encoded, _ := json.Marshal(value)
+				params[key] = encoded
+			}
+		}
+		content.Template = &contract.PluginTemplateV1{ID: *c.TemplateID, Locale: c.Locale, Params: params}
+	}
+	result, err := s.genericBindingClient.ValidateGenericBinding(ctx, runtime, GenericBindingValidationV1{APIVersion: "1.0", TenantID: tenant, InstanceID: instance.ID, ConfigVersion: instance.ConfigVersion, Config: config, Recipient: *a.Recipient, Content: content}, true)
+	if err != nil {
+		return err
+	}
+	if !result.Valid {
+		return ErrPluginManifest
+	}
+	return nil
+}

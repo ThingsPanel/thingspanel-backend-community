@@ -89,7 +89,7 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
  JOIN notification_groups g ON g.tenant_id=b.tenant_id AND g.id=b.group_id AND g.current_revision=b.group_revision
  JOIN notification_group_revisions r ON r.tenant_id=g.tenant_id AND r.group_id=g.id AND r.revision=g.current_revision WHERE r.enabled)
  OR EXISTS(SELECT 1 FROM notification_deliveries d JOIN notification_instance_configs c ON c.tenant_id=d.tenant_id AND c.instance_id=d.instance_id AND c.config_version=d.config_version
- WHERE c.plugin_registration_id=$1 AND (d.dispatch_status='sending' OR (d.dispatch_status='queued' AND d.expires_at>NOW())))
+ WHERE c.plugin_registration_id=$1 AND (d.dispatch_status='sending' OR (d.dispatch_status='accepted' AND d.delivery_status='pending') OR (d.dispatch_status='queued' AND d.expires_at>NOW())))
  THEN 'plugin_in_use' ELSE '' END`, id).Scan(&reason)
 		if err != nil || reason != "" {
 			return reason, err

@@ -32,6 +32,10 @@ func (s *Store) ClaimDeliveries(ctx context.Context, limit int, leaseFor time.Du
 		return nil, classifyStoreError(err)
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
+		return nil, err
+	}
+
 	now := s.now()
 	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.id,d.instance_id,d.config_version,d.expires_at FROM notification_deliveries d JOIN notification_instances i ON i.tenant_id=d.tenant_id AND i.id=d.instance_id JOIN notification_instance_configs c ON c.tenant_id=d.tenant_id AND c.instance_id=d.instance_id AND c.config_version=d.config_version JOIN notification_plugin_grants g ON g.tenant_id=d.tenant_id AND g.registration_id=c.plugin_registration_id AND g.enabled=TRUE JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id AND p.enabled=TRUE WHERE d.dispatch_status='queued' AND d.next_attempt_at<=$1 AND d.expires_at>$1 AND i.enabled=TRUE AND c.enabled=TRUE AND NOT EXISTS (SELECT 1 FROM notification_deliveries active WHERE active.tenant_id=d.tenant_id AND active.instance_id=d.instance_id AND active.dispatch_status='sending') ORDER BY d.next_attempt_at,d.created_at,d.id FOR UPDATE OF d,i SKIP LOCKED LIMIT $2`, now, limit)
 	if err != nil {

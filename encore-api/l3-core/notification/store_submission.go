@@ -66,6 +66,10 @@ func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemK
 		return contract.AcceptedData{}, classifyStoreError(err)
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
+		return contract.AcceptedData{}, err
+	}
+
 	requestID := uuid.NewString()
 	if rec, replay, err := beginIdempotencyTx(ctx, tx, tenantID, operation, idemKey, digest, "notification", requestID, 1); err != nil {
 		return contract.AcceptedData{}, err
