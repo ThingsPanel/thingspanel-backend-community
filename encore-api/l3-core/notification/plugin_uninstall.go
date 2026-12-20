@@ -110,6 +110,9 @@ func validInstalledOrigin(selection installSelection, origin string) bool {
 	if !validRemoval(selection) {
 		return false
 	}
+	if selection.ID == "thingspanel.aliyunvoice" {
+		return origin == "https://notification-aliyunvoice:5443"
+	}
 	if selection.ID == "thingspanel.aliyunsms" {
 		return origin == "https://notification-aliyunsms:5443"
 	}

@@ -155,7 +155,7 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 				return blocked("binding_target_unavailable")
 			}
 			channel = instance.Channel
-			if channel != contract.ChannelEmail && channel != contract.ChannelSMS {
+			if channel != contract.ChannelEmail && channel != contract.ChannelSMS && channel != contract.ChannelVoice {
 				return blocked("channel_mismatch")
 			}
 		}

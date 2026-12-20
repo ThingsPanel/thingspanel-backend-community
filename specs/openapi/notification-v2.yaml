@@ -41,7 +41,7 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
+                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms, thingspanel.aliyunvoice]}
                 pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
       responses:
         '200':
@@ -84,7 +84,7 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
+                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms, thingspanel.aliyunvoice]}
                 pluginVersion: {type: string, enum: ['1.0.1', '1.0.2']}
       responses:
         '200':
@@ -1729,7 +1729,7 @@ components:
       required: [eventType, channel, text]
       properties:
         eventType: {type: string, enum: [alarm, direct]}
-        channel: {type: string, enum: [email, sms]}
+        channel: {type: string, enum: [email, sms, voice]}
         title: {type: string}
         text: {type: string}
     NotificationTemplateInput:
@@ -1757,7 +1757,7 @@ components:
         - type: object
           required: [channel]
           properties:
-            channel: {type: string, enum: [email, sms]}
+            channel: {type: string, enum: [email, sms, voice]}
     BindingPreview:
       type: object
       additionalProperties: false

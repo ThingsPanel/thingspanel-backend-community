@@ -30,7 +30,7 @@ type installSelection struct {
 // Only a release identifier crosses the boundary. Executable paths, secrets
 // and service addresses can never be selected by the browser.
 func validInstallSelection(s installSelection) bool {
-	return s == (installSelection{"thingspanel.dingtalk", "1.0.1"}) || s == (installSelection{"thingspanel.aliyunsms", "1.0.2"})
+	return s == (installSelection{"thingspanel.aliyunvoice", "1.0.0"}) || s == (installSelection{"thingspanel.dingtalk", "1.0.1"}) || s == (installSelection{"thingspanel.aliyunsms", "1.0.2"})
 }
 
 func validRemoval(s installSelection) bool {
@@ -39,6 +39,9 @@ func validRemoval(s installSelection) bool {
 
 func installerSocket(selection installSelection) string {
 	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
+	if socket != "" && selection.ID == "thingspanel.aliyunvoice" {
+		return filepath.Join(filepath.Dir(socket), "aliyunvoice.sock")
+	}
 	if socket != "" && selection.ID == "thingspanel.aliyunsms" {
 		return filepath.Join(filepath.Dir(socket), "aliyunsms.sock")
 	}

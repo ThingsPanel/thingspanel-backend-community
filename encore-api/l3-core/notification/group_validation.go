@@ -98,7 +98,7 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 			continue
 		}
 		if a.Kind == "recipientGroup" {
-			if instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS {
+			if instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS && instance.Channel != contract.ChannelVoice {
 				fields = append(fields, contract.FieldError{Field: prefix + ".recipientSource", Reason: "channel_mismatch"})
 			}
 		} else if err := validateGroupRecipient(binding.RecipientSource, instance.Channel, plugin.Manifest.RecipientSchema, plugin.Manifest.PluginID); err != nil {
@@ -111,7 +111,7 @@ func validateGroupBindings(ctx context.Context, reader groupValidationReader, te
 			}
 		}
 		if c.Kind == "templateVersion" {
-			if !containsString(plugin.Manifest.ContentModes, "text") || instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS {
+			if !containsString(plugin.Manifest.ContentModes, "text") || instance.Channel != contract.ChannelEmail && instance.Channel != contract.ChannelSMS && instance.Channel != contract.ChannelVoice {
 				fields = append(fields, contract.FieldError{Field: prefix + ".contentBinding", Reason: "channel_mismatch"})
 			}
 		} else if err := validateGroupContent(binding.ContentBinding, plugin.Manifest.ContentModes); err != nil {
