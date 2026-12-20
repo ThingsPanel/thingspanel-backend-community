@@ -21,7 +21,7 @@ start(){
  local instance=$1
  local root="$PWD/$instance"
  mkdir -p "$root"
- cp -a "../../$2/." "$root/"
+ sudo cp -a "../../$2/." "$root/"
  sed "s/1648/$3/g;s/236.80/236.$4/g" "$5.yml" > "$root/qa.yml"
  (
  cd "$root"
@@ -34,11 +34,11 @@ TP_THINGSVIS_STUDIO_CONTAINER=tp-generic-$instance-studio
 TP_AGENT_RUN_MOUNT=agent_run
 ENV
  fi
- python3 -B config/native/prepare.py
- for image in $(docker compose config --images | sort -u); do pull "$image";done
- python3 -B config/native/prepare.py --bootstrap --refresh-devices
- docker compose up -d --pull never --wait --wait-timeout 300
- python3 -B config/native/prepare.py --verify
+ sudo python3 -B config/native/prepare.py
+ for image in $(sudo docker compose config --images | sort -u); do pull "$image";done
+ sudo python3 -B config/native/prepare.py --bootstrap --refresh-devices
+ sudo docker compose up -d --pull never --wait --wait-timeout 300 || { sudo docker compose ps -a; exit 1; }
+ sudo python3 -B config/native/prepare.py --verify
  )
 }
 exercise(){
@@ -48,6 +48,12 @@ exercise(){
  TP_QA_UI_ACCOUNT_READY=1 python3 "$d/setup.py"
  for phase in seed policy rise clear;do python3 "$d/run-hydro.py" "$phase";done
  python3 browser.py "$d" records
+ if [ "$2" = generic ]; then
+   test "$(docker ps -q --filter label=io.thingspanel.notification.instance | wc -l)" -eq 1
+   docker logs "$(docker ps -q --filter label=io.thingspanel.notification.instance)" 2>&1 | grep SIMULATED_INBOX > "$d/inbox.log"
+   test "$(wc -l < "$d/inbox.log")" -eq 2
+   echo "Offline inbox received two messages"
+ fi
 }
 if [ "$SCENARIO" = upgrade ];then
  start upgrade previous 1649 81 upgrade

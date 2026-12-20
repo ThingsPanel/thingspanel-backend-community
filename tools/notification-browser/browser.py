@@ -26,7 +26,11 @@ def act():
  if mode=='records':
   p.goto(origin+'/alarm/notification-record')
   p.wait_for_timeout(3500)
-  save('records');return
+  save('records')
+  if group:
+   p.get_by_text('模拟记录：未实际外发，不代表真实送达',exact=False).nth(1).wait_for()
+   print('verified simulation notices for trigger and recovery')
+  return
  p.goto(origin+'/resource-hub/plugins?category=notification')
  btn('本地').wait_for()
  p.wait_for_timeout(1800)
@@ -82,5 +86,7 @@ with sync_playwright() as pw:
  p.on('response',lambda r:print(r.status,r.url.split('?')[0],flush=True) if r.status>=400 and origin in r.url else None)
  try:act()
  except Exception:
-  save('fail-'+mode);raise
+  save('fail-'+mode)
+  print('buttons',p.get_by_role('button').all_text_contents()[-30:])
+  raise
  finally:b.close()
