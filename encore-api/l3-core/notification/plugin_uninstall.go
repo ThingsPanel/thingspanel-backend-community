@@ -110,7 +110,7 @@ func (s *Store) removeRelease(ctx context.Context, selection installSelection, a
 const genericPluginOrigin = "https://notification-gateway:5443"
 
 func validInstalledOrigin(selection installSelection, origin string) bool {
-	if origin == genericPluginOrigin {
+	if validGenericOrigin(origin) {
 		return validManifestToken(selection.ID) && validManifestToken(selection.Version)
 	}
 	if !validRemoval(selection) {
@@ -126,4 +126,8 @@ func validInstalledOrigin(selection installSelection, origin string) bool {
 		return origin == "https://notification-aliyunsms:5443"
 	}
 	return origin == "https://notification-dingtalk:5443" || origin == "http://127.0.0.1:45878"
+}
+
+func validGenericOrigin(origin string) bool {
+	return origin == genericPluginOrigin || (os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" && origin == "http://127.0.0.1:45930")
 }

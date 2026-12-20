@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -12,11 +13,23 @@ import (
 	"time"
 )
 
+type genericCatalogUI struct {
+	Recipient struct {
+		Fixed *struct {
+			Kind    string `json:"kind"`
+			Address string `json:"address"`
+		} `json:"fixed"`
+	} `json:"recipient"`
+	Templates struct {
+		ConfigField string `json:"configField"`
+	} `json:"templates"`
+}
 type genericCatalogEntry struct {
-	PluginID       string `json:"pluginId"`
-	PluginVersion  string `json:"pluginVersion"`
-	ManifestSHA256 string `json:"manifestSha256"`
-	Disabled       bool   `json:"disabled,omitempty"`
+	UI             genericCatalogUI `json:"ui"`
+	PluginID       string           `json:"pluginId"`
+	PluginVersion  string           `json:"pluginVersion"`
+	ManifestSHA256 string           `json:"manifestSha256"`
+	Disabled       bool             `json:"disabled,omitempty"`
 }
 
 var genericID = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$`)
@@ -65,7 +78,14 @@ func fetchGenericCatalog(ctx context.Context) (json.RawMessage, []genericCatalog
 	if json.Unmarshal(raw, &catalog) != nil {
 		return nil, nil, ErrManagementUnavailable
 	}
+	seen := make(map[string]bool)
 	for _, e := range catalog.Items {
+		key := e.PluginID + "@" + e.PluginVersion
+		_, digestErr := hex.DecodeString(e.ManifestSHA256)
+		if seen[key] || digestErr != nil {
+			return nil, nil, ErrManagementUnavailable
+		}
+		seen[key] = true
 		if !genericSelection(installSelection{e.PluginID, e.PluginVersion}) || len(e.ManifestSHA256) != 64 {
 			return nil, nil, ErrManagementUnavailable
 		}

@@ -169,7 +169,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 		return
 	}
 	request.ManifestDigest = pluginManifestDigest(manifestRaw)
-	if genericSelection(selection) && (request.Origin != genericPluginOrigin || strings.TrimPrefix(request.ManifestDigest, "sha256:") != catalogEntry.ManifestSHA256) {
+	if genericSelection(selection) && (!validGenericOrigin(request.Origin) || strings.TrimPrefix(request.ManifestDigest, "sha256:") != catalogEntry.ManifestSHA256) {
 		writeManagementError(w, r, 422, ErrPluginManifest)
 		return
 	}
@@ -195,7 +195,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 			writeManagementError(w, r, 503, ErrManagementUnavailable)
 			return
 		}
-		if ((selection.ID == "thingspanel.aliyunsms" && p.PluginVersion == "1.0.1") || (request.Origin == genericPluginOrigin && p.PluginVersion != selection.Version)) && p.Origin == request.Origin && validInstalledOrigin(selection, request.Origin) && subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) == 1 {
+		if ((selection.ID == "thingspanel.aliyunsms" && p.PluginVersion == "1.0.1") || (validGenericOrigin(request.Origin) && p.PluginVersion != selection.Version)) && p.Origin == request.Origin && validInstalledOrigin(selection, request.Origin) && subtle.ConstantTimeCompare([]byte(current.AuthSecret), []byte(request.AuthSecret)) == 1 {
 			s, ok := h.service.platformPlugins.(*Store)
 			if !ok || s.upgradeAliyun(ctx, p.ID, request, manifest) != nil {
 				writeManagementError(w, r, 503, ErrManagementUnavailable)
@@ -229,7 +229,7 @@ func (s *Store) upgradeAliyun(ctx context.Context, id string, request contract.P
 	if err != nil {
 		return err
 	}
-	if request.Origin == genericPluginOrigin {
+	if validGenericOrigin(request.Origin) {
 		var oldRaw []byte
 		if err := db.QueryRowContext(ctx, `SELECT manifest FROM notification_plugin_registrations WHERE id=$1 AND archived_at IS NULL`, id).Scan(&oldRaw); err != nil {
 			return err
