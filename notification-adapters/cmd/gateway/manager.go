@@ -9,6 +9,7 @@ import (
 	"encore.app/notification-adapters/catalog"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -47,7 +48,7 @@ func runManager(state string) error {
 	}
 	m := &manager{state: state, store: s, routes: r, metadata: map[string]catalog.Entry{}}
 	for id, v := range r {
-		entry, _, err := s.Restore(v.ID, v.Version)
+		entry, executable, err := s.Restore(v.ID, v.Version)
 		if err != nil {
 			m.remove(v)
 			delete(r, id)
@@ -56,11 +57,24 @@ func runManager(state string) error {
 		m.metadata[v.ID+"@"+v.Version] = entry
 		m.connect(v)
 		if _, err := docker("start", v.Container); err != nil {
-			return err
+			if _, existsErr := docker("inspect", v.Container); existsErr != nil {
+				replacement, rebuildErr := m.launch(entry, executable, v.Token)
+				if rebuildErr == nil {
+					replacement.Previous = v.Previous
+					r[id] = replacement
+					m.remove(v)
+					continue
+				}
+				log.Printf("restore %s failed: %v", id, rebuildErr)
+			} else {
+				log.Printf("start %s failed: %v", id, err)
+			}
+			continue
 		}
 		ip, err := docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", v.Container)
 		if err != nil {
-			return err
+			log.Printf("inspect %s failed: %v", id, err)
+			continue
 		}
 		v.Target = "http://" + ip + ":8080"
 		r[id] = v
@@ -164,6 +178,10 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "package verification failed", 503)
 		return
 	}
+	if r.Context().Err() != nil {
+		http.Error(w, "installation request canceled", 408)
+		return
+	}
 	if exists && old.Version == s.Version {
 		origin := "https://notification-gateway:5443"
 		if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
@@ -185,6 +203,11 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	candidate, e := m.launch(entry, b, token)
 	if e != nil {
 		http.Error(w, "candidate failed: "+e.Error(), 503)
+		return
+	}
+	if r.Context().Err() != nil {
+		m.remove(candidate)
+		http.Error(w, "installation request canceled", 408)
 		return
 	}
 	if exists {
@@ -217,15 +240,62 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewEncoder(w).Encode(map[string]string{"origin": origin, "token": token})
 }
-func (m *manager) remove(v route) {
-	docker("rm", "-f", v.Container)
-	docker("rm", "-f", v.Container+"-stage")
-	docker("volume", "rm", v.Container)
-	docker("network", "disconnect", "-f", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
-	docker("network", "disconnect", "-f", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
-	docker("network", "rm", v.Network)
+
+const ownerLabel = "io.thingspanel.notification.instance"
+
+func (m *manager) owner() (string, error) {
+	path := filepath.Join(m.state, "instance-id")
+	b, e := os.ReadFile(path)
+	if e == nil && len(b) == 64 {
+		return string(b), nil
+	}
+	if e != nil && !os.IsNotExist(e) {
+		return "", e
+	}
+	raw := make([]byte, 32)
+	if _, e = rand.Read(raw); e != nil {
+		return "", e
+	}
+	b = []byte(hex.EncodeToString(raw))
+	if e = os.WriteFile(path, b, 0600); e != nil {
+		return "", e
+	}
+	return string(b), nil
 }
+func (m *manager) owned(kind, name string) bool {
+	owner, e := m.owner()
+	if e != nil {
+		return false
+	}
+	format := "{{index .Labels \"" + ownerLabel + "\"}}"
+	if kind == "container" {
+		format = "{{index .Config.Labels \"" + ownerLabel + "\"}}"
+	}
+	v, e := docker(kind, "inspect", "--format", format, name)
+	return e == nil && v == owner
+}
+func (m *manager) remove(v route) {
+	if m.owned("container", v.Container) {
+		docker("rm", "-f", v.Container)
+	}
+	if m.owned("container", v.Container+"-stage") {
+		docker("rm", "-f", v.Container+"-stage")
+	}
+	if m.owned("volume", v.Container) {
+		docker("volume", "rm", v.Container)
+	}
+	if m.owned("network", v.Network) {
+		docker("network", "disconnect", "-f", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
+		docker("network", "disconnect", "-f", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
+		docker("network", "rm", v.Network)
+	}
+}
+
 func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, error) {
+	owner, ownerErr := m.owner()
+	if ownerErr != nil {
+		return route{}, ownerErr
+	}
 	sum := sha256.Sum256([]byte(entry.PluginID + entry.PluginVersion + time.Now().String()))
 	name := "tp-notify-" + hex.EncodeToString(sum[:8])
 	v := route{EgressHosts: entry.EgressHosts, ID: entry.PluginID, Version: entry.PluginVersion, Token: token, Container: name, Network: name}
@@ -239,7 +309,7 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	if e != nil {
 		return v, e
 	}
-	if _, e = docker("network", "create", "--internal", v.Network); e != nil {
+	if _, e = docker("network", "create", "--label", ownerLabel+"="+owner, "--internal", v.Network); e != nil {
 		return v, e
 	}
 	defer func() {
@@ -253,13 +323,13 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	if _, e = docker("network", "connect", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager")); e != nil {
 		return v, e
 	}
-	if _, e = docker("volume", "create", name); e != nil {
+	if _, e = docker("volume", "create", "--label", ownerLabel+"="+owner, name); e != nil {
 		return v, e
 	}
-	if _, e = docker("create", "--name", name+"-stage", "--mount", "type=volume,source="+name+",target=/payload", image, "/bin/true"); e != nil {
+	if _, e = docker("create", "--label", ownerLabel+"="+owner, "--name", name+"-stage", "--mount", "type=volume,source="+name+",target=/payload", image, "/bin/true"); e != nil {
 		return v, e
 	}
-	args := []string{"create", "--name", name, "--network", v.Network, "--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5", "--restart", "unless-stopped", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "-e", "NOTIFICATION_PLUGIN_LISTEN=0.0.0.0:8080", "-e", "NOTIFICATION_PLUGIN_TOKEN=" + token, "-e", "HTTPS_PROXY=http://plugin:" + proxyToken(token) + "@" + gatewayContainer + ":5444", "--mount", "type=volume,source=" + name + ",target=/payload,readonly", "--entrypoint", "/payload/plugin", image}
+	args := []string{"create", "--label", ownerLabel + "=" + owner, "--name", name, "--network", v.Network, "--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5", "--restart", "unless-stopped", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "-e", "NOTIFICATION_PLUGIN_LISTEN=0.0.0.0:8080", "-e", "NOTIFICATION_PLUGIN_TOKEN=" + token, "-e", "HTTPS_PROXY=http://plugin:" + proxyToken(token) + "@" + gatewayContainer + ":5444", "--mount", "type=volume,source=" + name + ",target=/payload,readonly", "--entrypoint", "/payload/plugin", image}
 	if _, e = docker(args...); e != nil {
 		return v, e
 	}
@@ -336,6 +406,9 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 }
 
 func (m *manager) connect(v route) {
+	if !m.owned("network", v.Network) {
+		return
+	}
 	docker("network", "connect", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
 	docker("network", "connect", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
 }

@@ -29,6 +29,20 @@ func TestDockerLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer m.remove(v)
+	other := &manager{state: t.TempDir()}
+	other.remove(v)
+	if _, err := docker("inspect", v.Container); err != nil {
+		t.Fatal("another installation removed owned container", err)
+	}
+	for _, kind := range []string{"container", "volume", "network"} {
+		name := v.Container
+		if kind == "network" {
+			name = v.Network
+		}
+		if !m.owned(kind, name) {
+			t.Fatalf("%s ownership label absent", kind)
+		}
+	}
 	if !v.Receipts {
 		t.Fatal("receipt capability absent")
 	}
