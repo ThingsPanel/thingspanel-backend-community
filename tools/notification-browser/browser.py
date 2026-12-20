@@ -26,6 +26,8 @@ def act():
  if mode=='records':
   p.goto(origin+'/alarm/notification-record')
   p.wait_for_timeout(3500)
+  txt('按接收目标查看投递明细').click()
+  p.wait_for_timeout(1800)
   save('records')
   if group:
    p.get_by_text('模拟记录：未实际外发，不代表真实送达',exact=False).nth(1).wait_for()
@@ -70,13 +72,13 @@ def act():
        box.click()
        if txt('simulate').count():txt('simulate').last.click()
        else:p.keyboard.press('Escape')
-   click('校验配置');txt('配置校验通过。').wait_for(timeout=25000);save('validated')
-   click('保存')
+   click('校验配置');p.get_by_role('dialog').get_by_text('配置校验通过。',exact=True).wait_for(timeout=25000);save('validated')
+   click('保存',p.get_by_role('dialog'))
   row=p.get_by_role('row').filter(has_text=name)
   if mode=='verify':row.get_by_text('已启用',exact=True).wait_for();save('verified');return
   row.get_by_text('已停用',exact=True).wait_for();click('配置',row)
   toggle=p.get_by_role('switch',name='启用渠道',exact=True)
-  assert toggle.get_attribute('aria-checked')=='false';toggle.click();click('保存')
+  assert toggle.get_attribute('aria-checked')=='false';toggle.click();click('保存',p.get_by_role('dialog'))
   row.get_by_text('已启用',exact=True).wait_for();save('enabled')
 with sync_playwright() as pw:
  b=pw.chromium.launch(headless=True,args=['--no-proxy-server'])
