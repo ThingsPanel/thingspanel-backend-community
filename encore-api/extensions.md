@@ -1,4 +1,4 @@
-# Optional notification v1 extensions (proposed, not implemented)
+# Optional notification v1 extensions
 
 Only signed catalog `ui.validateBinding=true` / `ui.queryReceipt=true` enables these calls. Strict base v1 manifest remains unchanged.
 

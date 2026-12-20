@@ -48,3 +48,17 @@ func TestEgressRejectsLocalAddresses(t *testing.T) {
 		t.Fatal("public denied")
 	}
 }
+
+func TestProgressSurvivesRestartWithoutRouteLock(t *testing.T) {
+	m := &manager{state: t.TempDir()}
+	m.mark(progress{ID: "fixture.robot", Version: "1.0.0"}, "starting")
+	next := &manager{state: m.state}
+	next.interruptProgress()
+	next.mu.Lock()
+	defer next.mu.Unlock()
+	w := httptest.NewRecorder()
+	next.ServeHTTP(w, httptest.NewRequest("GET", "/progress", nil))
+	if w.Code != 200 || next.progress().Stage != "interrupted" || next.progress().ID != "fixture.robot" {
+		t.Fatal(w.Body.String())
+	}
+}

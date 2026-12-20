@@ -27,7 +27,7 @@ func Pack(dir string, entry Entry, binaries map[string]string, private ed25519.P
 		if err != nil {
 			return err
 		}
-		if len(exe) == 0 {
+		if !matchesPlatform(exe, platform) {
 			return ErrInvalid
 		}
 		var buf bytes.Buffer

@@ -28,7 +28,21 @@ func TestVerifiedLifecycle(t *testing.T) {
 	pub := filepath.Join(cache, "root.pub")
 	write(pub, root)
 	exe := filepath.Join(cache, "fixture")
-	data := []byte("offline simulation")
+	data := make([]byte, 64)
+	if Platform() == "darwin-arm64" {
+		copy(data, []byte{0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1})
+		data[12] = 2
+	} else {
+		copy(data, []byte{127, 'E', 'L', 'F', 2, 1})
+		data[16] = 2
+		data[18] = 62
+		if Platform() == "linux-arm64" {
+			data[18] = 183
+		}
+	}
+	if matchesPlatform(data, "invalid") || matchesPlatform([]byte("invalid binary"), Platform()) {
+		t.Fatal("invalid platform accepted")
+	}
 	write(exe, data)
 	entry := Entry{PluginID: "fixture.robot", PluginVersion: "1.0.0", Name: "Robot", Channel: "im", ManifestSHA256: Digest(data)}
 	must(Pack(submission, entry, map[string]string{Platform(): exe}, publisher))

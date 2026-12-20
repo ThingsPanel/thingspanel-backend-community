@@ -56,28 +56,43 @@ func genericSocket() string {
 	}
 	return filepath.Join(filepath.Dir(s), "generic.sock")
 }
-func fetchGenericCatalogUncached(ctx context.Context) (json.RawMessage, []genericCatalogEntry, error) {
+func getManagerDocument(ctx context.Context, path string) (json.RawMessage, error) {
 	socket := genericSocket()
 	if socket == "" {
-		return nil, nil, ErrManagementUnavailable
+		return nil, ErrManagementUnavailable
 	}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/catalog", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	if err != nil || res.StatusCode != 200 {
-		return nil, nil, ErrManagementUnavailable
+		return nil, ErrManagementUnavailable
+	}
+	return raw, nil
+}
+
+type installationProgress struct {
+	ID        string `json:"pluginId"`
+	Version   string `json:"pluginVersion"`
+	Stage     string `json:"stage"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+func fetchGenericCatalogUncached(ctx context.Context) (json.RawMessage, []genericCatalogEntry, error) {
+	raw, err := getManagerDocument(ctx, "/catalog")
+	if err != nil {
+		return nil, nil, err
 	}
 	var catalog struct {
 		Items []genericCatalogEntry `json:"items"`

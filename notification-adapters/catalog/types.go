@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -226,7 +227,7 @@ func unpack(b []byte, a Artifact) ([]byte, error) {
 	}
 	defer stream.Close()
 	exe, err := readLimit(stream, maxBinary)
-	if err != nil || len(exe) == 0 || Digest(exe) != a.BinarySHA256 {
+	if err != nil || !matchesPlatform(exe, a.Platform) || Digest(exe) != a.BinarySHA256 {
 		return nil, ErrInvalid
 	}
 	return exe, nil
@@ -241,4 +242,21 @@ func parse(b, root []byte) (Index, error) {
 		return Index{}, fmt.Errorf("index: %w", err)
 	}
 	return i, nil
+}
+
+// Reject mislabeled packages before starting a container. This bounded
+// header check does not replace running the executable during review.
+func matchesPlatform(exe []byte, platform string) bool {
+	if len(exe) < 64 {
+		return false
+	}
+	if platform == "darwin-arm64" {
+		return binary.LittleEndian.Uint32(exe) == 0xfeedfacf && binary.LittleEndian.Uint32(exe[4:]) == 0x0100000c && binary.LittleEndian.Uint32(exe[12:]) == 2
+	}
+	if !bytes.Equal(exe[:6], []byte{127, 'E', 'L', 'F', 2, 1}) {
+		return false
+	}
+	kind := binary.LittleEndian.Uint16(exe[16:])
+	machine := binary.LittleEndian.Uint16(exe[18:])
+	return (kind == 2 || kind == 3) && (platform == "linux-arm64" && machine == 183 || platform == "linux-amd64" && machine == 62)
 }

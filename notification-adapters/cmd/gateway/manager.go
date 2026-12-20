@@ -93,6 +93,7 @@ func runManager(state string) error {
 		return e
 	}
 	defer l.Close()
+	m.interruptProgress()
 	if e = os.Chmod(socket, 0600); e != nil {
 		return e
 	}
@@ -113,6 +114,11 @@ func runManager(state string) error {
 }
 func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" && r.URL.Path == "/progress" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(m.progress())
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r.Method == "GET" && r.URL.Path == "/catalog" {
@@ -152,8 +158,12 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid selection", 400)
 		return
 	}
+	p := progress{ID: s.ID, Version: s.Version}
+	final := "failed"
+	defer func() { m.mark(p, final) }()
 	old, exists := m.routes[s.ID]
 	if r.URL.Path == "/uninstall" {
+		m.mark(p, "removing")
 		if exists && old.Version != s.Version {
 			http.Error(w, "installed version changed", 409)
 			return
@@ -167,9 +177,11 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			m.remove(old)
 		}
+		final = "removed"
 		w.WriteHeader(204)
 		return
 	}
+	m.mark(p, "verifying")
 	entry, b, e := m.store.Fetch(r.Context(), s.ID, s.Version)
 	if e != nil && exists && old.Previous != nil && old.Previous.Version == s.Version && old.Previous.ID == s.ID {
 		entry, b, e = m.store.Restore(s.ID, s.Version)
@@ -183,6 +195,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if exists && old.Version == s.Version {
+		final = "routed"
 		origin := "https://notification-gateway:5443"
 		if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
 			origin = "http://127.0.0.1:45930"
@@ -200,6 +213,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		token = hex.EncodeToString(raw)
 	}
+	m.mark(p, "starting")
 	candidate, e := m.launch(entry, b, token)
 	if e != nil {
 		http.Error(w, "candidate failed: "+e.Error(), 503)
@@ -230,6 +244,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistence failed", 503)
 		return
 	}
+	final = "routed"
 	if exists {
 		m.remove(old)
 	}
