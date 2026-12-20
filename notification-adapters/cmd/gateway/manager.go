@@ -20,10 +20,11 @@ import (
 )
 
 type manager struct {
-	mu     sync.Mutex
-	state  string
-	store  *catalog.Store
-	routes registry
+	mu       sync.Mutex
+	state    string
+	store    *catalog.Store
+	routes   registry
+	metadata map[string]catalog.Entry
 }
 
 func docker(args ...string) (string, error) {
@@ -44,13 +45,15 @@ func runManager(state string) error {
 	if e != nil {
 		return e
 	}
-	m := &manager{state: state, store: s, routes: r}
+	m := &manager{state: state, store: s, routes: r, metadata: map[string]catalog.Entry{}}
 	for id, v := range r {
-		if _, _, err := s.Restore(v.ID, v.Version); err != nil {
+		entry, _, err := s.Restore(v.ID, v.Version)
+		if err != nil {
 			m.remove(v)
 			delete(r, id)
 			continue
 		}
+		m.metadata[v.ID+"@"+v.Version] = entry
 		m.connect(v)
 		if _, err := docker("start", v.Container); err != nil {
 			return err
@@ -86,6 +89,9 @@ func runManager(state string) error {
 			m.mu.Lock()
 			_, _ = m.store.List(context.Background())
 			m.reconcile()
+			for _, v := range m.routes {
+				m.connect(v)
+			}
 			m.mu.Unlock()
 		}
 	}()
@@ -107,7 +113,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, v := range m.routes {
 			if !seen[v.ID+"@"+v.Version] {
-				if entry, _, err := m.store.Restore(v.ID, v.Version); err == nil {
+				if entry, ok := m.metadata[v.ID+"@"+v.Version]; ok {
 					entry.Disabled = true
 					items = append(items, entry)
 				}
@@ -151,6 +157,9 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entry, b, e := m.store.Fetch(r.Context(), s.ID, s.Version)
+	if e != nil && exists && old.Previous != nil && old.Previous.Version == s.Version && old.Previous.ID == s.ID {
+		entry, b, e = m.store.Restore(s.ID, s.Version)
+	}
 	if e != nil {
 		http.Error(w, "package verification failed", 503)
 		return
@@ -183,6 +192,10 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		copy.Previous = nil
 		candidate.Previous = &copy
 	}
+	if m.metadata == nil {
+		m.metadata = map[string]catalog.Entry{}
+	}
+	m.metadata[s.ID+"@"+s.Version] = entry
 	m.routes[s.ID] = candidate
 	if e = saveRoutes(filepath.Join(m.state, "routes.json"), m.routes); e != nil {
 		if exists {
@@ -329,11 +342,9 @@ func (m *manager) connect(v route) {
 func (m *manager) reconcile() {
 	removed := []route{}
 	for id, v := range m.routes {
-		if _, _, err := m.store.Restore(v.ID, v.Version); err != nil {
+		if m.store.IsRevoked(v.ID, v.Version) {
 			delete(m.routes, id)
 			removed = append(removed, v)
-		} else {
-			m.connect(v)
 		}
 	}
 	if len(removed) > 0 {
