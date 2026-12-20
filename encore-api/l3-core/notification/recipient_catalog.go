@@ -147,7 +147,7 @@ func catalogExpand(g RecipientCatalogGroup, people catalogPeople, channel string
 	for _, ref := range g.Members {
 		p, ok := people[ref]
 		field, address := "email", p.Email
-		if channel == "sms" {
+		if channel == "sms" || channel == "voice" {
 			field, address = "phone", p.Phone
 		}
 		reason := ""
@@ -190,7 +190,7 @@ func (s *Store) ResolveRecipientGroup(ctx context.Context, tenant, groupID, chan
 	if channel == "phone" {
 		channel = "sms"
 	}
-	if tenant == "" || groupID == "" || (channel != "email" && channel != "sms") {
+	if tenant == "" || groupID == "" || (channel != "email" && channel != "sms" && channel != "voice") {
 		return zero, coreFailure(400, "invalid_request")
 	}
 	db, err := s.database()
@@ -221,7 +221,7 @@ func (s *Store) ResolveRecipientGroup(ctx context.Context, tenant, groupID, chan
 		return zero, err
 	}
 	field := "email"
-	if channel == "sms" {
+	if channel == "sms" || channel == "voice" {
 		field = "phone"
 	}
 	for _, ref := range g.Members {

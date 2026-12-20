@@ -68,7 +68,7 @@ func (s *Store) templateRequest(r *http.Request, p UserPrincipal, path string) (
 		if path == "" || (len(parts) == 2 && parts[1] == "versions" && id != "") {
 			q := r.URL.Query()
 			channel := q.Get("channel")
-			if len(q["channel"]) > 1 || (channel != "" && (id != "" || (channel != "email" && channel != "sms"))) {
+			if len(q["channel"]) > 1 || (channel != "" && (id != "" || (channel != "email" && channel != "sms" && channel != "voice"))) {
 				return 0, nil, bad
 			}
 			q.Del("channel")

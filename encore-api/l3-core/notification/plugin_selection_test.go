@@ -20,3 +20,17 @@ func TestIndependentInstallerSelection(t *testing.T) {
 		t.Fatal("missing configuration must stay unavailable")
 	}
 }
+
+func TestVoiceInstallerIsolation(t *testing.T) {
+	t.Setenv("NOTIFICATION_INSTALL_SOCKET", "/isolated/dingtalk.sock")
+	voice := installSelection{"thingspanel.aliyunvoice", "1.0.0"}
+	if !validInstallSelection(voice) || !validRemoval(voice) || installerSocket(voice) != "/isolated/aliyunvoice.sock" {
+		t.Fatal("voice release unavailable")
+	}
+	if !validInstalledOrigin(voice, "https://notification-aliyunvoice:5443") || validInstalledOrigin(voice, "https://notification-aliyunsms:5443") {
+		t.Fatal("voice origin isolation failed")
+	}
+	if validInstallSelection(installSelection{"thingspanel.aliyunvoice", "1.0.1"}) {
+		t.Fatal("unpublished voice release allowed")
+	}
+}

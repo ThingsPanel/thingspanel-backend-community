@@ -42,10 +42,10 @@ func templateSample(event string) contract.SourceEventPayload {
 }
 
 func (v TemplateVersion) Render(channel contract.Channel, p contract.SourceEventPayload) (string, string, error) {
-	if channel != v.Channel || (channel != contract.ChannelEmail && channel != contract.ChannelSMS) {
+	if channel != v.Channel || (channel != contract.ChannelEmail && channel != contract.ChannelSMS && channel != contract.ChannelVoice) {
 		return "", "", coreFailure(422, "channel_mismatch")
 	}
-	if (v.EventType != "alarm" && v.EventType != "direct") || strings.TrimSpace(v.Text) == "" || (channel == contract.ChannelEmail && strings.TrimSpace(v.Title) == "") || (channel == contract.ChannelSMS && v.Title != "") {
+	if (v.EventType != "alarm" && v.EventType != "direct") || strings.TrimSpace(v.Text) == "" || (channel == contract.ChannelEmail && strings.TrimSpace(v.Title) == "") || ((channel == contract.ChannelSMS || channel == contract.ChannelVoice) && v.Title != "") {
 		return "", "", coreFailure(400, "invalid_request")
 	}
 	// Use the existing grammar and lookup for both the permitted event fields and real payload.
