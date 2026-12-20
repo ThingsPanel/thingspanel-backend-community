@@ -312,7 +312,7 @@ func (s *Store) matchOneReceiptTx(ctx context.Context, tx *sql.Tx, tenantID, ins
 			return classifyStoreError(err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET dispatch_status='accepted',delivery_status=$4,current_attempt_id=NULL,current_lease_hash=NULL,lease_expires_at=NULL,updated_at=$5 WHERE tenant_id=$1 AND instance_id=$2 AND id=$3`, tenantID, instanceID, deliveryID, deliveryStatus, occurred); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET dispatch_status='accepted',delivery_status=$4,next_attempt_at=NULL,current_attempt_id=NULL,current_lease_hash=NULL,lease_expires_at=NULL,updated_at=$5 WHERE tenant_id=$1 AND instance_id=$2 AND id=$3`, tenantID, instanceID, deliveryID, deliveryStatus, occurred); err != nil {
 		return classifyStoreError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE notification_receipt_inbox SET processing_status='matched',delivery_id=$4 WHERE tenant_id=$1 AND instance_id=$2 AND event_id=$3`, tenantID, instanceID, eventID, deliveryID); err != nil {

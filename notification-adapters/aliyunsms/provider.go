@@ -46,9 +46,7 @@ type Provider struct {
 
 func New() *Provider { return newProvider(newHTTPClient(), time.Now, randomNonce, apiEndpoint) }
 
-// NewWithSendLedger wires the process-shared encrypted send ledger. The
-// receipt capability remains disabled until the queue consumer and core sink
-// are configured alongside this same ledger handle.
+// NewWithSendLedger enables the optional MNS consumer alongside receipt queries.
 func NewWithSendLedger(ledger SendLedger) (*Provider, error) {
 	if ledger == nil {
 		return nil, errors.New("shared encrypted SMS send ledger is required")
@@ -90,7 +88,7 @@ func newHTTPClient() *http.Client {
 func (p *Provider) Manifest() sdk.Manifest {
 	return sdk.Manifest{
 		APIVersion: sdk.APIVersion, PluginID: pluginID, Name: "Alibaba Cloud domestic SMS",
-		PluginVersion: "1.0.1", Channels: []string{"sms"}, ContentModes: []string{"template"},
+		PluginVersion: "1.0.2", Channels: []string{"sms"}, ContentModes: []string{"template"},
 		ConfigSchema: map[string]any{
 			"type": "object", "additionalProperties": false,
 			"required": []string{"access_key_id", "access_key_secret", "region", "sign_name", "template_allowlist"},
@@ -106,9 +104,8 @@ func (p *Provider) Manifest() sdk.Manifest {
 		RecipientSchema: map[string]any{"type": "object", "additionalProperties": false, "required": []string{"kind", "address"}, "properties": map[string]any{"kind": map[string]any{"const": "phone"}, "address": map[string]any{"type": "string", "minLength": 5, "maxLength": 24}}},
 		SecretFields:    []string{"access_key_id", "access_key_secret", "security_token"},
 		IdentityFields:  []string{"access_key_id", "region", "sign_name"},
-		// A durable trusted queue consumer and notification-core sink are not
-		// wired in this module, so this adapter cannot promise delivery receipts.
-		Capabilities: sdk.Capabilities{DeliveryReceipts: false},
+		// The core polls accepted BizIDs through the authenticated query endpoint.
+		Capabilities: sdk.Capabilities{DeliveryReceipts: true},
 	}
 }
 
@@ -155,7 +152,7 @@ func (p *Provider) Send(ctx context.Context, req sdk.SendRequest) (sdk.SendResul
 	if req.Channel != "sms" || req.Recipient.Kind != "phone" || req.Content.Kind != "template" || req.Content.Template == nil {
 		return rejected(req.DeliveryID, "unsupported_request", "Alibaba Cloud SMS accepts an approved domestic template only."), nil
 	}
-	if req.Content.Template.Locale != "" {
+	if req.Content.Template.Locale != "" && !strings.EqualFold(req.Content.Template.Locale, "zh-CN") {
 		return rejected(req.DeliveryID, "unsupported_locale", "This domestic SMS API does not accept a locale field."), nil
 	}
 	if err := validatePhone(req.Recipient.Address); err != nil {
@@ -260,7 +257,7 @@ func (p *Provider) Send(ctx context.Context, req sdk.SendRequest) (sdk.SendResul
 			return unknown(req.DeliveryID), nil
 		}
 	}
-	return sdk.SendResult{DeliveryID: req.DeliveryID, Outcome: "accepted", ProviderMessageID: result.BizID, ReceiptExpected: false}, nil
+	return sdk.SendResult{DeliveryID: req.DeliveryID, Outcome: "accepted", ProviderMessageID: result.BizID, ReceiptExpected: true}, nil
 }
 
 type apiResponse struct {

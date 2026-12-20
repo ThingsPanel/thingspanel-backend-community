@@ -223,6 +223,13 @@ func (w *Worker) Stats() WorkerStats {
 
 func (w *Worker) loop(ctx context.Context, done chan struct{}) {
 	defer close(done)
+	if store, ok := w.store.(*Store); ok {
+		if sender, ok := w.sender.(*InstancePluginSender); ok && sender.Client != nil {
+			finished := make(chan struct{})
+			go store.smsLoop(ctx, sender.Client, finished)
+			defer func() { <-finished }()
+		}
+	}
 	for ctx.Err() == nil {
 		_, _ = w.RunOnce(ctx)
 		timer := time.NewTimer(w.pollInterval)

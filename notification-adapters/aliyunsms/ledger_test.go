@@ -124,7 +124,7 @@ func TestProviderAcceptedPersistsExactScopeBeforeReturning(t *testing.T) {
 	request.DeliveryID = "delivery-1"
 	request.ConfigVersion = 3
 	result, err := provider.Send(context.Background(), request)
-	if err != nil || result.Outcome != "accepted" || result.ReceiptExpected || calls != 1 {
+	if err != nil || result.Outcome != "accepted" || !result.ReceiptExpected || calls != 1 {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, calls)
 	}
 	record, found, err := ledger.LookupAccepted(queueNamespace("test-ak", "cn-hangzhou"), "biz-accepted", request.Recipient.Address)
