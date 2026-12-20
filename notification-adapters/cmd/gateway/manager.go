@@ -51,6 +51,7 @@ func runManager(state string) error {
 			delete(r, id)
 			continue
 		}
+		m.connect(v)
 		if _, err := docker("start", v.Container); err != nil {
 			return err
 		}
@@ -78,6 +79,16 @@ func runManager(state string) error {
 	if e = os.Chmod(socket, 0600); e != nil {
 		return e
 	}
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			m.mu.Lock()
+			_, _ = m.store.List(context.Background())
+			m.reconcile()
+			m.mu.Unlock()
+		}
+	}()
 	return (&http.Server{Handler: m, ReadHeaderTimeout: 5 * time.Second}).Serve(l)
 }
 func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,13 +99,21 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items, e := m.store.List(r.Context())
 		if e != nil {
 			items = []catalog.Entry{}
-			for _, v := range m.routes {
+		}
+		m.reconcile()
+		seen := map[string]bool{}
+		for _, entry := range items {
+			seen[entry.PluginID+"@"+entry.PluginVersion] = true
+		}
+		for _, v := range m.routes {
+			if !seen[v.ID+"@"+v.Version] {
 				if entry, _, err := m.store.Restore(v.ID, v.Version); err == nil {
 					entry.Disabled = true
 					items = append(items, entry)
 				}
 			}
 		}
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"items": items})
 		return
@@ -187,6 +206,8 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (m *manager) remove(v route) {
 	docker("rm", "-f", v.Container)
+	docker("rm", "-f", v.Container+"-stage")
+	docker("volume", "rm", v.Container)
 	docker("network", "disconnect", "-f", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
 	docker("network", "disconnect", "-f", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
 	docker("network", "rm", v.Network)
@@ -195,6 +216,11 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	sum := sha256.Sum256([]byte(entry.PluginID + entry.PluginVersion + time.Now().String()))
 	name := "tp-notify-" + hex.EncodeToString(sum[:8])
 	v := route{EgressHosts: entry.EgressHosts, ID: entry.PluginID, Version: entry.PluginVersion, Token: token, Container: name, Network: name}
+	var ui struct {
+		ValidateBinding bool `json:"validateBinding"`
+	}
+	_ = json.Unmarshal(entry.UI, &ui)
+	v.Bindings = ui.ValidateBinding
 	gatewayContainer := env("TP_GATEWAY_CONTAINER", "notification-gateway")
 	image, e := docker("image", "inspect", "--format", "{{.Id}}", env("TP_PLUGIN_IMAGE", "alpine:3.21"))
 	if e != nil {
@@ -214,7 +240,13 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	if _, e = docker("network", "connect", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager")); e != nil {
 		return v, e
 	}
-	args := []string{"create", "--name", name, "--network", v.Network, "--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5", "--restart", "unless-stopped", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "-e", "NOTIFICATION_PLUGIN_LISTEN=0.0.0.0:8080", "-e", "NOTIFICATION_PLUGIN_TOKEN=" + token, "-e", "HTTPS_PROXY=http://plugin:" + proxyToken(token) + "@" + gatewayContainer + ":5444", "--entrypoint", "/plugin", image}
+	if _, e = docker("volume", "create", name); e != nil {
+		return v, e
+	}
+	if _, e = docker("create", "--name", name+"-stage", "--mount", "type=volume,source="+name+",target=/payload", image, "/bin/true"); e != nil {
+		return v, e
+	}
+	args := []string{"create", "--name", name, "--network", v.Network, "--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m", "--cpus", "0.5", "--restart", "unless-stopped", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "-e", "NOTIFICATION_PLUGIN_LISTEN=0.0.0.0:8080", "-e", "NOTIFICATION_PLUGIN_TOKEN=" + token, "-e", "HTTPS_PROXY=http://plugin:" + proxyToken(token) + "@" + gatewayContainer + ":5444", "--mount", "type=volume,source=" + name + ",target=/payload,readonly", "--entrypoint", "/payload/plugin", image}
 	if _, e = docker(args...); e != nil {
 		return v, e
 	}
@@ -230,9 +262,10 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 		return v, e
 	}
 	os.Chmod(f.Name(), 0755)
-	if _, e = docker("cp", f.Name(), name+":/plugin"); e != nil {
+	if _, e = docker("cp", f.Name(), name+"-stage:/payload/plugin"); e != nil {
 		return v, e
 	}
+	docker("rm", name+"-stage")
 	if _, e = docker("start", name); e != nil {
 		return v, e
 	}
@@ -287,4 +320,31 @@ func (m *manager) launch(entry catalog.Entry, b []byte, token string) (route, er
 	}
 	e = fmt.Errorf("plugin startup timed out")
 	return v, e
+}
+
+func (m *manager) connect(v route) {
+	docker("network", "connect", v.Network, env("TP_GATEWAY_CONTAINER", "notification-gateway"))
+	docker("network", "connect", v.Network, env("TP_MANAGER_CONTAINER", "notification-manager"))
+}
+func (m *manager) reconcile() {
+	removed := []route{}
+	for id, v := range m.routes {
+		if _, _, err := m.store.Restore(v.ID, v.Version); err != nil {
+			delete(m.routes, id)
+			removed = append(removed, v)
+		} else {
+			m.connect(v)
+		}
+	}
+	if len(removed) > 0 {
+		if err := saveRoutes(filepath.Join(m.state, "routes.json"), m.routes); err != nil {
+			for _, v := range removed {
+				m.routes[v.ID] = v
+			}
+			return
+		}
+		for _, v := range removed {
+			m.remove(v)
+		}
+	}
 }
