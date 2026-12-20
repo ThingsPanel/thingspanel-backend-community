@@ -109,6 +109,21 @@ func (s *Store) pollSMS(ctx context.Context, c *SafePluginClient) error {
 		return err
 	}
 	_, err = s.AcceptReceipt(ctx, p, *event, SnapshotDigest(raw))
+	if err != nil || event.Status != "failed" {
+		return err
+	}
+	// Never copy arbitrary provider text or recipient data into public errors.
+	code := "sms_delivery_failed"
+	if event.ProviderCode != nil && *event.ProviderCode == "UNDELIV" {
+		code = "UNDELIV"
+	}
+	db, err := s.database()
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `UPDATE notification_deliveries SET error_code=$5
+ WHERE tenant_id=$1 AND instance_id=$2 AND id=$3 AND provider_message_id=$4
+ AND dispatch_status='accepted' AND delivery_status='failed'`, p.TenantID, p.InstanceID, q.DeliveryID, q.ProviderMessageID, code)
 	return err
 }
 
