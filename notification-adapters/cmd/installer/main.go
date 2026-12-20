@@ -35,7 +35,7 @@ type Release struct {
 	OS, Arch, SHA256 string
 }
 
-var ding = Selection{"thingspanel.dingtalk", "1.0.1"}
+var selectedRelease = Selection{"thingspanel.dingtalk", "1.0.1"}
 
 func must(err error) {
 	if err != nil {
@@ -51,7 +51,27 @@ func writeNew(path string, b []byte, mode os.FileMode) {
 	must(f.Close())
 }
 func checksum(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// One fixed profile per process, with its own trust root and state volume.
+var executable = "dingtalk"
+var socketName = "install.sock"
+var listen = "127.0.0.1:5003"
+var loopback = "127.0.0.1:45878"
+
 func main() {
+	switch os.Getenv("TP_INSTALL_PLUGIN") {
+	case "", "dingtalk":
+	case "aliyunsms":
+		executable = "aliyunsms"
+		selectedRelease = Selection{"thingspanel.aliyunsms", "1.0.1"}
+		socketName = "aliyunsms.sock"
+		listen = "127.0.0.1:5004"
+		loopback = "127.0.0.1:45889"
+		baseURL = "https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.1/"
+	default:
+		log.Fatal("unknown plugin profile")
+	}
+
 	if len(os.Args) == 3 && os.Args[1] == "keygen" {
 		pub, priv, e := ed25519.GenerateKey(rand.Reader)
 		must(e)
@@ -67,11 +87,11 @@ func main() {
 		binary := read(os.Args[3])
 		dir := os.Args[4]
 		must(os.Mkdir(dir, 0755))
-		meta, e := json.Marshal(Release{ding, os.Args[5], os.Args[6], checksum(binary)})
+		meta, e := json.Marshal(Release{selectedRelease, os.Args[5], os.Args[6], checksum(binary)})
 		must(e)
 		writeNew(filepath.Join(dir, "release.json"), meta, 0644)
 		writeNew(filepath.Join(dir, "release.sig"), ed25519.Sign(private, meta), 0644)
-		writeNew(filepath.Join(dir, "dingtalk"), binary, 0644)
+		writeNew(filepath.Join(dir, executable), binary, 0644)
 		return
 	}
 	if len(os.Args) != 5 || os.Args[1] != "serve" {
@@ -79,17 +99,17 @@ func main() {
 	}
 	m := &manager{pub: read(os.Args[2]), catalog: os.Args[3], state: os.Args[4]}
 	must(os.MkdirAll(m.state, 0700))
-	m.addr = "127.0.0.1:5003"
-	m.origin = "https://notification-dingtalk:5443"
+	m.addr = listen
+	m.origin = "https://notification-" + executable + ":5443"
 	if os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" {
-		m.addr = "127.0.0.1:45878"
+		m.addr = loopback
 		m.origin = "http://" + m.addr
 	}
 	dir := os.Getenv("TP_INSTALL_SOCKET_DIR")
 	if dir == "" {
 		dir = m.state
 	}
-	socket := filepath.Join(dir, "install.sock")
+	socket := filepath.Join(dir, socketName)
 	if c, e := net.DialTimeout("unix", socket, time.Second); e == nil {
 		c.Close()
 		log.Fatal("installer already running")
@@ -155,10 +175,10 @@ func (m *manager) verified() ([]byte, error) {
 	}
 	sig, e := get("release.sig")
 	var release Release
-	if e != nil || len(m.pub) != ed25519.PublicKeySize || !ed25519.Verify(m.pub, meta, sig) || json.Unmarshal(meta, &release) != nil || release.Selection != ding || release.OS != runtime.GOOS || release.Arch != runtime.GOARCH {
+	if e != nil || len(m.pub) != ed25519.PublicKeySize || !ed25519.Verify(m.pub, meta, sig) || json.Unmarshal(meta, &release) != nil || release.Selection != selectedRelease || release.OS != runtime.GOOS || release.Arch != runtime.GOARCH {
 		return nil, errors.New("invalid release")
 	}
-	b, e := get("dingtalk")
+	b, e := get(executable)
 	if e != nil || checksum(b) != release.SHA256 {
 		return nil, errors.New("invalid executable")
 	}
@@ -222,7 +242,7 @@ func (m *manager) uninstall() error {
 	if err := os.Remove(filepath.Join(m.state, "service-token")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(m.state, "signed-"+ding.Version))
+	return os.RemoveAll(filepath.Join(m.state, "signed-"+selectedRelease.Version))
 }
 func (m *manager) start() error {
 	if err := m.ensureToken(); err != nil {
@@ -282,7 +302,7 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if e != nil || decoder.Decode(&selection) != nil || decoder.Decode(new(any)) != io.EOF || selection != ding {
+	if e != nil || decoder.Decode(&selection) != nil || decoder.Decode(new(any)) != io.EOF || selection != selectedRelease {
 		http.Error(w, "invalid release", 400)
 		return
 	}

@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-const baseURL = "https://r.thingspanel.cn/downloads/notification/dingtalk-robot/1.0.1/"
+var baseURL = "https://r.thingspanel.cn/downloads/notification/dingtalk-robot/1.0.1/"
+
 const chunkSize = 100 * 1024
 const maxPackage = 20 << 20
 
@@ -97,7 +98,7 @@ func (m *manager) packageBytes() ([]byte, error) {
 	if _, e := os.Stat(filepath.Join(m.catalog, "release.json")); !os.IsNotExist(e) {
 		return m.verified()
 	}
-	cache := filepath.Join(m.state, "signed-"+ding.Version)
+	cache := filepath.Join(m.state, "signed-"+selectedRelease.Version)
 	cached := manager{catalog: cache, pub: m.pub}
 	if _, e := os.Stat(cache); !os.IsNotExist(e) {
 		return cached.verified()
@@ -105,7 +106,7 @@ func (m *manager) packageBytes() ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 72*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	url := baseURL + "thingspanel-dingtalk-" + ding.Version + "-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"
+	url := baseURL + "thingspanel-" + executable + "-" + selectedRelease.Version + "-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"
 	data, e := fetch(ctx, client, url)
 	if e != nil {
 		return nil, e
@@ -134,7 +135,7 @@ func unpack(data []byte, dir string) error {
 	if e != nil {
 		return e
 	}
-	limits := map[string]uint64{"release.json": 4096, "release.sig": 64, "dingtalk": 32 << 20}
+	limits := map[string]uint64{"release.json": 4096, "release.sig": 64, executable: 32 << 20}
 	for _, f := range z.File {
 		size, ok := limits[f.Name]
 		if !ok || f.UncompressedSize64 > size || !f.Mode().IsRegular() {

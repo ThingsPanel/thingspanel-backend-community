@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -27,12 +28,24 @@ type installSelection struct {
 
 // Only a release identifier crosses the boundary. Executable paths, secrets
 // and service addresses can never be selected by the browser.
+func validInstallSelection(s installSelection) bool {
+	return s.Version == "1.0.1" && (s.ID == "thingspanel.dingtalk" || s.ID == "thingspanel.aliyunsms")
+}
+
+func installerSocket(selection installSelection) string {
+	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
+	if socket != "" && selection.ID == "thingspanel.aliyunsms" {
+		return filepath.Join(filepath.Dir(socket), "aliyunsms.sock")
+	}
+	return socket
+}
+
 func activateLocalPlugin(ctx context.Context, selection installSelection) (contract.PluginRegistration, error) {
 	return callInstaller(ctx, selection, "/install")
 }
 func callInstaller(ctx context.Context, selection installSelection, action string) (contract.PluginRegistration, error) {
 	var empty contract.PluginRegistration
-	socket := os.Getenv("NOTIFICATION_INSTALL_SOCKET")
+	socket := installerSocket(selection)
 	if socket == "" {
 		return empty, ErrManagementUnavailable
 	}
@@ -73,7 +86,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 	key := r.Header.Get("Idempotency-Key")
 	sum := sha256.Sum256(append([]byte("install-v1:"), raw...))
 	digest := hex.EncodeToString(sum[:])
-	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || selection.ID != "thingspanel.dingtalk" || selection.Version != "1.0.1" || !validManagementRequest(key, digest) {
+	if err != nil || contract.DecodeStrictJSON(raw, &selection) != nil || !validInstallSelection(selection) || !validManagementRequest(key, digest) {
 		writeManagementError(w, r, 400, ErrManagementInvalid)
 		return
 	}

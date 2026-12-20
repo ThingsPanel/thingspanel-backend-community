@@ -57,3 +57,9 @@ test additionally runs a real PostgreSQL store and a separately built UniPush
 process; the directory and cloud remain fixtures. These checks do not send real
 DingTalk, Aliyun, SMTP, webhook or phone notifications. Alibaba trusted receipt
 delivery remains unverified and is not advertised by the manifest.
+
+### Aliyun SMS online installation
+
+Run a separate installer process with `TP_INSTALL_PLUGIN=aliyunsms`, a dedicated state volume, SMS publisher public key and TLS identity. Its socket is `aliyunsms.sock` in the shared IPC directory. An unset profile still selects DingTalk. The same profile must be set when packing SMS builds. Only the fixed 1.0.1 URL under https://r.thingspanel.cn/downloads/notification/aliyunsms/1.0.1/ is used. Verify the raw public key against SHA-256 `73f2af48a7053026a1f2635300d0b7187e1cb1e23fd48061ef465633c9bf2404`.
+
+The existing adapter implements the domestic API directly. [Notify](https://github.com/nikoksr/notify/blob/main/LICENSE) (MIT) would duplicate channel routing. The [official Go SDK](https://github.com/alibabacloud-go/dysmsapi-20170525) (Apache-2.0) provides typed API calls, but replacing the tested transport requires revalidating retry, redirect and timeout behavior. Neither library is bundled. Use approved template IDs and a single mainland phone number. Acceptance does not confirm delivery.

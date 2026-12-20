@@ -41,7 +41,7 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk]}
+                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
                 pluginVersion: {type: string, enum: ['1.0.1']}
       responses:
         '200':
@@ -84,7 +84,7 @@ paths:
               additionalProperties: false
               required: [pluginId, pluginVersion]
               properties:
-                pluginId: {type: string, enum: [thingspanel.dingtalk]}
+                pluginId: {type: string, enum: [thingspanel.dingtalk, thingspanel.aliyunsms]}
                 pluginVersion: {type: string, enum: ['1.0.1']}
       responses:
         '200':

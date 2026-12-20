@@ -23,7 +23,7 @@ func TestCatalogValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	release := Release{ding, runtime.GOOS, runtime.GOARCH, checksum(binary)}
+	release := Release{selectedRelease, runtime.GOOS, runtime.GOARCH, checksum(binary)}
 	sign := func() {
 		meta, _ := json.Marshal(release)
 		put("release.json", meta)
@@ -78,7 +78,7 @@ func TestUninstallRelease(t *testing.T) {
 	m.cmd = child
 	defer m.stop()
 	marker := filepath.Join(m.state, "installed")
-	cache := filepath.Join(m.state, "signed-"+ding.Version)
+	cache := filepath.Join(m.state, "signed-"+selectedRelease.Version)
 	if err := os.WriteFile(marker, []byte("test"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestUninstallRelease(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal(err)
 	}
-	if post(ding) != 204 || post(ding) != 204 {
+	if post(selectedRelease) != 204 || post(selectedRelease) != 204 {
 		t.Fatal("uninstall is not retry safe")
 	}
 	for _, p := range []string{marker, cache, filepath.Join(m.state, "service-token")} {
@@ -114,5 +114,26 @@ func TestUninstallRelease(t *testing.T) {
 	}
 	if err := m.ensureToken(); err != nil || first == m.token {
 		t.Fatal("credential not rotated")
+	}
+}
+
+func TestRejectOtherPluginOnSameVersion(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manager{catalog: t.TempDir(), pub: pub}
+	binary := []byte("fixture")
+	meta, err := json.Marshal(Release{Selection{"thingspanel.aliyunsms", "1.0.1"}, runtime.GOOS, runtime.GOARCH, checksum(binary)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"release.json": meta, "release.sig": ed25519.Sign(priv, meta), "dingtalk": binary} {
+		if err := os.WriteFile(filepath.Join(m.catalog, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.verified(); err == nil {
+		t.Fatal("accepted SMS package in DingTalk installer")
 	}
 }
