@@ -17,3 +17,5 @@ Controlled egress added on gateway port 5444 (do not publish). Plugins receive H
 Run `cmd/gateway/docker-test.sh` for disposable container startup, restriction, restart and manifest rejection tests. Unit tests: `go test -race ./cmd/gateway`.
 
 Manager refreshes the signed catalog every 30 seconds and on GET /catalog. Known revoked/corrupt installs are removed from routing before containers are removed. Ordinary unlisting preserves installed cached metadata with disabled:true. Manager reconnects itself and the gateway to each active plugin network after Compose recreation.
+
+Validation in disposable Docker 29.8.2 environment: `docker-test.sh` passed TestDockerLifecycle in 109.24 seconds, exercising unknown plugin startup from a dedicated executable volume, read-only/nonroot/nonprivileged runtime, signed-manifest digest mismatch rejection, Docker restart and resource cleanup. `go test -race ./cmd/gateway` passed. This does not yet prove the complete Core→signed catalog→manager install/uninstall or a real external provider delivery.
