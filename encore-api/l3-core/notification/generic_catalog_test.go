@@ -71,7 +71,7 @@ func TestGenericUpgradePreservesRegistration(t *testing.T) {
 
 func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
 	store, db := newMigratedTestStore(t)
-	unlock, err := store.lockGenericRelease(context.Background())
+	unlock, err := store.lockGenericRelease(context.Background(), "example.robot")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,12 @@ func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
 		unlock()
 		t.Fatal(err)
 	}
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(742190643)`)
+	var unrelated bool
+	if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('thingspanel.smtp',742190643))`).Scan(&unrelated); err != nil || !unrelated {
+		unlock()
+		t.Fatalf("unrelated plugin blocked: %v", err)
+	}
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('example.robot',742190643))`)
 	_ = tx.Rollback()
 	unlock()
 	if err == nil {
@@ -93,7 +98,7 @@ func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
+	if _, err = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock_shared(hashtextextended('example.robot',742190643))`); err != nil {
 		t.Fatal(err)
 	}
 }

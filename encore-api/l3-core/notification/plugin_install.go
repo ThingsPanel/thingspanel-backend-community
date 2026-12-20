@@ -118,7 +118,7 @@ func (h *ManagementHTTPHandler) installNotificationPlugin(w http.ResponseWriter,
 			writeManagementError(w, r, 503, ErrManagementUnavailable)
 			return
 		}
-		unlock, err := store.lockGenericRelease(ctx)
+		unlock, err := store.lockGenericRelease(ctx, selection.ID)
 		if err != nil {
 			writeManagementError(w, r, 503, ErrManagementUnavailable)
 			return
@@ -310,7 +310,7 @@ func (s *Store) genericReleasePending(ctx context.Context, id string) (bool, err
 
 // A database session lock spans external activation and the registration commit.
 // Submission and claim transactions take the shared side, across Core replicas.
-func (s *Store) lockGenericRelease(ctx context.Context) (func(), error) {
+func (s *Store) lockGenericRelease(ctx context.Context, pluginID string) (func(), error) {
 	db, err := s.database()
 	if err != nil {
 		return nil, err
@@ -319,12 +319,12 @@ func (s *Store) lockGenericRelease(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(742190643)`); err != nil {
+	if _, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1,742190643))`, pluginID); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	return func() {
-		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(742190643)`)
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1,742190643))`, pluginID)
 		_ = conn.Close()
 	}, nil
 }

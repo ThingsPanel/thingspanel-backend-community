@@ -15,6 +15,10 @@ import (
 )
 
 type genericCatalogUI struct {
+	Simulation struct {
+		ConfigField string          `json:"configField"`
+		Equals      json.RawMessage `json:"equals"`
+	} `json:"simulation"`
 	QueryReceipt    bool `json:"queryReceipt"`
 	ValidateBinding bool `json:"validateBinding"`
 	Recipient       struct {

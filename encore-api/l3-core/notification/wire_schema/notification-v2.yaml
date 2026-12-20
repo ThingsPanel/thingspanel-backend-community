@@ -1920,8 +1920,9 @@ components:
       allOf:
         - {$ref: '#/components/schemas/DeliverySummary'}
         - type: object
-          required: [notificationId, instanceId, configVersion, recipient, source, createdAt]
+          required: [notificationId, instanceId, configVersion, recipient, source, createdAt, simulated]
           properties:
+            simulated: {type: boolean, description: Immutable simulation marker captured from the signed capability and delivery config version}
             notificationId: {$ref: '#/components/schemas/NonEmptyString'}
             instanceId: {$ref: '#/components/schemas/NonEmptyString'}
             configVersion: {type: integer, minimum: 1}

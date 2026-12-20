@@ -273,6 +273,7 @@ type DeliverySummary struct {
 }
 
 type DeliveryView struct {
+	Simulated bool `json:"simulated"`
 	DeliverySummary
 	NotificationID string            `json:"notificationId"`
 	InstanceID     string            `json:"instanceId"`

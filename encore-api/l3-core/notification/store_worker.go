@@ -14,9 +14,9 @@ import (
 )
 
 type claimCandidate struct {
-	tenantID, deliveryID, instanceID string
-	configVersion                    int64
-	expiresAt                        time.Time
+	tenantID, deliveryID, instanceID, pluginID string
+	configVersion                              int64
+	expiresAt                                  time.Time
 }
 
 func (s *Store) ClaimDeliveries(ctx context.Context, limit int, leaseFor time.Duration) ([]DeliveryClaim, error) {
@@ -32,12 +32,9 @@ func (s *Store) ClaimDeliveries(ctx context.Context, limit int, leaseFor time.Du
 		return nil, classifyStoreError(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(742190643)`); err != nil {
-		return nil, err
-	}
 
 	now := s.now()
-	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.id,d.instance_id,d.config_version,d.expires_at FROM notification_deliveries d JOIN notification_instances i ON i.tenant_id=d.tenant_id AND i.id=d.instance_id JOIN notification_instance_configs c ON c.tenant_id=d.tenant_id AND c.instance_id=d.instance_id AND c.config_version=d.config_version JOIN notification_plugin_grants g ON g.tenant_id=d.tenant_id AND g.registration_id=c.plugin_registration_id AND g.enabled=TRUE JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id AND p.enabled=TRUE WHERE d.dispatch_status='queued' AND d.next_attempt_at<=$1 AND d.expires_at>$1 AND i.enabled=TRUE AND c.enabled=TRUE AND NOT EXISTS (SELECT 1 FROM notification_deliveries active WHERE active.tenant_id=d.tenant_id AND active.instance_id=d.instance_id AND active.dispatch_status='sending') ORDER BY d.next_attempt_at,d.created_at,d.id FOR UPDATE OF d,i SKIP LOCKED LIMIT $2`, now, limit)
+	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.id,d.instance_id,d.config_version,d.expires_at,p.plugin_id FROM notification_deliveries d JOIN notification_instances i ON i.tenant_id=d.tenant_id AND i.id=d.instance_id JOIN notification_instance_configs c ON c.tenant_id=d.tenant_id AND c.instance_id=d.instance_id AND c.config_version=d.config_version JOIN notification_plugin_grants g ON g.tenant_id=d.tenant_id AND g.registration_id=c.plugin_registration_id AND g.enabled=TRUE JOIN notification_plugin_registrations p ON p.id=c.plugin_registration_id AND p.enabled=TRUE WHERE d.dispatch_status='queued' AND d.next_attempt_at<=$1 AND d.expires_at>$1 AND i.enabled=TRUE AND c.enabled=TRUE AND NOT EXISTS (SELECT 1 FROM notification_deliveries active WHERE active.tenant_id=d.tenant_id AND active.instance_id=d.instance_id AND active.dispatch_status='sending') ORDER BY d.next_attempt_at,d.created_at,d.id FOR UPDATE OF d,i SKIP LOCKED LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, classifyStoreError(err)
 	}
@@ -45,7 +42,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, limit int, leaseFor time.Du
 	seen := map[string]bool{}
 	for rows.Next() {
 		var c claimCandidate
-		if err := rows.Scan(&c.tenantID, &c.deliveryID, &c.instanceID, &c.configVersion, &c.expiresAt); err != nil {
+		if err := rows.Scan(&c.tenantID, &c.deliveryID, &c.instanceID, &c.configVersion, &c.expiresAt, &c.pluginID); err != nil {
 			rows.Close()
 			return nil, classifyStoreError(err)
 		}
@@ -63,6 +60,13 @@ func (s *Store) ClaimDeliveries(ctx context.Context, limit int, leaseFor time.Du
 	rows.Close()
 	claims := make([]DeliveryClaim, 0, len(candidates))
 	for _, candidate := range candidates {
+		var acquired bool
+		if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,742190643))`, candidate.pluginID).Scan(&acquired); err != nil {
+			return nil, err
+		}
+		if !acquired {
+			continue
+		}
 		claim, err := s.claimOneTx(ctx, tx, candidate, now, leaseFor)
 		if err != nil {
 			return nil, err
