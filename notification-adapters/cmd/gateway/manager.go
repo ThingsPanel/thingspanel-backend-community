@@ -115,6 +115,10 @@ func (m *manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	old, exists := m.routes[s.ID]
 	if r.URL.Path == "/uninstall" {
+		if exists && old.Version != s.Version {
+			http.Error(w, "installed version changed", 409)
+			return
+		}
 		if exists {
 			delete(m.routes, s.ID)
 			if e := saveRoutes(filepath.Join(m.state, "routes.json"), m.routes); e != nil {
