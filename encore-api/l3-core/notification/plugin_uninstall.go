@@ -111,6 +111,9 @@ func validInstalledOrigin(selection installSelection, origin string) bool {
 	if !validRemoval(selection) {
 		return false
 	}
+	if selection.ID == "thingspanel.wecom" {
+		return origin == "https://notification-wecom:5443" || (os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" && origin == "http://127.0.0.1:45911")
+	}
 	if selection.ID == "thingspanel.aliyunvoice" {
 		return origin == "https://notification-aliyunvoice:5443" || (os.Getenv("TP_INSTALL_TEST_LOOPBACK") == "1" && origin == "http://127.0.0.1:45900")
 	}

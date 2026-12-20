@@ -61,6 +61,13 @@ var loopback = "127.0.0.1:45878"
 func main() {
 	switch os.Getenv("TP_INSTALL_PLUGIN") {
 	case "", "dingtalk":
+	case "wecom":
+		executable = "wecom"
+		selectedRelease = Selection{"thingspanel.wecom", "1.0.0"}
+		socketName = "wecom.sock"
+		listen = "127.0.0.1:5006"
+		loopback = "127.0.0.1:45911"
+		baseURL = "https://r.thingspanel.cn/downloads/notification/wecom/1.0.0/"
 	case "aliyunvoice":
 		executable = "aliyunvoice"
 		selectedRelease = Selection{"thingspanel.aliyunvoice", "1.0.0"}

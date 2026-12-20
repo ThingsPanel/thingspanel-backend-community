@@ -34,3 +34,17 @@ func TestVoiceInstallerIsolation(t *testing.T) {
 		t.Fatal("unpublished voice release allowed")
 	}
 }
+
+func TestWeComInstallerIsolation(t *testing.T) {
+	t.Setenv("NOTIFICATION_INSTALL_SOCKET", "/isolated/dingtalk.sock")
+	wecom := installSelection{"thingspanel.wecom", "1.0.0"}
+	if !validInstallSelection(wecom) || !validRemoval(wecom) || installerSocket(wecom) != "/isolated/wecom.sock" {
+		t.Fatal("wecom release unavailable")
+	}
+	if !validInstalledOrigin(wecom, "https://notification-wecom:5443") || validInstalledOrigin(wecom, "https://notification-aliyunsms:5443") {
+		t.Fatal("wecom origin isolation failed")
+	}
+	if validInstallSelection(installSelection{"thingspanel.wecom", "1.0.1"}) {
+		t.Fatal("unpublished wecom release allowed")
+	}
+}
