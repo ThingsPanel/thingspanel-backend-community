@@ -204,6 +204,7 @@ func RouterInit() *gin.Engine {
 		v1.POST("/applications/node-red/upgrade", nodered.Entry)
 		v1.POST("/applications/node-red/uninstall", nodered.Entry)
 		v1.POST("/applications/node-red/session", nodered.Entry)
+		v1.GET("/applications/node-red/notification-policies", nodered.Policies)
 		v1.POST("/applications/node-red/notifications", nodered.Notify)
 		v1.GET("/automation/runtime", func(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")

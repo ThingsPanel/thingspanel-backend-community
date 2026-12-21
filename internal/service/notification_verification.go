@@ -30,19 +30,11 @@ func newVerificationSender() (verificationSender, error) {
 		token == os.Getenv("NOTIFICATION_MEMBER_READER_TOKEN") {
 		return nil, errVerificationDelivery
 	}
-	roots, err := loadNotificationRoots(os.Getenv("NOTIFICATION_ENCORE_CA_FILE"))
+	client, err := notificationHTTPClient()
 	if err != nil {
-		return nil, errVerificationDelivery
+		return nil, err
 	}
 	origin.Path = "/internal/notification/verification-email"
-	client := &http.Client{
-		Timeout: 18 * time.Second,
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	return func(ctx context.Context, email, code string, register bool, expiresAt time.Time) error {
 		purpose := "reset_password"
 		if register {
@@ -97,4 +89,21 @@ func validVerificationDeployment(value string) bool {
 		}
 	}
 	return true
+}
+
+func notificationHTTPClient() (*http.Client, error) {
+	roots, err := loadNotificationRoots(os.Getenv("NOTIFICATION_ENCORE_CA_FILE"))
+	if err != nil {
+		return nil, errVerificationDelivery
+	}
+
+	client := &http.Client{
+		Timeout: 18 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return client, nil
 }

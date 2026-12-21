@@ -36,3 +36,22 @@ func TestNodeRedNotificationScope(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeRedPolicyRestrictions(t *testing.T) {
+	t.Setenv("TP_NODE_RED_MANAGED", "true")
+	t.Setenv("TP_API_KEY_FILE", "/run/instance.key")
+	t.Setenv("TP_NODE_RED_NOTIFY_KEY_SHA256", "")
+	t.Setenv("TP_NODE_RED_NOTIFY_GROUPS", "")
+	if !allowedPolicy("a") {
+		t.Fatal("managed instance needs no manual group")
+	}
+	t.Setenv("TP_NODE_RED_NOTIFY_GROUPS", "a, b")
+	if !allowedPolicy("b") || allowedPolicy("c") {
+		t.Fatal("explicit scope must still apply")
+	}
+	t.Setenv("TP_NODE_RED_NOTIFY_GROUPS", "")
+	t.Setenv("TP_NODE_RED_MANAGED", "false")
+	if allowedPolicy("a") {
+		t.Fatal("external instance must not inherit managed grants")
+	}
+}
