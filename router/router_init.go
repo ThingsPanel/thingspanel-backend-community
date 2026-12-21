@@ -69,6 +69,7 @@ func RouterInit() *gin.Engine {
 	router.Use(middleware.Cors())
 	// Credential routes precede full-body operation logging and ordinary JWT auth.
 	api.RegisterBrokerAIToolRoutes(router)
+	api.RegisterMCPRoutes(router)
 	api.RegisterMarketInstallProviderRoutes(router)
 	api.RegisterDictionaryAuthorizationRoutes(router)
 	router.Use(api.BrokerCommandPlanBodyLimits())

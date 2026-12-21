@@ -155,3 +155,4 @@
 | --- | --- | --- | --- | --- |
 | `.claude/worktrees/wp-t0-test-cleanup` | `wp/t0-test-cleanup` | T0 后端旧测试清理 | Codex | 审查后确认清理 |
 | `../thingspanel-frontend-community/.claude/worktrees/wp-device-first-credential-master` | `wp/t0-test-cleanup` | T0 前端重复回归清理，复用现有工作树 | Codex | 审查后确认清理 |
+- 2026-12-21 MCP resource center | wp/mcp-resource | .claude/worktrees/mcp-resource | Codex | develop 起分支后对齐正式 main
