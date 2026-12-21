@@ -26,3 +26,27 @@ func TestNotificationBlockedIsNotHandedOff(t *testing.T) {
 		t.Fatalf("blocked outcome: %+v %v", got, err)
 	}
 }
+
+func TestNotificationReceiptMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		status, code int
+		intake, body string
+	}{
+		{202, 200, "ready", `{"code":200,"data":{"accepted":true,"notificationId":"n1","deliveryIds":["d1"],"intakeStatus":"ready"}}`},
+		{409, 0, "", "conflict"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if serveLeaseFixture(t, w, r, "deployment-a") {
+				return
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		}))
+		owner := NewHTTPNotificationOwner(Config{NotificationURL: srv.URL, DeploymentID: "deployment-a", NotificationServiceIdentity: fixtureIdentity})
+		got, err := owner.Submit(context.Background(), NotificationRequest{TenantID: "tenant-a", PolicyID: "policy", SourceEventID: "event", ActionID: "notify", IdempotencyKey: "key"})
+		srv.Close()
+		if err != nil || got.HTTPStatus != tc.status || got.ResponseCode != tc.code || got.IntakeStatus != tc.intake {
+			t.Fatalf("lost receipt metadata: %+v %v", got, err)
+		}
+	}
+}

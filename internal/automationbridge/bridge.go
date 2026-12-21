@@ -156,6 +156,11 @@ type Client struct {
 	http                   *http.Client
 }
 
+var bridgeHTTP = &http.Client{
+	Timeout:       5 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 func NewClient() (*Client, error) {
 	c, err := ReadConfig()
 	if err != nil {
@@ -164,26 +169,30 @@ func NewClient() (*Client, error) {
 	if err := validateNative(c); err != nil {
 		return nil, err
 	}
-	return &Client{url: c.BaseURL, token: c.Token, deployment: c.Deployment, http: &http.Client{Timeout: 5 * time.Second}}, nil
+	return &Client{url: c.BaseURL, token: c.Token, deployment: c.Deployment, http: bridgeHTTP}, nil
 }
 
-func (c *Client) Deliver(ctx context.Context, event Uplink) error {
-	if event.TenantID == "" {
-		return errors.New("missing trusted tenant")
+func (c *Client) post(ctx context.Context, path, tenant string, payload any) (*http.Response, error) {
+	if tenant == "" {
+		return nil, errors.New("missing trusted tenant")
 	}
-	body, err := json.Marshal(event)
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/internal/automation/uplink", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set(TenantHeader, event.TenantID)
+	req.Header.Set(TenantHeader, tenant)
 	req.Header.Set(DeploymentHeader, c.deployment)
-	resp, err := c.http.Do(req)
+	return c.http.Do(req)
+}
+
+func (c *Client) Deliver(ctx context.Context, event Uplink) error {
+	resp, err := c.post(ctx, "/internal/automation/uplink", event.TenantID, event)
 	if err != nil {
 		return err
 	}
