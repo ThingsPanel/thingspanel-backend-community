@@ -152,6 +152,15 @@ func deliverBatch(ctx context.Context, connectionID string, items []claimedDeliv
 		}
 		return
 	}
+	// Return unsent leases before Open. They never consumed a delivery attempt.
+	if desc != nil {
+		if limit := desc.Capabilities.MaxBatchEvents; limit > 0 && len(active) > limit {
+			for _, it := range active[limit:] {
+				requeueWithoutAttempt(ctx, it, "batch_limit")
+			}
+			active = active[:limit]
+		}
+	}
 	secrets, err := loadSecrets(ctx, active[0].TenantID, connectionID)
 	if err != nil {
 		for _, it := range active {
@@ -192,9 +201,6 @@ func deliverBatch(ctx context.Context, connectionID string, items []claimedDeliv
 			Data:           dc.Data,
 			Serialization:  dc.Serialization,
 		})
-	}
-	if desc != nil && desc.Capabilities.MaxBatchEvents > 0 && len(writeItems) > desc.Capabilities.MaxBatchEvents {
-		writeItems = writeItems[:desc.Capabilities.MaxBatchEvents]
 	}
 	attempt := active[0].Attempts
 	started := time.Now()

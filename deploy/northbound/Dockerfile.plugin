@@ -1,12 +1,4 @@
-# 北向出口插件的通用镜像。
-#
-# 两个插件（HTTP / MQTT）用同一个 Dockerfile，靠构建参数 PLUGIN 选目录。这样做
-# 是为了让「两个插件长得一样」这件事在构建层面也是真的：如果哪天只给其中一个加了
-# 依赖，这里会立刻暴露。
-#
-# 构建上下文必须是仓库根目录，因为 northbound-http 用 replace 指向了同仓库的
-# northbound-sdk-go：
-#
+# 北向出口插件共用镜像，构建上下文为仓库根目录。
 #   docker build -f deploy/northbound/Dockerfile.plugin \
 #     --build-arg PLUGIN=northbound-http \
 #     -t tp/northbound-sink-http:dev .
@@ -19,7 +11,7 @@ FROM golang:${GO_VERSION}-alpine AS build
 ARG PLUGIN=northbound-http
 WORKDIR /src
 
-# 先把两个模块整体拷进来。COPY 的粒度故意粗：Go 的模块解析会顺着 replace 走
+# 复制插件和相邻的 SDK。COPY 的粒度故意粗：Go 的模块解析会顺着 replace 走
 # 到 ../northbound-sdk-go，少拷一个目录就是编译失败，不是缓存问题。
 COPY plugins/ ./plugins/
 
@@ -32,5 +24,5 @@ FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/plugin /plugin
 # 非 root 运行：插件只监听高位端口，不需要任何特权。
 USER 65532:65532
-EXPOSE 18081 18082
+EXPOSE 18081 18082 18083 18084 18085
 ENTRYPOINT ["/plugin"]

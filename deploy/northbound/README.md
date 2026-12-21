@@ -5,8 +5,8 @@
 
 ```
 deploy/northbound/
-├── compose.yaml                 三个服务的编排（核心 + HTTP 插件 + MQTT 插件）
-├── Dockerfile.plugin            两个插件共用的镜像定义（靠 PLUGIN 参数选目录）
+├── compose.yaml                 核心与 HTTP、MQTT、OneNET、阿里云 IoT、电信 AEP 五个插件
+├── Dockerfile.plugin            五个插件共用的镜像定义（靠 PLUGIN 参数选目录）
 ├── northbound.env.example       环境变量模板，每项都注明对应哪条配置
 ├── migrate.sh                   社区库迁移 + 验证（重复执行安全）
 └── README.md                    本文件
@@ -66,3 +66,12 @@ encore build docker <registry>/northbound-core:<tag> --arch amd64 --config <infr
 - ✘ Encore 核心镜像：`encore build docker` 本机跑了 17 分钟未完成，已中止。
 
 完整的能力边界见 `docs/northbound/DEPLOYMENT.md` §8。
+
+
+## 云端属性上报
+
+Compose 会注册 OneNET（18083）、阿里云 IoT（18084）和电信 AEP（18085）。已有独立部署只有同时配置 NB_<名称>_PLUGIN_ENDPOINT 和 NB_<名称>_PLUGIN_TOKEN 才会注册，名称分别为 ONENET、ALIYUN_IOT、CTWING。显式 NB_CONNECTORS 列表仍优先，须保留其他已安装项目。不要将令牌提交到仓库。
+
+社区后端先运行本目录迁移，确认北向核心及其独立数据库已就绪。设置 northbound.encore_base_url 为核心地址，northbound.service_token 与核心 NB_SERVICE_TOKEN 一致，然后开启 northbound.enabled。未开启时设备写入不会登记转发。通过认证后检查 /api/v1/northbound/connectors，确认对应插件 ready。
+
+每条连接绑定一台专用云设备。只选择一台源设备的遥测或属性，按目标模型映射字段。详见 [OneNET](../../plugins/northbound-onenet/README.md)、[阿里云 IoT](../../plugins/northbound-aliyun-iot/README.md)、[电信 AEP](../../plugins/northbound-ctwing/README.md)。阿里云及 AEP 的 MQTT 确认不保证物模型已入库。请核对实际云端属性记录。
