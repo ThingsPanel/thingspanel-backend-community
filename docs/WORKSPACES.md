@@ -156,3 +156,7 @@
 | `.claude/worktrees/wp-t0-test-cleanup` | `wp/t0-test-cleanup` | T0 后端旧测试清理 | Codex | 审查后确认清理 |
 | `../thingspanel-frontend-community/.claude/worktrees/wp-device-first-credential-master` | `wp/t0-test-cleanup` | T0 前端重复回归清理，复用现有工作树 | Codex | 审查后确认清理 |
 - 2026-12-21 MCP resource center | wp/mcp-resource | .claude/worktrees/mcp-resource | Codex | develop 起分支后对齐正式 main
+
+## 2026-12-21 · Node-RED 社区主分支整合
+
+后端、前端分别使用各自的 .claude/worktrees/wp-T7-nr-main，分支 wp/T7-nr-main。Codex 负责，合并后保留，清理前确认。
