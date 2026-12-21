@@ -21,9 +21,14 @@ type OpenAPIKey struct{}
 
 // CreateOpenAPIKey 创建OpenAPI密钥
 func (o *OpenAPIKey) CreateOpenAPIKey(req *model.CreateOpenAPIKeyReq, claims *utils.UserClaims) error {
+	_, err := o.issue(req, claims)
+	return err
+}
+
+func (o *OpenAPIKey) issue(req *model.CreateOpenAPIKeyReq, claims *utils.UserClaims) (*model.OpenAPIKey, error) {
 	// 校验用户权限
 	if claims.Authority != "SYS_ADMIN" && claims.Authority != "TENANT_ADMIN" {
-		return errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
+		return nil, errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
 			"required_role": "SYS_ADMIN or TENANT_ADMIN",
 			"current_role":  claims.Authority,
 		})
@@ -31,7 +36,7 @@ func (o *OpenAPIKey) CreateOpenAPIKey(req *model.CreateOpenAPIKeyReq, claims *ut
 
 	// 租户管理员只能创建自己租户的密钥
 	if claims.Authority != "SYS_ADMIN" && claims.TenantID != req.TenantID {
-		return errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
+		return nil, errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
 			"required_tenant": req.TenantID,
 			"current_tenant":  claims.TenantID,
 		})
@@ -41,7 +46,7 @@ func (o *OpenAPIKey) CreateOpenAPIKey(req *model.CreateOpenAPIKeyReq, claims *ut
 	apikey, err := utils.GenerateAPIKey()
 	if err != nil {
 		logrus.Errorf("生成AppSecret失败: %v", err)
-		return errcode.New(errcode.CodeSystemError)
+		return nil, errcode.New(errcode.CodeSystemError)
 	}
 
 	status := int16(1) // 默认启用
@@ -61,10 +66,10 @@ func (o *OpenAPIKey) CreateOpenAPIKey(req *model.CreateOpenAPIKeyReq, claims *ut
 
 	if err := dal.CreateOpenAPIKey(key); err != nil {
 		logrus.Error("创建OpenAPI密钥失败")
-		return errcode.New(errcode.CodeDBError)
+		return nil, errcode.New(errcode.CodeDBError)
 	}
 
-	return nil
+	return key, nil
 }
 
 // GetOpenAPIKeyList 获取OpenAPI密钥列表

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"project/internal/service"
 	"project/pkg/utils"
 )
 
@@ -38,6 +39,10 @@ func issue(key []byte, instance, subject string) (string, error) {
 	return body + "." + enc.EncodeToString(mac.Sum(nil)), nil
 }
 
+func instanceID(tenant string) string {
+	return fmt.Sprintf("tp-nr-%x", sha256.Sum256([]byte(tenant)))[:22]
+}
+
 func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 	fail := func(status int) { c.JSON(status, gin.H{"code": status, "message": http.StatusText(status)}) }
 	ok := func(data any) { c.JSON(200, gin.H{"code": 200, "message": "success", "data": data}) }
@@ -47,7 +52,7 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 		fail(503)
 		return
 	}
-	instance := fmt.Sprintf("tp-nr-%x", sha256.Sum256([]byte(user.TenantID)))[:22]
+	instance := instanceID(user.TenantID)
 	if !instanceLock.TryLock() {
 		fail(409)
 		return
@@ -73,6 +78,7 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 				fail(503)
 				return
 			}
+			service.RefreshNodeRedPolicies(c.Request.Context(), user.TenantID, c.GetHeader("x-token"))
 			ticket, e := issue([]byte(key), instance, user.ID)
 			if e != nil {
 				fail(503)
@@ -126,6 +132,12 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 		}
 	}
 	if op != "" {
+		if op == "install" || op == "upgrade" || op == "enable" {
+			if err := service.EnsureNodeRedKey(c.Request.Context(), user); err != nil {
+				fail(503)
+				return
+			}
+		}
 		expected := map[string]string{"install": "enabled", "enable": "enabled", "disable": "disabled", "upgrade": state, "uninstall": "uninstalled"}[op]
 		current, err = agentOperation(c.Request.Context(), instance, op)
 		if err != nil || current.State != expected {
