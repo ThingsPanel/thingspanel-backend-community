@@ -33,8 +33,8 @@ func (h *NotificationHTTPHandler) ServeNotificationGroupRoutes(w http.ResponseWr
 		writeGroupDomainError(w, http.StatusServiceUnavailable, "notification_unavailable", nil)
 		return true
 	}
-	if path == "/api/v2/notification-groups/preview" && r.Method == http.MethodPost {
-		h.previewBindings(w, r, principal)
+	if r.Method == http.MethodPost && (path == "/api/v2/notification-groups/preview" || path == activatePath || path == testBindingsPath) {
+		h.handleBindings(w, r, principal, path)
 		return true
 	}
 	serveNotificationGroupRoutes(w, r, principal, h.Store)

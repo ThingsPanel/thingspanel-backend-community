@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"encore.app/l3-core/notification/contract"
@@ -47,7 +48,7 @@ func readPolicies(ctx context.Context, db groupRevisionReader, tenant, id string
         WITH latest AS (
             SELECT DISTINCT ON (group_id) group_id,version,group_revision,published,event_type
             FROM notification_policy_publications
-            WHERE tenant_id=$1 AND ($2='' OR group_id=$2) AND ($3::bigint=0 OR version=$3)
+            WHERE tenant_id=$1 AND (($2='' AND group_id NOT LIKE $4) OR group_id=$2) AND ($3::bigint=0 OR version=$3)
             ORDER BY group_id,version DESC
         ), choice AS (
             SELECT version,group_id FROM notification_policy_defaults WHERE tenant_id=$1 ORDER BY version DESC LIMIT 1
@@ -58,7 +59,7 @@ func readPolicies(ctx context.Context, db groupRevisionReader, tenant, id string
         FROM (SELECT 1) seed LEFT JOIN choice d ON true LEFT JOIN latest l ON true
         LEFT JOIN notification_group_revisions g ON g.tenant_id=$1 AND g.group_id=l.group_id AND g.revision=l.group_revision
         LEFT JOIN notification_policy_ready_revisions r ON r.tenant_id=$1 AND r.group_id=l.group_id AND r.group_revision=l.group_revision
-        ORDER BY g.name,l.group_id`, tenant, id, version)
+        ORDER BY g.name,l.group_id`, tenant, id, version, rulePolicyPrefix+"%")
 	if err != nil {
 		return d, target, classifyStoreError(err)
 	}
@@ -98,6 +99,9 @@ func readPolicies(ctx context.Context, db groupRevisionReader, tenant, id string
 // Serialize changes per tenant, including the very first publication and a
 // concurrent default selection. Failed changes roll back their idempotency key.
 func (s *Store) changePolicy(ctx context.Context, tenant, key, digest string, change publicationChange, choice *defaultChange) (any, error) {
+	if strings.HasPrefix(change.ID, rulePolicyPrefix) || (choice != nil && strings.HasPrefix(choice.ID, rulePolicyPrefix)) {
+		return nil, coreFailure(409, "immutable_rule_policy")
+	}
 	db, err := s.database()
 	if err != nil {
 		return nil, err

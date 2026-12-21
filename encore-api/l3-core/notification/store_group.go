@@ -4,13 +4,26 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"encore.app/l3-core/notification/contract"
 	"github.com/google/uuid"
 )
 
 func (s *Store) CreateGroup(ctx context.Context, tenantID, idempotencyKey, requestDigest string, request contract.GroupCreate) (contract.GroupView, error) {
-	if !validIdempotencyInput(tenantID, "group.create", idempotencyKey, requestDigest) || request.Name == "" {
+	return s.createGroup(ctx, tenantID, idempotencyKey, requestDigest, request, "", false)
+}
+
+// Immutable snapshots can be shared by identical rule definitions. Editing a rule
+// replaces its reference and never mutates the version used by an in-flight event.
+const rulePolicyPrefix = "rule-"
+
+func (s *Store) createGroup(ctx context.Context, tenantID, idempotencyKey, requestDigest string, request contract.GroupCreate, purpose string, private bool) (contract.GroupView, error) {
+	op := "group.create"
+	if purpose != "" {
+		op = "group.activate"
+	}
+	if !validIdempotencyInput(tenantID, op, idempotencyKey, requestDigest) || request.Name == "" {
 		return contract.GroupView{}, storeErr(StoreErrorInvalid)
 	}
 	db, err := s.database()
@@ -23,12 +36,28 @@ func (s *Store) CreateGroup(ctx context.Context, tenantID, idempotencyKey, reque
 	}
 	defer tx.Rollback()
 	groupID := uuid.NewString()
-	if _, replay, err := beginIdempotencyTx(ctx, tx, tenantID, "group.create", idempotencyKey, requestDigest, "group", groupID, 1); err != nil {
+	reused := false
+	if private {
+		groupID = rulePolicyPrefix + groupID
+		// The configuration key deduplicates unchanged snapshots across edit sessions.
+		existing, found, e := beginIdempotencyTx(ctx, tx, tenantID, "rule.snapshot", requestDigest, requestDigest, "group", groupID, 1)
+		if e != nil {
+			return contract.GroupView{}, e
+		}
+		if found {
+			groupID = existing.ResourceID
+			reused = true
+		}
+	}
+	// The caller key still guards retries with a different payload.
+	rec, replay, err := beginIdempotencyTx(ctx, tx, tenantID, op, idempotencyKey, requestDigest, "group", groupID, 1)
+	if err != nil {
 		return contract.GroupView{}, err
-	} else if replay {
-		var replayID string
-		if err := tx.QueryRowContext(ctx, `SELECT resource_id FROM notification_idempotency WHERE tenant_id=$1 AND operation='group.create' AND idempotency_key=$2`, tenantID, idempotencyKey).Scan(&replayID); err != nil {
-			return contract.GroupView{}, classifyStoreError(err)
+	}
+	if replay || reused {
+		replayID := groupID
+		if replay {
+			replayID = rec.ResourceID
 		}
 		if err := tx.Commit(); err != nil {
 			return contract.GroupView{}, classifyStoreError(err)
@@ -44,6 +73,18 @@ func (s *Store) CreateGroup(ctx context.Context, tenantID, idempotencyKey, reque
 	if err := s.insertGroupBindings(ctx, tx, tenantID, groupID, 1, request.Enabled, request.Bindings); err != nil {
 		return contract.GroupView{}, err
 	}
+	if purpose != "" {
+		actual, e := s.publicationPurpose(ctx, tx, tenantID, groupID, 1)
+		if e != nil {
+			return contract.GroupView{}, e
+		}
+		if actual != "" && actual != purpose {
+			return contract.GroupView{}, coreFailure(409, "event_type_mismatch")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_policy_publications(tenant_id,group_id,version,group_revision,published,event_type) VALUES($1,$2,1,1,true,$3)`, tenantID, groupID, purpose); err != nil {
+			return contract.GroupView{}, classifyStoreError(err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return contract.GroupView{}, classifyStoreError(err)
 	}
@@ -51,6 +92,9 @@ func (s *Store) CreateGroup(ctx context.Context, tenantID, idempotencyKey, reque
 }
 
 func (s *Store) UpdateGroup(ctx context.Context, tenantID, groupID, idempotencyKey, requestDigest string, request contract.GroupUpdate) (contract.GroupView, error) {
+	if strings.HasPrefix(groupID, rulePolicyPrefix) {
+		return contract.GroupView{}, coreFailure(409, "immutable_rule_policy")
+	}
 	if !validIdempotencyInput(tenantID, "group.update:"+groupID, idempotencyKey, requestDigest) || groupID == "" || request.ExpectedVersion < 1 || request.Name == "" {
 		return contract.GroupView{}, storeErr(StoreErrorInvalid)
 	}
@@ -140,7 +184,7 @@ func (s *Store) ListGroups(ctx context.Context, tenantID string) ([]contract.Gro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,current_revision FROM notification_groups WHERE tenant_id=$1 ORDER BY updated_at DESC,id`, tenantID)
+	rows, err := db.QueryContext(ctx, `SELECT id,current_revision FROM notification_groups WHERE tenant_id=$1 AND id NOT LIKE $2 ORDER BY updated_at DESC,id`, tenantID, rulePolicyPrefix+"%")
 	if err != nil {
 		return nil, classifyStoreError(err)
 	}

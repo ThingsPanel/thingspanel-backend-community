@@ -1217,6 +1217,39 @@ paths:
           description: Tenant-scoped result
         default:
           $ref: '#/components/responses/DomainError'
+  /api/v2/notification-groups/activate:
+    post:
+      operationId: activateNotificationBindings
+      tags: [Groups]
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:manage
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RuleActivation'}
+      responses:
+        '200': {$ref: '#/components/responses/GroupCreated'}
+        default: {$ref: '#/components/responses/DomainError'}
+  /api/v2/notification-groups/test:
+    post:
+      operationId: testNotificationBindings
+      tags: [Groups]
+      x-required-role: TENANT_ADMIN
+      x-required-permission: notification:send_test
+      description: Requires both notification management and test send scopes. Explicitly queues test deliveries.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BindingTest'}
+      responses:
+        '202': {description: Accepted for delivery.}
+        default: {$ref: '#/components/responses/DomainError'}
   /api/v2/notification-groups/preview:
     post:
       operationId: previewNotificationBindings
@@ -1889,6 +1922,23 @@ components:
           required: [channel]
           properties:
             channel: {type: string, enum: [email, sms, voice]}
+    RuleActivation:
+      type: object
+      additionalProperties: false
+      required: [name, shared, preview]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 256}
+        shared: {type: boolean, description: 'Only shared policies appear in the policy directory. Rule snapshots are immutable.'}
+        preview: {$ref: '#/components/schemas/BindingPreview'}
+    BindingTest:
+      type: object
+      additionalProperties: false
+      required: [expiresAt, targets, groupVersions, preview]
+      properties:
+        expiresAt: {type: string, format: date-time}
+        targets: {type: array, items: {type: string}}
+        groupVersions: {type: object, additionalProperties: {type: integer}}
+        preview: {$ref: '#/components/schemas/BindingPreview'}
     BindingPreview:
       type: object
       additionalProperties: false
