@@ -1,0 +1,31 @@
+services:
+  frontend:
+    ports: !override ["127.0.0.1:16480:8080","127.0.0.1:16481:19090","127.0.0.1:16482:1502"]
+  backend:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  postgres:
+    ports: !reset []
+  broker-owner:
+    ports: !reset []
+  thingsvis-server:
+    ports: !reset []
+  thingsvis-studio:
+    ports: !reset []
+  notification-wecom:
+    extra_hosts: {qyapi.weixin.qq.com: 127.0.0.1}
+  notification-manager:
+    environment:
+      TP_CATALOG_URL: /catalog
+      TP_CATALOG_PUBLIC_KEY: /catalog/root.pub
+    volumes:
+      - ../browser-catalog:/catalog:ro
+  notification-aliyunvoice:
+    extra_hosts: {dyvmsapi.aliyuncs.com: 127.0.0.1}
+  notification-aliyunsms:
+    extra_hosts: {dysmsapi.aliyuncs.com: 127.0.0.1}
+networks:
+  thingspanel_network:
+    ipam:
+      config: [{subnet: 10.236.80.0/24}]

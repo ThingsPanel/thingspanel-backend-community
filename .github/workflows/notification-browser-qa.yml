@@ -1,0 +1,37 @@
+name: Isolated notification browser acceptance
+on:
+  push:
+    branches: [codex/notification-148-browser-qa]
+permissions:
+  contents: read
+jobs:
+  accept:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-installer
+          ref: d9e419fe7e7fcdbc07cf8561b20d4a6c4190db00
+          path: proposed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-installer
+          ref: v1.4.7
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: encore-api/go.mod
+      - name: Run browser and telemetry checks
+        run: bash tools/notification-browser/run.sh
