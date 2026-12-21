@@ -62,3 +62,14 @@ func TestMCPGateway(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPRoleBoundary(t *testing.T) {
+	for _, role := range []string{"SUPER_ADMIN", "TENANT_ADMIN", "VIEWER", ""} {
+		for _, suffix := range []string{"", "/install", "/uninstall", "/status"} {
+			want := role == "SUPER_ADMIN" || role == "TENANT_ADMIN" && suffix == ""
+			if mcpAllowed(role, "/api/v1/mcp"+suffix) != want {
+				t.Errorf("role %q path %q", role, suffix)
+			}
+		}
+	}
+}

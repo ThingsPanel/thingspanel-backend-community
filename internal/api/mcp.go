@@ -20,6 +20,10 @@ const mcpVersion = "0.2.0"
 
 var mcpClient = &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+func mcpAllowed(role, path string) bool {
+	return role == "SUPER_ADMIN" || (path == "/api/v1/mcp" && role == "TENANT_ADMIN")
+}
+
 func RegisterMCPRoutes(r *gin.Engine) {
 	g := r.Group("/api/v1/mcp", func(c *gin.Context) {
 		if c.Request.URL.Path == "/api/v1/mcp" {
@@ -41,7 +45,7 @@ func RegisterMCPRoutes(r *gin.Engine) {
 		}
 		user, err := dal.GetUsersById(claims.ID)
 		identity, ok := currentPlatformIdentity(claims, user)
-		if err != nil || !ok || (identity.Role != "SUPER_ADMIN" && (c.Request.URL.Path != "/api/v1/mcp" || identity.Role != "TENANT_ADMIN")) {
+		if err != nil || !ok || !mcpAllowed(identity.Role, c.Request.URL.Path) {
 			c.AbortWithStatus(403)
 			return
 		}
@@ -124,7 +128,9 @@ func mcpCall(c *gin.Context) {
 	req.Header.Set("Authorization", "Bearer "+c.GetHeader("x-token"))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("MCP-Protocol-Version", c.GetHeader("MCP-Protocol-Version"))
+	if protocol := c.GetHeader("MCP-Protocol-Version"); protocol != "" {
+		req.Header.Set("MCP-Protocol-Version", protocol)
+	}
 	res, err := mcpClient.Do(req)
 	if err != nil {
 		c.AbortWithStatus(502)
