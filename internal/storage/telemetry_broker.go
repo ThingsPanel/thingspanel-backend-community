@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+	"project/internal/algorithm"
 	"project/internal/brokerdelegate"
 	"project/internal/brokerledger"
 	"project/internal/brokerroute"
@@ -217,7 +218,7 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 				}
 				budgets[item.tenantID] = budget
 			}
-			if e := recordTrustedTelemetry(tx, item, budget); e != nil {
+			if e := w.recordTrustedTelemetry(tx, item, budget); e != nil {
 				return e
 			}
 		}
@@ -295,7 +296,7 @@ func validateTelemetryAncestry(tx *gorm.DB, item *telemetryBatchItem) error {
 	}
 	return errTelemetryRouteFenced
 }
-func recordTrustedTelemetry(tx *gorm.DB, item *telemetryBatchItem, budget *telemetryEffectBudget) error {
+func (w *telemetryWriter) recordTrustedTelemetry(tx *gorm.DB, item *telemetryBatchItem, budget *telemetryEffectBudget) error {
 	values := map[string]interface{}{}
 	for _, p := range item.points {
 		if _, exists := values[p.Key]; exists {
@@ -333,6 +334,25 @@ func recordTrustedTelemetry(tx *gorm.DB, item *telemetryBatchItem, budget *telem
 		}
 		if count != 1 {
 			return errors.New("trusted telemetry receipt conflicts")
+		}
+	}
+	// Keep receipt digests based on the original input. Retries must never
+	// advance a window twice or overwrite the original automation intent.
+	if q.RowsAffected > 0 {
+		derived, err := algorithm.Process(tx, item.tenantID, item.deviceID, values)
+		if err != nil {
+			w.logger.Warnf("Algorithm evaluation skipped: %v", err)
+		}
+		if len(derived) > 0 {
+			extra := &telemetryBatchItem{tenantID: item.tenantID, deviceID: item.deviceID, timestamp: item.timestamp}
+			for k, v := range derived {
+				extra.points = append(extra.points, TelemetryDataPoint{Key: k, Value: v})
+				values[k] = v
+			}
+			history, _, _ := w.deduplicateAndConvert([]*telemetryBatchItem{extra})
+			if _, err := w.historyStore().AppendInTx(tx, history); err != nil {
+				return err
+			}
 		}
 	}
 	intentData := map[string]interface{}{"trigger_param_type": model.TRIGGER_PARAM_TYPE_TEL, "trigger_values": values, "route_epoch": r.RouteEpoch, "broker_cell": r.BrokerCell}
