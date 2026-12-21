@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"project/internal/algorithm"
 	"sync"
 	"time"
 
@@ -65,6 +66,10 @@ func RelationalInit() (*gorm.DB, error) {
 
 	globalDB := db
 	if err := initializePlatformSchema(context.Background(), globalDB, target.Dialect); err != nil {
+		_ = CloseRelationalResources()
+		return nil, err
+	}
+	if err := algorithm.Initialize(db); err != nil {
 		_ = CloseRelationalResources()
 		return nil, err
 	}

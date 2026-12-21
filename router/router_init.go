@@ -234,6 +234,7 @@ func RouterInit() *gin.Engine {
 
 			apps.Model.EventData.InitEventData(v1) // 事件数据
 
+			pluginidentity.RegisterAlgorithms(v1)
 			apps.Model.TelemetryData.InitTelemetryData(v1) // 遥测数据
 
 			apps.Model.AttributeData.InitAttributeData(v1) // 属性数据

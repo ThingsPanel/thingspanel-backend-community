@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"project/initialize"
+	"project/internal/algorithm"
 	"project/internal/brokercontract"
 	"project/internal/dal"
 	"project/internal/diagnostics"
@@ -429,6 +430,18 @@ func (f *TelemetryUplink) processDirectDeviceMessage(device *model.Device, paylo
 	// 注意：convertToTelemetryPoints 现在会自动包装非 JSON 数据，不会返回错误
 	telemetryPoints, triggerParam, triggerValues, _ := f.convertToTelemetryPoints(payload, device)
 
+	// Trusted messages are evaluated only after fencing and receipt deduplication.
+	if !trusted {
+		derived, err := algorithm.Process(global.DB, device.TenantID, device.ID, triggerValues)
+		if err != nil {
+			f.logger.WithError(err).Warn("Algorithm evaluation skipped")
+		}
+		for k, v := range derived {
+			telemetryPoints = append(telemetryPoints, storage.TelemetryDataPoint{Key: k, Value: v})
+			triggerParam = append(triggerParam, k)
+			triggerValues[k] = v
+		}
+	}
 	// 4. 发送到 Storage（同步发送到 channel）
 	// 计数调整：uplink 统计按点位计数，由 uplink 层在解析到点位后逐点上报。
 	diagnostics.GetInstance().RecordUplinkPoints(device.ID, len(telemetryPoints))
