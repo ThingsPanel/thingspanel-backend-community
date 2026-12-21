@@ -359,6 +359,9 @@ const (
 
 // NotificationResult is the intake outcome.
 type NotificationResult struct {
+	HTTPStatus     int
+	ResponseCode   int
+	IntakeStatus   string
 	State          string
 	NotificationID string
 	DeliveryIDs    []string
@@ -387,7 +390,7 @@ func NewHTTPNotificationOwner(cfg Config) *HTTPNotificationOwner {
 	return &HTTPNotificationOwner{cfg: cfg, client: client, credentials: credentials}
 }
 
-func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequest) (NotificationResult, error) {
+func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequest) (result NotificationResult, submitErr error) {
 	token, err := h.credentials.Credential(ctx, req.TenantID, "source")
 	if err != nil {
 		return NotificationResult{State: NotificationAcceptanceUnknown, Message: "notification credential unavailable"}, err
@@ -480,6 +483,12 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 			BlockedReason  string   `json:"blockedReason"`
 		} `json:"data"`
 	}
+	// Preserve typed receipt metadata for callers enforcing a strict handoff.
+	defer func() {
+		result.HTTPStatus = resp.StatusCode
+		result.ResponseCode = envelope.Code
+		result.IntakeStatus = envelope.Data.IntakeStatus
+	}()
 	if err := json.Unmarshal(payload, &envelope); err != nil {
 		// A 202 whose body we cannot read is still a 202: the core took the
 		// request but we cannot confirm the ids. That is acceptance-unknown, not

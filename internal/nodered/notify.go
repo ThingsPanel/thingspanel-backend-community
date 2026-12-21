@@ -3,7 +3,7 @@ package nodered
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
+
 	"fmt"
 	"net/http"
 	"os"
@@ -20,7 +20,9 @@ func Notify(c *gin.Context) {
 	user, _ := raw.(*utils.UserClaims)
 	key := c.GetHeader("x-api-key")
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	if user == nil || user.ID == "" || user.Delegated || user.Authority != "TENANT_ADMIN" || user.TenantID == "" || user.TenantID != os.Getenv("TP_NODE_RED_TENANT_ID") || key == "" || c.GetHeader("x-token") != "" || subtle.ConstantTimeCompare([]byte(digest), []byte(os.Getenv("TP_NODE_RED_NOTIFY_KEY_SHA256"))) != 1 {
+	if user == nil || user.ID == "" || user.Delegated || user.Authority != "TENANT_ADMIN" ||
+		user.TenantID == "" || user.TenantID != os.Getenv("TP_NODE_RED_TENANT_ID") || key == "" || c.GetHeader("x-token") != "" ||
+		subtle.ConstantTimeCompare([]byte(digest), []byte(os.Getenv("TP_NODE_RED_NOTIFY_KEY_SHA256"))) != 1 {
 		fail(403)
 		return
 	}
@@ -41,14 +43,10 @@ func Notify(c *gin.Context) {
 		fail(403)
 		return
 	}
-	err := service.QueueNodeRedNotification(c.Request.Context(), user.TenantID, n)
-	if errors.Is(err, service.ErrNodeRedConflict) {
-		fail(409)
+	id, status := service.QueueNodeRedNotification(c.Request.Context(), user.TenantID, n)
+	if status != http.StatusOK {
+		fail(status)
 		return
 	}
-	if err != nil {
-		fail(503)
-		return
-	}
-	c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"status": "accepted", "eventId": n.EventID}})
+	c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"status": "accepted", "eventId": n.EventID, "notificationId": id}})
 }

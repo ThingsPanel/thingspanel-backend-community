@@ -89,6 +89,9 @@ func New(st *store.Store, cmds ports.CommandOwner, notif ports.NotificationOwner
 	}
 }
 
+// NotificationOwner shares the runtime's tenant-scoped source credential cache.
+func (r *Runtime) NotificationOwner() ports.NotificationOwner { return r.notif }
+
 // WorkerID exposes this process identity for logs and diagnostics.
 func (r *Runtime) WorkerID() string { return r.workerID }
 

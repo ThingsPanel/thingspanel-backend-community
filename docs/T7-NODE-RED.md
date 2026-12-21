@@ -16,6 +16,6 @@ Node-RED 按需启用，独立运行。仅向可信租户管理员开放编辑�
 
 入口统一为「自动化 → Node-RED」。在画布中添加 ThingsPanel 的「通知中心」节点，选择平台，在「通知组 ID」中填写当前租户已启用的直接通知策略 ID，并设置标题。上游传入纯文本 msg.payload，事件标识取 msg._msgid。示例 examples/notification.json 默认手动触发。先使用隔离测试组核实内容和收件范围，再接入业务流程。
 
-- 后端通过 NOTIFICATION_ENCORE_BASE_URL、NOTIFICATION_SOURCE_DEPLOYMENT_ID、NOTIFICATION_SERVICE_TOKEN 申请租户临时凭据。私有 CA 使用 NOTIFICATION_ENCORE_CA_FILE。策略类型须为 direct。后端 TP_NODE_RED_TENANT_ID 绑定租户，TP_NODE_RED_NOTIFY_KEY_SHA256 填入该实例专用 API Key 去掉文件尾换行后的 SHA-256 小写十六进制摘要，TP_NODE_RED_NOTIFY_GROUPS 为逗号分隔的授权策略 ID。未配置时拒绝提交。禁用菜单不会撤销 API Key，需要撤权时撤销专用密钥或移除授权组。
+- 复用原生自动化桥（GOTP_AUTOMATION_MODE=native，配置 GOTP_AUTOMATION_BASE_URL、GOTP_AUTOMATION_TOKEN、GOTP_AUTOMATION_DEPLOYMENT_ID）。通知服务令牌只留在 Encore。成功返回 notificationId 表示受理，送达结果以通知中心为准。403 表示无权调用，409 事件冲突，422 策略拒绝，502 结果未知，503 服务不可用。策略类型须为 direct。后端 TP_NODE_RED_TENANT_ID 绑定租户，TP_NODE_RED_NOTIFY_KEY_SHA256 填入该实例专用 API Key 去掉文件尾换行后的 SHA-256 小写十六进制摘要，TP_NODE_RED_NOTIFY_GROUPS 为逗号分隔的授权策略 ID。未配置时拒绝提交。禁用菜单不会撤销 API Key，需要撤权时撤销专用密钥或移除授权组。
 - POST /api/v1/applications/node-red/notifications 使用 x-api-key。JSON 包括 groupId、subject、text 和 eventId，分别限制 128、120、2000、128 个字符。可用组还需符合通知中心自身的 ID 限制。服务按部署、租户、组和事件标识去重。Redis 固定首次请求时间 24 小时，通知中心按相同事件和内容去重，同一事件改内容返回 409。新的一次手动点击将产生新事件。
 - 返回 data.status=accepted 和 data.eventId 表示通知中心已创建投递任务。节点上方输出受理结果，下方输出输入错误或未确认。超时先核对通知中心记录，避免重复触发。后端通过既有来源事件接口交接，无需在流程里保存管理员登录令牌。接收端实际投递仍以通知中心记录为准。
