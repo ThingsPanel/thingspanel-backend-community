@@ -1,0 +1,6 @@
+**
+!plugins/
+!plugins/northbound-*/
+!plugins/northbound-*/go.mod
+!plugins/northbound-*/go.sum
+!plugins/northbound-*/*.go

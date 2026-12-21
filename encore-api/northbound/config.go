@@ -63,7 +63,7 @@ func loadConfig() config {
 func loadConnectors() []connectorConfig {
 	raw := strings.TrimSpace(os.Getenv("NB_CONNECTORS"))
 	if raw == "" {
-		return []connectorConfig{
+		installed := []connectorConfig{
 			{
 				ID:       "io.thingspanel.sink.http",
 				Version:  "1.0.0",
@@ -79,6 +79,16 @@ func loadConnectors() []connectorConfig {
 				Token:    strings.TrimSpace(os.Getenv("NB_MQTT_PLUGIN_TOKEN")),
 			},
 		}
+		// Older deployments without cloud sidecars keep the original catalog.
+		for _, id := range []string{"onenet", "aliyun-iot", "ctwing"} {
+			prefix := "NB_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_PLUGIN_"
+			endpoint, token := envDefault(prefix+"ENDPOINT", ""), envDefault(prefix+"TOKEN", "")
+			if endpoint == "" || token == "" {
+				continue
+			}
+			installed = append(installed, connectorConfig{ID: "io.thingspanel.sink." + id, Version: "1.0.0", Endpoint: endpoint, Token: token, Digest: envDefault(prefix+"DIGEST", "")})
+		}
+		return installed
 	}
 	var parsed []connectorConfig
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {

@@ -43,6 +43,12 @@ services:
       NB_HTTP_PLUGIN_TOKEN: ${NB_PLUGIN_TOKEN:?缺少 NB_PLUGIN_TOKEN}
       NB_MQTT_PLUGIN_ENDPOINT: http://northbound-sink-mqtt:18082
       NB_MQTT_PLUGIN_TOKEN: ${NB_PLUGIN_TOKEN}
+      NB_CTWING_PLUGIN_ENDPOINT: http://northbound-sink-ctwing:18085
+      NB_CTWING_PLUGIN_TOKEN: ${NB_PLUGIN_TOKEN}
+      NB_ALIYUN_IOT_PLUGIN_ENDPOINT: http://northbound-sink-aliyun-iot:18084
+      NB_ALIYUN_IOT_PLUGIN_TOKEN: ${NB_PLUGIN_TOKEN}
+      NB_ONENET_PLUGIN_ENDPOINT: http://northbound-sink-onenet:18083
+      NB_ONENET_PLUGIN_TOKEN: ${NB_PLUGIN_TOKEN}
       NB_WORKERS: ${NB_WORKERS:-8}
       NB_MAX_BACKLOG_EVENTS: ${NB_MAX_BACKLOG_EVENTS:-20000}
       NB_MAX_BATCH_EVENTS: ${NB_MAX_BATCH_EVENTS:-200}
@@ -63,6 +69,12 @@ services:
       northbound-sink-http:
         condition: service_started
       northbound-sink-mqtt:
+        condition: service_started
+      northbound-sink-onenet:
+        condition: service_started
+      northbound-sink-aliyun-iot:
+        condition: service_started
+      northbound-sink-ctwing:
         condition: service_started
 
   # ---------------------------------------------------------------------
@@ -101,6 +113,48 @@ services:
     command: ["--host", "0.0.0.0", "--port", "18082", "--token", "${NB_PLUGIN_TOKEN:?缺少 NB_PLUGIN_TOKEN}"]
     ports:
       - "127.0.0.1:${NB_MQTT_PLUGIN_HOST_PORT:-18082}:18082"
+    networks:
+      - tp
+  northbound-sink-ctwing:
+    image: ${NB_CTWING_PLUGIN_IMAGE:-tp/northbound-sink-ctwing:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/northbound/Dockerfile.plugin
+      args:
+        PLUGIN: northbound-ctwing
+    container_name: tp-northbound-sink-ctwing
+    restart: unless-stopped
+    command: ["--host", "0.0.0.0", "--port", "18085", "--token", "${NB_PLUGIN_TOKEN:?缺少 NB_PLUGIN_TOKEN}"]
+    ports:
+      - "127.0.0.1:${NB_CTWING_PLUGIN_HOST_PORT:-18085}:18085"
+    networks:
+      - tp
+  northbound-sink-aliyun-iot:
+    image: ${NB_ALIYUN_IOT_PLUGIN_IMAGE:-tp/northbound-sink-aliyun-iot:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/northbound/Dockerfile.plugin
+      args:
+        PLUGIN: northbound-aliyun-iot
+    container_name: tp-northbound-sink-aliyun-iot
+    restart: unless-stopped
+    command: ["--host", "0.0.0.0", "--port", "18084", "--token", "${NB_PLUGIN_TOKEN:?缺少 NB_PLUGIN_TOKEN}"]
+    ports:
+      - "127.0.0.1:${NB_ALIYUN_IOT_PLUGIN_HOST_PORT:-18084}:18084"
+    networks:
+      - tp
+  northbound-sink-onenet:
+    image: ${NB_ONENET_PLUGIN_IMAGE:-tp/northbound-sink-onenet:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/northbound/Dockerfile.plugin
+      args:
+        PLUGIN: northbound-onenet
+    container_name: tp-northbound-sink-onenet
+    restart: unless-stopped
+    command: ["--host", "0.0.0.0", "--port", "18083", "--token", "${NB_PLUGIN_TOKEN:?缺少 NB_PLUGIN_TOKEN}"]
+    ports:
+      - "127.0.0.1:${NB_ONENET_PLUGIN_HOST_PORT:-18083}:18083"
     networks:
       - tp
 

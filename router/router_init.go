@@ -305,6 +305,8 @@ func RouterInit() *gin.Engine {
 				logrus.Infof("自动化兼容适配已挂载到 /api/v1/compat，到期日 %s",
 					compatCfg.Sunset.Format("2006-01-02"))
 			}
+			// 数据转发（北向服务）
+			apps.Model.Northbound.InitNorthbound(v1)
 		}
 	}
 
