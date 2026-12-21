@@ -20,7 +20,7 @@ import (
 
 func OperationLogs() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if sensitiveAccountPath(c.Request.URL.Path) {
+		if sensitiveAccountPath(c.Request.URL.Path) || c.FullPath() == "/api/v1/applications/node-red/session" || c.FullPath() == "/api/v1/applications/node-red/notifications" {
 			// Credential-bearing requests/responses must never enter body logs.
 			start := time.Now().UTC()
 			c.Next()

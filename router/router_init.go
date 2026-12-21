@@ -2,6 +2,7 @@ package router
 
 import (
 	"os"
+	"project/internal/nodered"
 	"time"
 
 	"project/internal/automationcompat"
@@ -197,6 +198,13 @@ func RouterInit() *gin.Engine {
 		// 需要权限校验
 		v1.Use(middleware.CasbinRBAC())
 		v1.GET("/devices/:device_id/diagnostics", controllers.DeviceApi.GetDeviceDiagnostics)
+		v1.GET("/applications/node-red", nodered.Entry)
+		v1.PUT("/applications/node-red", nodered.Entry)
+		v1.POST("/applications/node-red/install", nodered.Entry)
+		v1.POST("/applications/node-red/upgrade", nodered.Entry)
+		v1.POST("/applications/node-red/uninstall", nodered.Entry)
+		v1.POST("/applications/node-red/session", nodered.Entry)
+		v1.POST("/applications/node-red/notifications", nodered.Notify)
 		v1.GET("/automation/runtime", func(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")
 			mode, err := uplink.CurrentAutomationMode()
