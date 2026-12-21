@@ -64,19 +64,12 @@ func TestManagedSourceLifecycleAndScope(t *testing.T) {
 		t.Fatal("invalid managed lease")
 	}
 	_, b := issue(managedFixtureIdentity, "deployment-a", "tenant-b", "source")
-	_, projection := issue(managedFixtureIdentity, "deployment-a", "tenant-a", "projection")
+	if status, _ := issue(managedFixtureIdentity, "deployment-a", "tenant-a", "projection"); status != 400 {
+		t.Fatal("retired projection credential issued")
+	}
 	principal, err := service.VerifySource(ctx, a.Credential)
 	if err != nil || len(principal.TenantIDs) != 1 || principal.TenantIDs[0] != "tenant-a" {
 		t.Fatalf("source scope: %v", err)
-	}
-	if _, err := service.VerifySource(ctx, projection.Credential); err == nil {
-		t.Fatal("projection credential accepted as source")
-	}
-	if _, err := service.VerifySourceProjection(ctx, a.Credential); err == nil {
-		t.Fatal("source credential accepted as projection")
-	}
-	if _, err := service.VerifySourceProjection(ctx, projection.Credential); err != nil {
-		t.Fatal(err)
 	}
 	hash := sha256.Sum256([]byte(a.Credential))
 	record, err := store.FindNotificationCredential(ctx, CredentialPurposeSource, hex.EncodeToString(hash[:]))

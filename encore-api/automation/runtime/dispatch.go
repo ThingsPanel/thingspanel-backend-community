@@ -59,15 +59,11 @@ func (r *Runtime) dispatchOne(ctx context.Context, item *store.OutboxItem) (bool
 	}
 }
 
-// dispatchNotification submits a frozen notification intent.
-//
-// Everything the core needs is read out of the stored payload, never re-rendered
-// here. That is what makes "默认策略变更不改历史待发任务" true: the body, the group
-// revision and the occurrence time were fixed when the intent was created, so a
-// retry an hour later sends the same message the customer was promised.
+// The core resolves the frozen selection as of occurred_at, including on retry.
 func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxItem) (bool, string, string, string, error) {
 	var p struct {
 		ResolutionError string         `json:"resolution_error"`
+		UseDefault      bool           `json:"use_default"`
 		PolicyID        string         `json:"policy_id"`
 		GroupRevision   int64          `json:"group_revision"`
 		Subject         string         `json:"subject"`
@@ -90,11 +86,15 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		_ = r.store.MarkOutbox(ctx, item.ID, "unresolved", "", "notification owner not configured", r.Now())
 		return false, "not_configured", "", "notification owner not configured", nil
 	}
-	occurred := parseFrozenTime(p.OccurredAt, r.Now())
-	expires := parseFrozenTime(p.ExpiresAt, occurred.Add(24*time.Hour))
+	occurred, occurredErr := time.Parse(time.RFC3339Nano, p.OccurredAt)
+	expires, expiryErr := time.Parse(time.RFC3339Nano, p.ExpiresAt)
+	if occurredErr != nil || expiryErr != nil || !expires.After(occurred) || p.UseDefault == (p.PolicyID != "") || (p.UseDefault && p.GroupRevision != 0) {
+		const reason = "invalid_notification_intent"
+		return false, "failed", "", reason, r.store.MarkOutbox(ctx, item.ID, "failed", "", reason, r.Now())
+	}
 
 	res, err := r.notif.Submit(ctx, ports.NotificationRequest{
-		TenantID: item.TenantID, PolicyID: p.PolicyID, GroupRevision: p.GroupRevision,
+		TenantID: item.TenantID, PolicyID: p.PolicyID, UseDefault: p.UseDefault, GroupRevision: p.GroupRevision,
 		Subject: p.Subject, Text: p.Text, Variables: p.Vars,
 		SourceEventID: item.ID, ActionID: item.IdempotencyKey,
 		OccurredAt: occurred, ExpiresAt: expires, IdempotencyKey: item.IdempotencyKey,
@@ -132,6 +132,9 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		return false, "provider_unknown", res.NotificationID, res.Message, nil
 
 	case ports.NotificationFailed:
+		if p.UseDefault && res.Message == "no_default" && res.NotificationID != "" {
+			return false, "skipped", res.NotificationID, res.Message, r.store.MarkOutbox(ctx, item.ID, "skipped", res.NotificationID, res.Message, r.Now())
+		}
 		if res.NotificationID != "" {
 			detail := map[string]any{"reason": "notification_blocked", "notification_id": res.NotificationID,
 				"intake_status": "blocked", "blocked_reason": res.Message, "note": "通知计划被阻止，未生成投递"}
@@ -149,21 +152,26 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		// Acceptance unknown: the request may or may not have arrived. Replaying
 		// the same frozen intent with the same key is safe, and that is the only
 		// retry this service performs.
-		_ = r.store.MarkOutbox(ctx, item.ID, "dispatched", "", res.Message, r.Now().Add(inFlightRetry))
-		return false, "acceptance_unknown", "", res.Message, nil
+		now := r.Now()
+		if !now.Before(expires) {
+			return false, "unresolved", "", res.Message, r.store.MarkOutbox(ctx, item.ID, "unresolved", "", res.Message, now)
+		}
+		return false, "acceptance_unknown", "", res.Message, r.store.MarkOutbox(ctx, item.ID, "dispatched", "", res.Message, notificationRetryAt(now, expires, item.Attempt))
 	}
 }
 
-// parseFrozenTime reads a frozen RFC3339 timestamp, falling back to the supplied
-// default when the intent predates the field.
-func parseFrozenTime(s string, def time.Time) time.Time {
-	if s == "" {
-		return def
+func notificationRetryAt(now, expires time.Time, attempt int) time.Time {
+	if attempt > 6 {
+		attempt = 6
 	}
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t
+	if attempt < 1 {
+		attempt = 1
 	}
-	return def
+	next := now.Add(inFlightRetry << (attempt - 1))
+	if next.After(expires) {
+		return expires
+	}
+	return next
 }
 
 // confirmNotificationStep records the intake outcome on the step, so the run

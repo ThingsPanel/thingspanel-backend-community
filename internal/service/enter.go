@@ -31,9 +31,6 @@ type ServiceGroup struct {
 	DeviceConfig
 	DataScript
 	Casbin
-	NotificationGroup
-	NotificationHisory
-	NotificationServicesConfig
 	Alarm
 	Scene
 	SceneAutomation

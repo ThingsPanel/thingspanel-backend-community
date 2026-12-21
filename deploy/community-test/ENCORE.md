@@ -10,15 +10,29 @@
 
 `upgrade_platform_config.py` 将 `db.psql` 转换为新资源配置的私密候选文件，同时保留原文件。数据库、凭据、连接池及其他业务配置保持原值，`dbname` 和毫秒单位的 `slow_threshold` 分别映射到 `database` 和 `slow_threshold_ms`。已有新配置或未知旧选项会停止转换；该工具不替换生效文件、不重启服务。切换前还要核对进程环境变量覆盖及连接连通性。
 
-CI 使用固定 Encore CLI 1.58.6，先执行迁移校验测试、原生服务编译和回归，再上传带提交号及校验值的纯源码包。服务器限制构建并发并复用编译缓存，镜像只保存在测试服，不发布镜像仓库。
-
-迁移 SQL 在仓库中固定使用 LF 换行，历史记录已核对实际 SQL 内容后统一校验值。发布中断后可直接重跑 Action，同一提交重新校验源码并执行发布。
+CI 以同一提交构建 Gin、Broker 和 Encore，打包源码、镜像、通知转换工具及校验清单。47 导入 Action 的镜像包，Encore 与通知核心共用镜像。测试主线无需发布正式版镜像。迁移 SQL 使用 LF 换行。
 
 服务器从 `/opt/tp-community-main-20261028/compose.encore.private.json` 读取现有环境，自动接线安装级通知身份，并更新 `encore-api` 与 `notification-core` 的镜像。资源库 `device_metadata`、`automation`、`notification`、`file_storage`、`connector_runtime` 先检查历史迁移校验和与版本，再执行新增 up 迁移。启用市场安装时另需 `market_install`。应用 schema 迁移不会自动把旧社区设备、模板和分组转换进原生库。
 
-发布后核验运行镜像、健康接口、匿名请求拦截，以及独立验收租户登录和物模型、通知组、规则列表。成功记录位于 `/opt/tp-community-actions/encore-releases/<提交号>/deployment.json`；编译和命令错误保留在该目录的私有日志中。
+发布前用独立 PostgreSQL 测试库验证通知离线升级。发布后核验运行镜像、健康接口和匿名请求拦截。独立验收租户登录后检查物模型、通知组、发布状态、默认策略和规则列表。成功记录位于 `/opt/tp-community-actions/encore-releases/<提交号>/deployment.json`。编译和命令错误保留在该目录的私有日志中。
 
-发布器保留既有私有配置及自动化执行模式；服务或页面切换失败使用各部署器已有的恢复逻辑。已提交的数据库迁移不会自动撤销，因此旧数据转换必须先完成独立预检和验收。服务器维护入口见工作区 `AGENTS.md` 链接的部署文档。
+## 47 首次升级通知
+
+由 `deploy.yml` 调用 `deploy-encore.yml`。首次必须联合部署。后端和原生服务共用部署锁，成功后再推送前端 `master`。预留停服窗口，核对结果未知的通知、平台验证码邮箱与插件白名单。
+
+1. 校验产物、资源库和安装身份。暂停 Encore、通知核心和 Gin。检查社区发件箱、自动化通知和投递队列，存在在途任务或待回执投递就停止。历史未知结果保留，禁止自动重放。
+2. 在 `/opt/tp-community-main-20261028/notification-before-*/` 备份社区、通知和自动化库，用 `pg_restore --list` 检查归档目录。执行增量迁移，按路由、默认策略、启用的组别名和未删除规则收齐租户。所有租户都通过[离线工具](../../encore-api/cmd/notification-cutover/README.md)预检后，才切换 Gin 和 Broker。
+3. 再核对来源，逐租户导入发布和默认策略、转换规则。核对发布版本、用途、规则内容、启停与修订。启动新版原生服务，验收通过后结束首次升级。停用规则的待重选 ID 仅保留在私有记录。
+
+进度保存在同目录 `notification-cutover.private.json`，权限 `0600`。预检失败会尝试恢复旧进程，已执行的增量建表不会自动撤销。进入以下阶段后禁止手动启动旧版本或删除进度文件。
+
+| 阶段 | 重试行为 |
+| --- | --- |
+| `applying` | 保持两个原生服务停止。核对 Gin 部署结果、原库身份、导出清单和已提交结果，匹配后只补缺失步骤。发现冲突时查私有日志和备份。 |
+| `converted` | 已完成数据转换，只继续新版部署和验收。 |
+| `completed` | 后续部署直接跳过专项备份与转换，常规服务恢复逻辑生效。 |
+
+中断优先重跑原联合 Action。若 Gin 发布目录不完整，先检查该提交的私有失败日志和回退记录。禁止用旧版服务直接读取转换后的规则。备份目录检查不能替代恢复演练，回退前先核对切换后的增量。
 
 ## 自动化执行接线
 
@@ -36,15 +50,17 @@ Action 发布原生服务后安装并验证 `tp-automation-tick.timer`，每 5 �
 
 ## 通知身份自动管理
 
-部署程序首次运行生成安装级机器身份，保存在服务器 `notification-service.identity.private.json`（0600），自动接入社区后端、自动化引擎和通知核心。重复部署复用身份；部署 ID 不一致时停止，不拿另一套环境的凭据凑数。联系人读取使用独立的安装级只读身份，SQL 按租户与成员匹配，不再维护租户名单。
+部署程序首次生成安装身份并写入服务器 `notification-service.identity.private.json`（0600）。重复部署复用，升级时只补缺少的验证码身份。部署 ID 不一致时停止。三种身份按用途隔离。
 
-实际发送时，调用方通过内部接口 `/internal/notification/source-credentials` 领取有效期 15 分钟的凭据，只允许一个租户、一个部署和 source 或 projection 用途。数据库只存哈希，调用方只在内存缓存并提前刷新。授权依据是当前平台插件租户授权，租户继续通过渠道和策略控制接收方式。用户登录 Token 不参与后台签发或续期。
+- 自动化向通知核心 `/internal/notification/source-credentials` 申请单租户、单部署的 source 凭据，有效期 15 分钟。数据库只存哈希，调用方只在内存缓存。授权依据是当前平台插件租户授权。
+- 通知核心向 Gin 读取租户、成员和 App 设备，使用独立只读身份。SQL 按租户及成员匹配。
+- Gin 使用 `NOTIFICATION_VERIFICATION_TOKEN` 调用通知核心 `/internal/notification/verification-email`。仅通知核心的私有环境配置 `NOTIFICATION_VERIFICATION_SMTP_CONFIG`。首次升级优先保留已有值，缺少时读取旧版验证码使用的唯一启用平台邮箱，绝不取租户配置。接续字段为 `host`、`port`、`from_email`、`from_password` 和 `ssl`。先核验 `NOTIFICATION_DEFAULT_SMTP_PLUGIN_ORIGIN` 对应已启用的官方 SMTP 1.0.1 和主机允许列表。多个启用账号或字段无效时停止升级。没有启用账号时保留未配置状态，验证码发送会失败。完成后只读取新配置。禁止记录请求正文、邮箱和凭据。
 
 凭据固定对应授权版本与插件状态版本；撤销授权后旧凭据失效，重新授权不会恢复旧凭据。机器身份轮换也会使旧租期失效。服务重启或停机超过租期后自动重新获取；遇到 401 刷新一次，使用原事件和幂等键重试，不能重复产生业务通知。
 
 首次升级通过通知库 0004 迁移撤销旧 source/projection 凭据。自动部署删除旧租户 Token 映射、旧静态发送 Token、手填租户名单、手动签发工具及通知续期 timer；现有插件授权、策略、设备绑定、发送记录和服务商配置保留。后台进程通过完整环境重建，避免 PM2 update-env 遗留已删除变量。
 
-安装级身份端点仅用于内部服务通信。跨主机必须 HTTPS；本部署同机进程使用字面回环 IP。应用层拒绝重定向，不向其他目标转发凭据。公共网关不要映射 `/internal/notification/`。
+安装级身份端点仅用于内部服务通信。跨主机必须 HTTPS，本部署同机进程使用字面回环 IP。应用层拒绝重定向，不向其他目标转发凭据。公网 Nginx 对 `/internal/notification/`、`/api/v2/notification-ingress/`、`/api/v1/notification/source-` 三个前缀直接返回 404。部署前确认自动化直连通知核心，私有成员目录访问正常。
 
 UniPush、微信、短信等服务商密钥仍通过已有渠道配置管理。添加租户时只需要平台授权插件、租户配置渠道和启用通知策略，不需要运维修改任何凭据文件。
 

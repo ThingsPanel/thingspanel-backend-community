@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+type MessagePush struct{}
+
 func (*MessagePush) BindDevice(ctx context.Context, req *model.CreateMessagePushReq, claims *utils.UserClaims, token string) (dal.AppPushDevice, error) {
 	appID := os.Getenv("APP_PUSH_APP_ID")
 	if appID == "" {

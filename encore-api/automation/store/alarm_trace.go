@@ -69,6 +69,9 @@ func (s *Store) AttachAlarmTrace(ctx context.Context, tenant, episode string, tr
 			trace = map[string]any{"policyId": p.Policy, "revision": p.Revision}
 			obj["notification"] = trace
 		}
+		if state == "skipped" && trace["mode"] == "default" {
+			trace["reason"] = "no_default"
+		}
 		trace["eventId"], trace["actionId"], trace["outboxState"], trace["requestId"] = event, action, state, request
 	}
 	return rows.Err()

@@ -19,9 +19,8 @@ import (
 type CredentialPurpose string
 
 const (
-	CredentialPurposeSource     CredentialPurpose = "source"
-	CredentialPurposeProjection CredentialPurpose = "projection"
-	CredentialPurposeReceipt    CredentialPurpose = "receipt"
+	CredentialPurposeSource  CredentialPurpose = "source"
+	CredentialPurposeReceipt CredentialPurpose = "receipt"
 )
 
 var (
@@ -286,7 +285,7 @@ type CredentialIssue struct {
 }
 
 func newDeploymentCredential(purpose CredentialPurpose, deploymentID string, allowedTenantIDs []string, now time.Time, ttl time.Duration) (NotificationCredentialRecord, string, error) {
-	if (purpose != CredentialPurposeSource && purpose != CredentialPurposeProjection) || !validCredentialScope(purpose, "", deploymentID, allowedTenantIDs, "") || ttl <= 0 || ttl > 8*time.Hour {
+	if purpose != CredentialPurposeSource || !validCredentialScope(purpose, "", deploymentID, allowedTenantIDs, "") || ttl <= 0 || ttl > 8*time.Hour {
 		return NotificationCredentialRecord{}, "", ErrCredentialInvalid
 	}
 	raw := make([]byte, 32)
@@ -294,9 +293,6 @@ func newDeploymentCredential(purpose CredentialPurpose, deploymentID string, all
 		return NotificationCredentialRecord{}, "", ErrCredentialInvalid
 	}
 	prefix := "ntf_src_"
-	if purpose == CredentialPurposeProjection {
-		prefix = "ntf_proj_"
-	}
 	token := prefix + base64.RawURLEncoding.EncodeToString(raw)
 	hash := sha256.Sum256([]byte(token))
 	return NotificationCredentialRecord{
@@ -360,7 +356,7 @@ func (s *ManagementService) RevokeReceiptCredential(ctx context.Context, data *a
 
 func validCredentialScope(purpose CredentialPurpose, tenantID, deploymentID string, allowedTenantIDs []string, instanceID string) bool {
 	switch purpose {
-	case CredentialPurposeSource, CredentialPurposeProjection:
+	case CredentialPurposeSource:
 		if tenantID != "" || deploymentID == "" || len(allowedTenantIDs) == 0 || instanceID != "" {
 			return false
 		}
@@ -378,14 +374,6 @@ func (s *ManagementService) VerifySource(ctx context.Context, bearer string) (So
 		return SourcePrincipal{}, ErrCredentialInvalid
 	}
 	return SourcePrincipal{DeploymentID: record.DeploymentID, TenantIDs: uniqueSortedStrings(record.AllowedTenantIDs)}, nil
-}
-
-func (s *ManagementService) VerifySourceProjection(ctx context.Context, bearer string) (SourceProjectionPrincipal, error) {
-	record, err := s.lookupCredential(ctx, bearer, CredentialPurposeProjection)
-	if err != nil || !validCredentialScope(record.Purpose, record.TenantID, record.DeploymentID, record.AllowedTenantIDs, record.InstanceID) || s.authorizeManagedSource(ctx, record) != nil {
-		return SourceProjectionPrincipal{}, ErrCredentialInvalid
-	}
-	return SourceProjectionPrincipal{DeploymentID: record.DeploymentID, TenantIDs: uniqueSortedStrings(record.AllowedTenantIDs)}, nil
 }
 
 func (s *ManagementService) VerifyReceipt(ctx context.Context, bearer, pathInstanceID string) (ReceiptPrincipal, error) {

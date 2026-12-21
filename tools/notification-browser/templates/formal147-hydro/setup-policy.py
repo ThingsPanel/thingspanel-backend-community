@@ -1,9 +1,4 @@
-"""Create the WeCom group and one-device water-level alarm policy via APIs.
-
-This file is prepared for the disposable tp-wecom-formal147 fixture. It is
-not run by this script-writing task. It never registers a plugin or stores a
-real webhook; the supplied instance must already be configured for mock mode.
-"""
+"""Create one water-level alarm in the disposable browser fixture."""
 import json
 import os
 import re
@@ -52,16 +47,6 @@ def api(path, token, tenant, body=None, idempotency_key=None):
     return result.get('data', result)
 
 
-def publish_native_notification_group(token, tenant, group):
-    return api('/api/v1/notification_group/native-publish', token, tenant, {
-        'operation': 'publish',
-        'nativeGroupId': group['id'],
-        'groupRevision': group['revision'],
-        'name': group['name'],
-        'expectedRouteVersion': 0,
-    }, stable(tenant, 'wecom-water-publish'))
-
-
 def main():
     token = os.environ.get('TP_FIXTURE_TOKEN', '')
     tenant = os.environ.get('TP_FIXTURE_TENANT', '')
@@ -102,9 +87,17 @@ def main():
     require(isinstance(group_id, str) and group_id, 'notification policy was not created')
     require(isinstance(revision, int) and revision > 0, 'notification policy revision is missing')
 
-    published = publish_native_notification_group(token, tenant, {
-        'id': group_id, 'revision': revision, 'name': '一号站企业微信群告警',
-    })
+    path = '/api/v2/notification-policy-publications'
+    publication = dict(operation='publish', nativeGroupId=group_id, groupRevision=revision, expectedRouteVersion=0)
+    alarm = dict(key='wecom-water-level-high', sources=['detector'], notify_policy_id=group_id)
+    # Only the previous image seeds a pinned revision. Never retry a failed v2 request on v1.
+    if os.environ.get('TP_QA_SEED_PREVIOUS') == '1':
+        require(PROJECT == 'tp-generic-upgrade' and instance_view['config'].get('mock_mode') is True,
+                'previous policy fixture requires the upgrade mock account')
+        path = '/api/v1/notification_group/native-publish'
+        publication['name'] = '一号站企业微信群告警'
+        alarm['notify_revision'] = revision
+    published = api(path, token, tenant, publication, stable(tenant, 'wecom-water-publish'))
     require(published.get('published') is True and published.get('nativeGroupId') == group_id,
             'notification policy publication was not confirmed')
 
@@ -146,17 +139,12 @@ def main():
             'freshness': {'mode': 'periodic', 'max_age': '2m', 'max_gap': '2m'},
             'targets': {'device_ids': [device_id], 'max_targets': 1},
             'steps': [],
-            'alarm': {
-                'key': 'wecom-water-level-high',
-                'sources': ['detector'],
-                'notify_policy_id': group_id,
-                'notify_revision': revision,
-            },
+            'alarm': alarm,
         },
     })
     rule_id = rule.get('id')
     require(isinstance(rule_id, str) and rule_id, 'alarm rule was not created')
-    print(json.dumps({'notification_policy_id': group_id, 'notification_revision': revision,
+    print(json.dumps({'notification_policy_id': group_id, 'published_revision': revision,
                       'rule_id': rule_id, 'device_id': device_id}, ensure_ascii=False))
 
 

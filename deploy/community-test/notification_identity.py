@@ -12,7 +12,7 @@ import stat
 RETIRED_ENV = {
     'TP_NOTIFICATION_TOKEN', 'TP_NOTIFICATION_TOKENS_JSON',
     'NOTIFICATION_SOURCE_BEARER_TOKEN', 'NOTIFICATION_PROJECTION_BEARER_TOKEN',
-    'NOTIFICATION_MEMBER_READER_TENANT_IDS',
+    'NOTIFICATION_SOURCE_BRIDGE_ENABLED', 'NOTIFICATION_MEMBER_READER_TENANT_IDS', 'TP_NOTIFICATION_SOURCE_READER_TOKEN',
 }
 
 
@@ -52,9 +52,7 @@ def prepare_notification_identity(runtime):
         if os.name != 'nt' and (identity_path.stat().st_uid != os.getuid() or stat.S_IMODE(identity_path.stat().st_mode) & 0o077):
             raise RuntimeError('Notification installation identity permissions are unsafe')
         identity = json.loads(identity_path.read_text())
-        if (identity.get('version') != 1 or not identity.get('deployment_id')
-                or any(not isinstance(identity.get(key), str) or len(identity[key]) < 32
-                       or any(c.isspace() for c in identity[key]) for key in ['service_token', 'reader_token'])):
+        if identity.get('version') != 1 or not identity.get('deployment_id'):
             raise RuntimeError('Invalid notification installation identity')
         if deployments and identity['deployment_id'] not in deployments:
             raise RuntimeError('Persisted notification installation identity mismatch')
@@ -66,26 +64,39 @@ def prepare_notification_identity(runtime):
         identity = {'version': 1, 'deployment_id': next(iter(deployments), 'community-' + secrets.token_hex(12)),
                     'service_token': secrets.token_urlsafe(48),
                     'reader_token': next(iter(readers), secrets.token_urlsafe(48))}
+    upgrade = 'verification_token' not in identity
+    if upgrade:
+        identity['verification_token'] = secrets.token_urlsafe(48)
+    credentials = [identity.get(key) for key in ('service_token', 'reader_token', 'verification_token')]
+    if any(not isinstance(value, str) or not 32 <= len(value) <= 8192 or '\x00' in value
+           or any(c.isspace() for c in value) for value in credentials):
+        raise RuntimeError('Invalid notification installation identity')
+    if len(set(credentials)) != len(credentials):
+        raise RuntimeError('Notification source, directory and verification credentials must be distinct')
+    token = identity['verification_token']
+    if upgrade:
         private_json(identity_path, identity)
-    for service in config['services'].values():
+    for name, service in config['services'].items():
         environment = service.get('environment')
         if isinstance(environment, dict):
+            if name != 'notification-core':
+                environment.pop('NOTIFICATION_VERIFICATION_TOKEN', None)
+                environment.pop('NOTIFICATION_VERIFICATION_SMTP_CONFIG', None)
             service['environment'] = clean_environment(environment)
     core = config['services']['notification-core']['environment']
     automation = config['services']['encore-api']['environment']
     core.update(NOTIFICATION_SERVICE_TOKEN=identity['service_token'],
+                NOTIFICATION_VERIFICATION_TOKEN=token,
                 NOTIFICATION_SOURCE_DEPLOYMENT_ID=identity['deployment_id'],
                 NOTIFICATION_LEGACY_READER_TOKEN=identity['reader_token'])
     automation.update(NOTIFICATION_SERVICE_TOKEN=identity['service_token'],
                       TP_SOURCE_DEPLOYMENT_ID=identity['deployment_id'],
-                      TP_NOTIFICATION_SOURCE_READER_TOKEN=identity['reader_token'],
                       TP_NOTIFICATION_URL='http://127.0.0.1:18091')
     private_json(compose_path, config)
     return {
-        'NOTIFICATION_SERVICE_TOKEN': identity['service_token'],
+        'NOTIFICATION_VERIFICATION_TOKEN': token,
         'NOTIFICATION_SOURCE_DEPLOYMENT_ID': identity['deployment_id'],
         'NOTIFICATION_ENCORE_BASE_URL': 'http://127.0.0.1:18091',
-        'NOTIFICATION_SOURCE_BRIDGE_ENABLED': 'true',
         'NOTIFICATION_MEMBER_READER_TOKEN': identity['reader_token'],
         'NOTIFICATION_MEMBER_READER_DEPLOYMENTS': identity['deployment_id'],
     }
@@ -98,6 +109,8 @@ def backend_process_spec(process, notification_env):
     environment.update({key: value for key, value in old.items()
                         if key.upper() == key and isinstance(value, (str, int, float))})
     environment = clean_environment(environment)
+    environment.pop('NOTIFICATION_SERVICE_TOKEN', None)
+    environment.pop('NOTIFICATION_VERIFICATION_SMTP_CONFIG', None)
     environment.update(notification_env)
     spec = {'name': process['name'], 'script': old['pm_exec_path'],
             'cwd': old['pm_cwd'], 'interpreter': old.get('exec_interpreter', 'none'),

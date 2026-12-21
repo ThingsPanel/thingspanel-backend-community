@@ -17,11 +17,12 @@ type RecipientCatalogRef struct {
 	ID   string `json:"id"`
 }
 type RecipientCatalogMissing struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Channel string `json:"channel"`
-	Reason  string `json:"reason"`
+	position int
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Channel  string `json:"channel"`
+	Reason   string `json:"reason"`
 }
 type RecipientCatalogGroup struct {
 	ID        string                    `json:"id"`
@@ -144,7 +145,7 @@ func catalogGroups(ctx context.Context, q catalogQuery, tenant, id string) ([]Re
 func catalogExpand(g RecipientCatalogGroup, people catalogPeople, channel string) RecipientGroupResolution {
 	result := RecipientGroupResolution{Version: g.Version, Targets: []contract.Recipient{}, Missing: []RecipientCatalogMissing{}}
 	seen := map[string]bool{}
-	for _, ref := range g.Members {
+	for position, ref := range g.Members {
 		p, ok := people[ref]
 		field, address := "email", p.Email
 		if channel == "sms" || channel == "voice" {
@@ -162,7 +163,7 @@ func catalogExpand(g RecipientCatalogGroup, people catalogPeople, channel string
 			reason = "invalid_address"
 		}
 		if reason != "" {
-			result.Missing = append(result.Missing, RecipientCatalogMissing{ref.Kind, ref.ID, p.Name, channel, reason})
+			result.Missing = append(result.Missing, RecipientCatalogMissing{position + 1, ref.Kind, ref.ID, p.Name, channel, reason})
 			continue
 		}
 		key := strings.ToLower(address)
@@ -183,7 +184,7 @@ func (g *RecipientCatalogGroup) preview(people catalogPeople) {
 	}
 }
 
-// ResolveRecipientGroup reads one consistent local snapshot. Never return a partial send plan.
+// ResolveRecipientGroup returns both usable addresses and definite omissions.
 // Callers freeze Version and Targets on first planning, without re-resolving on retry.
 func (s *Store) ResolveRecipientGroup(ctx context.Context, tenant, groupID, channel string, members MemberResolver) (RecipientGroupResolution, error) {
 	var zero RecipientGroupResolution
@@ -232,7 +233,7 @@ func (s *Store) ResolveRecipientGroup(ctx context.Context, tenant, groupID, chan
 			return zero, ErrLegacyDirectoryUnavailable
 		}
 		targets, e := members.ResolveMember(ctx, tenant, ref.ID, field)
-		if e != nil && !errors.Is(e, ErrLegacyDirectoryUnavailable) {
+		if e != nil && !errors.Is(e, errContactMissing) {
 			return zero, e
 		}
 		if e != nil || len(targets) != 1 || targets[0].Kind != field {
@@ -246,9 +247,5 @@ func (s *Store) ResolveRecipientGroup(ctx context.Context, tenant, groupID, chan
 		}
 		people[ref] = p
 	}
-	result := catalogExpand(g, people, channel)
-	if len(result.Missing) > 0 {
-		result.Targets = nil
-	}
-	return result, nil
+	return catalogExpand(g, people, channel), nil
 }

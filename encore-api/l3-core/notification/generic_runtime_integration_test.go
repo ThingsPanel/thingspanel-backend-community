@@ -190,13 +190,11 @@ func TestSignedGenericWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.RegisterGroupProjection(ctx, SourceProjectionPrincipal{DeploymentID: deployment, TenantIDs: []string{tenant}}, contract.SourceGroupProjectionRequest{SourceDeploymentID: deployment, TenantID: tenant, LegacyGroupID: "fixture", NotificationGroupID: group.ID, GroupRevision: group.Revision})
-	if err != nil {
-		t.Fatal(err)
-	}
-	planner := SourceResolver{Groups: store, Projections: store, ValidateTarget: validator.Validate}
+	store.managedSourceDeployment = deployment
+	publishFixture(t, store, tenant, group.ID, group.Revision)
+	planner := SourceResolver{Groups: store, Policies: store, ValidateTarget: validator.Validate}
 	for _, phase := range []string{"trigger", "recovery"} {
-		event := contract.SourceEventV1{SchemaVersion: "1.0", SourceDeploymentID: deployment, SourceEventID: "water-" + phase, ActionID: "send-" + phase, TenantID: tenant, NotificationGroupID: group.ID, GroupRevision: group.Revision, OccurredAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: submission.ExpiresAt, Payload: contract.SourceEventPayload{Subject: "Water", Text: phase}}
+		event := contract.SourceEventV1{SchemaVersion: "1.0", SourceDeploymentID: deployment, SourceEventID: "water-" + phase, ActionID: "send-" + phase, TenantID: tenant, NotificationGroupID: group.ID, GroupRevision: group.Revision, OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), ExpiresAt: submission.ExpiresAt, Payload: contract.SourceEventPayload{Subject: "Water", Text: phase}}
 		plan, err := planner.PlanSourceEvent(ctx, tenant, event)
 		if err != nil || plan.BlockedReason != "" || len(plan.Deliveries) != 1 {
 			t.Fatalf("%s plan blocked %s %v", phase, plan.BlockedReason, err)

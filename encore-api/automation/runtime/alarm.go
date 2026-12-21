@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"encore.app/automation/domain"
-	"encore.app/automation/ports"
 	"encore.app/automation/store"
 )
 
@@ -584,14 +583,8 @@ func (r *Runtime) publishAlarmEvent(ctx context.Context, tx *sql.Tx, rule *store
 	return r.enqueueAlarmNotification(ctx, tx, rule, ep, transitionID, kind, in)
 }
 
-// enqueueAlarmNotification writes the notification intent in the same transaction
-// as the alarm transition.
-//
-// Two facts depend on this being one transaction: an alarm that exists always has
-// its message queued (so "the alarm fired but nobody was told" cannot happen), and
-// a message never exists for a transition that rolled back. The body is frozen
-// here — group revision, occurrence time and expiry — so a later edit of the
-// notification group cannot rewrite a message that is already queued.
+// Persist the selection and occurrence time with the transition. Only the
+// outbox dispatcher contacts the notification service after commit.
 func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule *store.Rule,
 	ep *store.Episode, transitionID, kind string, inputs ...decisionInput) error {
 
@@ -614,30 +607,11 @@ func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule
 		return nil
 	}
 	trace["mode"] = "explicit"
-	policyID, revision, resolutionError := spec.NotifyPolicyID, spec.NotifyRevision, ""
-	if spec.NotifyUseDefault || spec.NotifyAliasID != "" {
-		if spec.NotifyAliasID != "" {
-			trace["mode"] = "alias"
-			trace["aliasId"] = spec.NotifyAliasID
-		} else {
-			trace["mode"] = "default"
-		}
-		resolver, ok := r.notif.(ports.NotificationPolicyResolver)
-		if !ok {
-			resolutionError = "notification policy resolver not configured"
-		} else {
-			snapshot, err := resolver.ResolvePolicy(ctx, rule.TenantID, spec.NotifyAliasID)
-			if err != nil {
-				resolutionError = "notification policy unavailable"
-			} else if !snapshot.Configured {
-				if spec.NotifyAliasID != "" {
-					return save("alias_missing")
-				}
-				return save("no_default")
-			} else {
-				policyID, revision = snapshot.PolicyID, snapshot.GroupRevision
-			}
-		}
+	if spec.NotifyAliasID != "" {
+		return save("policy_migration_required")
+	}
+	if spec.NotifyUseDefault {
+		trace["mode"] = "default"
 	}
 	now := r.Now()
 	var in decisionInput
@@ -647,13 +621,12 @@ func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule
 	meta := r.alarmMetadata(ctx, rule.TenantID, ep.SubjectID)
 	subject, text := alarmMail(rule, ep, kind, in, meta, now)
 	body, _ := json.Marshal(map[string]any{
-		"policy_id":        policyID,
-		"group_revision":   revision,
-		"resolution_error": resolutionError,
-		"subject":          subject,
-		"text":             text,
-		"occurred_at":      now.UTC().Format(time.RFC3339Nano),
-		"expires_at":       now.Add(24 * time.Hour).UTC().Format(time.RFC3339Nano),
+		"policy_id":   spec.NotifyPolicyID,
+		"use_default": spec.NotifyUseDefault,
+		"subject":     subject,
+		"text":        text,
+		"occurred_at": now.UTC().Format(time.RFC3339Nano),
+		"expires_at":  now.Add(24 * time.Hour).UTC().Format(time.RFC3339Nano),
 		"variables": map[string]any{
 			"episode_id": ep.ID, "policy_key": rule.PolicyKey(), "level": ep.Level,
 			"alarmId": ep.ID, "alarmKind": "history",
@@ -662,13 +635,9 @@ func (r *Runtime) enqueueAlarmNotification(ctx context.Context, tx *sql.Tx, rule
 		},
 	})
 	eventID := NewID()
-	trace["policyId"], trace["revision"] = policyID, revision
+	trace["policyId"] = spec.NotifyPolicyID
 	trace["eventId"], trace["actionId"] = eventID, "alarm:"+transitionID+":notify"
-	reason := "queued"
-	if resolutionError != "" {
-		reason = "resolution_failed"
-	}
-	if err := save(reason); err != nil {
+	if err := save("queued"); err != nil {
 		return err
 	}
 	_, err := r.store.EnqueueOutbox(ctx, tx, &store.OutboxItem{

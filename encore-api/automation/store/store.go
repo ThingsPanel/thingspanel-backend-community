@@ -123,13 +123,13 @@ func (s *Store) createRuleTx(ctx context.Context, tx *sql.Tx, r *Rule) error {
                                 definition_hash, version, legacy_id, resource_key, bundle_hash,
                                 created_at, updated_at)
         VALUES ($1,$2,$3,$4,$5,1,$6,$7,1,NULLIF($8,''),NULLIF($9,''),NULLIF($10,''),now(),now())`,
-		r.ID, r.TenantID, r.Name, string(r.Kind), r.Enabled, def, r.DefinitionHash,
+		r.ID, r.TenantID, r.Name, string(r.Kind), r.Enabled, string(def), r.DefinitionHash,
 		r.LegacyID, r.ResourceKey, r.BundleHash); err != nil {
 		return fmt.Errorf("insert rule: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
         INSERT INTO auto_rule_revisions (rule_id, revision, definition, definition_hash)
-        VALUES ($1,1,$2,$3)`, r.ID, def, r.DefinitionHash); err != nil {
+        VALUES ($1,1,$2,$3)`, r.ID, string(def), r.DefinitionHash); err != nil {
 		return fmt.Errorf("insert revision: %w", err)
 	}
 	return nil
@@ -146,6 +146,11 @@ func (s *Store) updateRuleTx(ctx context.Context, tx *sql.Tx, r *Rule, expectedV
 	if err != nil {
 		return err
 	}
+	return s.writeRuleRevision(ctx, tx, r, expectedVersion, def)
+}
+
+// Use JSON text for both writes. pgx simple protocol encodes []byte as bytea.
+func (s *Store) writeRuleRevision(ctx context.Context, tx *sql.Tx, r *Rule, expectedVersion int, def []byte) error {
 	var nextRev int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT revision + 1 FROM auto_rules WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL FOR UPDATE`,
@@ -162,7 +167,7 @@ func (s *Store) updateRuleTx(ctx context.Context, tx *sql.Tx, r *Rule, expectedV
                version=version+1, updated_at=now(),
                bundle_hash=COALESCE(NULLIF($8,''), bundle_hash)
          WHERE id=$1 AND tenant_id=$2 AND version=$7 AND deleted_at IS NULL`,
-		r.ID, r.TenantID, r.Name, def, r.DefinitionHash, nextRev, expectedVersion, r.BundleHash)
+		r.ID, r.TenantID, r.Name, string(def), r.DefinitionHash, nextRev, expectedVersion, r.BundleHash)
 	if err != nil {
 		return err
 	}
@@ -172,7 +177,7 @@ func (s *Store) updateRuleTx(ctx context.Context, tx *sql.Tx, r *Rule, expectedV
 	}
 	if _, err := tx.ExecContext(ctx, `
         INSERT INTO auto_rule_revisions (rule_id, revision, definition, definition_hash)
-        VALUES ($1,$2,$3,$4)`, r.ID, nextRev, def, r.DefinitionHash); err != nil {
+        VALUES ($1,$2,$3,$4)`, r.ID, nextRev, string(def), r.DefinitionHash); err != nil {
 		return err
 	}
 	r.Revision = nextRev

@@ -5,16 +5,33 @@ import (
 	"project/initialize"
 	"project/internal/dal"
 	"project/internal/model"
+	"project/internal/notificationtest"
 	"project/pkg/global"
+	"project/pkg/utils"
 	"sync"
 	"testing"
 	"time"
 )
 
+func TestAppPushRejectsRegistrationWithoutInstallationIdentity(t *testing.T) {
+	t.Setenv("APP_PUSH_APP_ID", "app-a")
+	claims := &utils.UserClaims{ID: "member", TenantID: "tenant-a"}
+	claims.ExpiresAt = time.Now().Add(time.Hour).Unix()
+	for _, req := range []model.CreateMessagePushReq{
+		{PushId: "device", DeviceType: "android"},
+		{PushId: "device", DeviceType: "android", AppID: "app-a"},
+		{PushId: "device", DeviceType: "android", InstallationID: "install-a", AppID: "other"},
+	} {
+		if _, err := GroupApp.MessagePush.BindDevice(context.Background(), &req, claims, "token"); err == nil {
+			t.Fatal("invalid device registration accepted")
+		}
+	}
+}
+
 func TestAppDeviceLifecycle(t *testing.T) {
-	openSourceCompatPGFixture(t)
+	notificationtest.Open(t)
 	previous := global.REDIS
-	global.REDIS = startLegacyNotificationRedis(t)
+	global.REDIS = startAppPushTestRedis(t)
 	t.Cleanup(func() { global.REDIS.Close(); global.REDIS = previous })
 	if err := initialize.ApplyAppPushSchema(global.DB); err != nil {
 		t.Fatal(err)
@@ -106,7 +123,7 @@ func TestAppDeviceLifecycle(t *testing.T) {
 }
 
 func TestAppAlarmDetailTenantScope(t *testing.T) {
-	openSourceCompatPGFixture(t)
+	notificationtest.Open(t)
 	if err := global.DB.AutoMigrate(&model.AlarmInfo{}, &model.AlarmHistory{}); err != nil {
 		t.Fatal(err)
 	}

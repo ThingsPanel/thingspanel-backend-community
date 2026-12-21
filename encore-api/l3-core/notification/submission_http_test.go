@@ -28,9 +28,6 @@ func (v *coreVerifierFixture) VerifySource(context.Context, string) (SourcePrinc
 	v.calls++
 	return v.source, nil
 }
-func (v *coreVerifierFixture) VerifySourceProjection(context.Context, string) (SourceProjectionPrincipal, error) {
-	return SourceProjectionPrincipal{}, errors.New("unused")
-}
 func (v *coreVerifierFixture) VerifyReceipt(context.Context, string, string) (ReceiptPrincipal, error) {
 	return ReceiptPrincipal{}, errors.New("unused")
 }

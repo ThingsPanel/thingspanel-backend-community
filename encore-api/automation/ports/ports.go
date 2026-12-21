@@ -28,9 +28,9 @@ var ErrLabelNotExposed = errors.New("device directory does not expose device lab
 
 // Config is resolved from the environment so no secret is baked into code.
 type Config struct {
-	CommunityBaseURL            string
-	CommunityToken              string
-	SourceReaderToken           string
+	CommunityBaseURL string
+	CommunityToken   string
+
 	NotificationURL             string
 	NotificationServiceIdentity string
 	DeploymentID                string
@@ -41,9 +41,9 @@ type Config struct {
 func FromEnv() Config {
 	timeout := 15 * time.Second
 	cfg := Config{
-		CommunityBaseURL:            strings.TrimRight(os.Getenv("TP_COMMUNITY_BASE_URL"), "/"),
-		CommunityToken:              os.Getenv("TP_AUTOMATION_SERVICE_TOKEN"),
-		SourceReaderToken:           os.Getenv("TP_NOTIFICATION_SOURCE_READER_TOKEN"),
+		CommunityBaseURL: strings.TrimRight(os.Getenv("TP_COMMUNITY_BASE_URL"), "/"),
+		CommunityToken:   os.Getenv("TP_AUTOMATION_SERVICE_TOKEN"),
+
 		NotificationURL:             strings.TrimRight(os.Getenv("TP_NOTIFICATION_URL"), "/"),
 		NotificationServiceIdentity: os.Getenv("NOTIFICATION_SERVICE_TOKEN"),
 		DeploymentID:                envOr("TP_SOURCE_DEPLOYMENT_ID", "automation-rewrite"),
@@ -325,7 +325,8 @@ func (h *HTTPCommandOwner) ActivateScene(ctx context.Context, tenantID, sceneID 
 type NotificationRequest struct {
 	TenantID       string
 	PolicyID       string
-	GroupRevision  int64
+	UseDefault     bool
+	GroupRevision  int64 // Only for outbox rows frozen before the cutover.
 	SourceEventID  string
 	ActionID       string
 	Subject        string
@@ -407,21 +408,35 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 	if variables == nil {
 		variables = map[string]any{}
 	}
+	if req.UseDefault == (req.PolicyID != "") || (req.UseDefault && req.GroupRevision != 0) {
+		return NotificationResult{State: NotificationFailed, Message: "invalid_policy_choice"}, nil
+	}
+	format := time.RFC3339Nano
+	// Keep the canonical digest of pre-cutover retries.
+	if req.GroupRevision > 0 {
+		format = time.RFC3339
+	}
 	body := map[string]any{
-		"schemaVersion":       "1.0",
-		"sourceDeploymentId":  h.cfg.DeploymentID,
-		"sourceEventId":       req.SourceEventID,
-		"actionId":            req.ActionID,
-		"tenantId":            req.TenantID,
-		"notificationGroupId": req.PolicyID,
-		"groupRevision":       req.GroupRevision,
-		"occurredAt":          occurred.UTC().Format(time.RFC3339),
-		"expiresAt":           expires.UTC().Format(time.RFC3339),
+		"schemaVersion":      "1.0",
+		"sourceDeploymentId": h.cfg.DeploymentID,
+		"sourceEventId":      req.SourceEventID,
+		"actionId":           req.ActionID,
+		"tenantId":           req.TenantID,
+		"occurredAt":         occurred.UTC().Format(format),
+		"expiresAt":          expires.UTC().Format(format),
 		"payload": map[string]any{
 			"subject":   req.Subject,
 			"text":      req.Text,
 			"variables": variables,
 		},
+	}
+	if req.UseDefault {
+		body["useDefault"] = true
+	} else {
+		body["notificationGroupId"] = req.PolicyID
+		if req.GroupRevision > 0 {
+			body["groupRevision"] = req.GroupRevision
+		}
 	}
 	raw, _ := json.Marshal(body)
 	var resp *http.Response

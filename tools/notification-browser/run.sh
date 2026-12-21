@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+[[ "${SCENARIO:-}" == fresh || "${SCENARIO:-}" == upgrade ]]
+if [[ "$SCENARIO" == upgrade ]]; then
+ (cd ../../encore-api; CGO_ENABLED=0 go build -mod=readonly -tags notification_standalone -o ../tools/notification-browser/cutover ./cmd/notification-cutover)
+fi
 mkdir -p browser-catalog
 python3 prepareqa.py
 (cd ../../notification-adapters; go build -o ../tools/notification-browser/notifyctl ./cmd/notifyctl)
@@ -14,12 +18,6 @@ pull() {
  docker image inspect "$1" >/dev/null 2>&1 && return 0
  if [[ "$1" == *thingspanel-*:v1.4.* ]]; then
    local ref=${1#registry.cn-hangzhou.aliyuncs.com/}
-   if [[ "$ref" == *:v1.4.8 ]]; then
-     for n in {1..40}; do
-       if docker pull "ghcr.io/$ref" && docker tag "ghcr.io/$ref" "$1"; then return; fi
-       sleep 15
-     done
-   fi
    if docker pull "ghcr.io/$ref" && docker tag "ghcr.io/$ref" "$1"; then return;fi
  fi
  docker pull "$1" || {
@@ -30,6 +28,11 @@ pull() {
 start(){
  local instance=$1
  local root="$PWD/$instance"
+ local migrate=false
+ if [[ "$instance" == upgrade && "$2" == proposed ]]; then
+   migrate=true
+   (cd "$root"; sudo docker compose stop)
+ fi
  mkdir -p "$root"
  sudo cp -a "../../$2/." "$root/"
  sed "s/1648/$3/g;s/236.80/236.$4/g" "$5.yml" > "$root/qa.yml"
@@ -47,6 +50,9 @@ ENV
  sudo python3 -B config/native/prepare.py
  for image in $(sudo docker compose config --images | sort -u); do pull "$image";done
  sudo python3 -B config/native/prepare.py --bootstrap --refresh-devices
+ if [[ "$migrate" == true ]]; then
+   sudo python3 -B ../upgrade-policy.py
+ fi
  sudo docker compose up -d --pull never --wait --wait-timeout 300 || { sudo docker compose ps -a; exit 1; }
  sudo python3 -B config/native/prepare.py --verify
  )
@@ -56,7 +62,13 @@ exercise(){
  TP_QA_ONLY_IDENTITIES=1 python3 "$d/setup.py"
  python3 browser.py "$d" install
  TP_QA_UI_ACCOUNT_READY=1 python3 "$d/setup.py"
- for phase in seed policy rise clear;do python3 "$d/run-hydro.py" "$phase";done
+ for phase in seed policy rise clear;do
+   if [[ "$d" == upgrade-wecom && "$phase" == policy ]]; then
+     TP_QA_SEED_PREVIOUS=1 python3 "$d/run-hydro.py" "$phase"
+   else
+     python3 "$d/run-hydro.py" "$phase"
+   fi
+ done
  python3 browser.py "$d" records
  if [ "$2" = generic ]; then
    test "$(docker ps -q --filter label=io.thingspanel.notification.instance | wc -l)" -eq 1

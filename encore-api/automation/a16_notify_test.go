@@ -3,7 +3,6 @@ package automation
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -14,68 +13,25 @@ import (
 	"encore.app/automation/store"
 )
 
-type resolvingNotifier struct {
-	scriptedNotifier
-	snapshot   ports.NotificationPolicy
-	resolveErr error
-	resolved   int
-}
-
-func (n *resolvingNotifier) ResolvePolicy(_ context.Context, _, _ string) (ports.NotificationPolicy, error) {
-	n.resolved++
-	return n.snapshot, n.resolveErr
-}
-
-func TestDefaultAlarmPolicyIsFrozenBeforeDelivery(t *testing.T) {
+func TestDefaultAlarmQueuesSelectionBeforeContactingCore(t *testing.T) {
 	e := newEnv(t)
-	n := &resolvingNotifier{snapshot: ports.NotificationPolicy{Configured: true, PolicyID: "native-original", GroupRevision: 3}}
-	e.withNotifier(n)
-	e.alarmPolicy(func(d *domain.Definition) { d.Alarm.NotifyUseDefault = true })
-	e.ingest("default-snapshot", e.dev1, "temperature", 35.0, "")
-	// A default change after the alarm cannot reroute its queued message.
-	n.snapshot = ports.NotificationPolicy{Configured: true, PolicyID: "native-new", GroupRevision: 9}
-	e.advance(time.Second)
-	e.tick()
-	if n.resolved != 1 || n.count() != 1 {
-		t.Fatalf("resolve=%d send=%d", n.resolved, n.count())
-	}
-	if sent := n.at(0); sent.PolicyID != "native-original" || sent.GroupRevision != 3 {
-		t.Fatalf("queued notification was rerouted: %+v", sent)
-	}
-}
-
-func TestUnavailableDefaultKeepsAlarmAndNeverSends(t *testing.T) {
-	e := newEnv(t)
-	n := &resolvingNotifier{resolveErr: errors.New("unavailable")}
+	n := &scriptedNotifier{results: []ports.NotificationResult{{State: ports.NotificationAcceptanceUnknown}}}
 	e.withNotifier(n)
 	policy := e.alarmPolicy(func(d *domain.Definition) { d.Alarm.NotifyUseDefault = true })
 	e.ingest("default-unavailable", e.dev1, "temperature", 35.0, "")
+	if n.count() != 0 || e.activeAlarm(policy.PolicyKey(), e.dev1) == nil {
+		t.Fatal("alarm must commit before submission")
+	}
 	e.advance(time.Second)
 	e.tick()
+	if n.count() != 1 {
+		t.Fatal("missing queued event")
+	}
+	if sent := n.at(0); !sent.UseDefault || sent.PolicyID != "" || sent.GroupRevision != 0 || sent.OccurredAt.IsZero() {
+		t.Fatalf("lost default selection: %+v", sent)
+	}
 	if e.activeAlarm(policy.PolicyKey(), e.dev1) == nil {
-		t.Fatal("alarm must survive")
-	}
-	if n.count() != 0 {
-		t.Fatal("unavailable default must not send")
-	}
-	var count int
-	if err := e.st.DB.QueryRowContext(e.ctx(), `SELECT count(*) FROM auto_outbox WHERE tenant_id=$1 AND state='unresolved'`, e.tenant).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("missing unresolved evidence: %d %v", count, err)
-	}
-}
-
-func TestNoDefaultRecordsAlarmWithoutNotification(t *testing.T) {
-	e := newEnv(t)
-	n := &resolvingNotifier{}
-	e.withNotifier(n)
-	policy := e.alarmPolicy(func(d *domain.Definition) { d.Alarm.NotifyUseDefault = true })
-	e.ingest("no-default", e.dev1, "temperature", 35.0, "")
-	if e.activeAlarm(policy.PolicyKey(), e.dev1) == nil {
-		t.Fatal("alarm must exist")
-	}
-	var count int
-	if err := e.st.DB.QueryRowContext(e.ctx(), `SELECT count(*) FROM auto_outbox WHERE tenant_id=$1`, e.tenant).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("unexpected delivery intent: %d %v", count, err)
+		t.Fatal("notification failure lost the alarm")
 	}
 }
 
@@ -127,13 +83,13 @@ func (e *testEnv) withNotifier(n ports.NotificationOwner) {
 }
 
 // notifyDefinition is a one-step scene that only notifies.
-func (e *testEnv) notifyDefinition(text string, revision int64) domain.Definition {
+func (e *testEnv) notifyDefinition(text string) domain.Definition {
 	def := e.baseDefinition()
 	def.Kind = domain.KindScene
 	def.Trigger = domain.Trigger{}
 	def.Steps = []domain.Step{{
 		Kind: domain.StepNotify, NotificationPolicyID: "np-1",
-		NotificationRevision: revision, Value: text,
+		Value: text,
 	}}
 	return def
 }
@@ -167,7 +123,7 @@ func TestA202WithAcceptanceIsHandedOffNotDelivered(t *testing.T) {
 	}}}
 	e.withNotifier(n)
 
-	rule := e.createRule(e.notifyDefinition("门已打开", 7))
+	rule := e.createRule(e.notifyDefinition("门已打开"))
 	run, err := e.rt.RunNow(e.ctx(), rule, e.dev1)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -208,7 +164,7 @@ func TestALostAcceptanceAnswerIsReplayedWithTheSameFrozenIntent(t *testing.T) {
 	}}
 	e.withNotifier(n)
 
-	rule := e.createRule(e.notifyDefinition("阀门已关", 3))
+	rule := e.createRule(e.notifyDefinition("阀门已关"))
 	run, err := e.rt.RunNow(e.ctx(), rule, e.dev1)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -257,7 +213,7 @@ func TestAProviderUnknownOutcomeIsNotResent(t *testing.T) {
 	}}}
 	e.withNotifier(n)
 
-	rule := e.createRule(e.notifyDefinition("泵已启动", 1))
+	rule := e.createRule(e.notifyDefinition("泵已启动"))
 	run, err := e.rt.RunNow(e.ctx(), rule, e.dev1)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -290,7 +246,7 @@ func TestEditingTheNotificationGroupDoesNotRewriteAQueuedMessage(t *testing.T) {
 	}}
 	e.withNotifier(n)
 
-	rule := e.createRule(e.notifyDefinition("原文本", 5))
+	rule := e.createRule(e.notifyDefinition("原文本"))
 	run, err := e.rt.RunNow(e.ctx(), rule, e.dev1)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -301,7 +257,7 @@ func TestEditingTheNotificationGroupDoesNotRewriteAQueuedMessage(t *testing.T) {
 	edited.Definition = rule.Definition
 	edited.Definition.Steps = []domain.Step{{
 		Kind: domain.StepNotify, NotificationPolicyID: "np-2",
-		NotificationRevision: 9, Value: "改过的文本",
+		Value: "改过的文本",
 	}}
 	edited.DefinitionHash = domain.DefinitionHash(edited.Definition)
 	if err := e.st.UpdateRule(e.ctx(), &edited, rule.Version); err != nil {
@@ -318,8 +274,8 @@ func TestEditingTheNotificationGroupDoesNotRewriteAQueuedMessage(t *testing.T) {
 	if sent.Text != "原文本" {
 		t.Fatalf("a queued message must not be rewritten, got %q", sent.Text)
 	}
-	if sent.GroupRevision != 5 {
-		t.Fatalf("the frozen group revision must be kept, got %d", sent.GroupRevision)
+	if sent.GroupRevision != 0 {
+		t.Fatal("a rule pinned a draft revision")
 	}
 	if sent.PolicyID != "np-1" {
 		t.Fatalf("the frozen policy must be kept, got %q", sent.PolicyID)
@@ -341,7 +297,6 @@ func TestAnAlarmAndItsNotificationAreCommittedTogether(t *testing.T) {
 
 	policy := e.alarmPolicy(func(d *domain.Definition) {
 		d.Alarm.NotifyPolicyID = "np-alarm"
-		d.Alarm.NotifyRevision = 4
 	})
 	e.ingest("ev-a16-alarm-1", e.dev1, "temperature", 35.0, "")
 
@@ -367,8 +322,8 @@ func TestAnAlarmAndItsNotificationAreCommittedTogether(t *testing.T) {
 	if err := json.Unmarshal(item.Payload, &body); err != nil {
 		t.Fatalf("payload: %v", err)
 	}
-	if body["group_revision"] != float64(4) {
-		t.Fatalf("the group revision must be frozen: %v", body["group_revision"])
+	if body["group_revision"] != nil || body["policy_id"] != "np-alarm" || body["occurred_at"] == nil {
+		t.Fatal("missing policy choice or event time")
 	}
 
 	// Dispatching it hands it off, and the alarm is still active.

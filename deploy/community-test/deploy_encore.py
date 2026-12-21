@@ -1,4 +1,4 @@
-"""Deploy only the Encore and notification services on the community test host."""
+"""Coordinate community backend, Encore and notification deployment on the test host."""
 import fcntl
 import json
 import os
@@ -11,10 +11,12 @@ import tarfile
 import time
 import urllib.request
 import urllib.error
+import yaml
 from encore_migrations import source_migrations, pending_migrations
 from deployment_guard import restore_services_on_failure
 from encore_artifacts import validate_prebuilt_image, artifact_sha256, prepare_import_capacity
 from notification_identity import prepare_notification_identity, retire_notification_renewal
+from notification_cutover import NotificationCutover
 
 ROOT = pathlib.Path('/opt/tp-community-actions')
 RUNTIME = pathlib.Path('/opt/tp-community-main-20261028')
@@ -92,10 +94,11 @@ run(['docker','load','-i',str(release / 'image.tar.gz')], timeout=240)
 image_id = json.loads(run(['docker', 'image', 'inspect', image]))[0]['Id']
 validate_prebuilt_image(image_manifest,manifest,SHA,image_id)
 
-prepare_notification_identity(RUNTIME)
+coordinated = sys.argv[2:] == ['--with-backend']
+if sys.argv[2:] and not coordinated:
+    raise SystemExit('Invalid rollout option')
 compose = RUNTIME / 'compose.encore.private.json'
-before = compose.read_bytes()
-config = json.loads(before.decode())
+config = json.loads(compose.read_text())
 services = ['encore-api', 'notification-core']
 old_images = {name: config['services'][name]['image'] for name in services}
 runtime = json.loads((RUNTIME / 'runtime.encore.private.json').read_text())
@@ -129,6 +132,11 @@ for logical, directory in resources.items():
     plans.append((database, db['username'], pending))
 
 compose_args = ['docker', 'compose', '-f', str(compose)]
+notification_paths = (
+    '/api/v2/notification-groups',
+    '/api/v2/notification-policy-publications?nativeGroupId=readiness',
+    '/api/v2/notification-default-policy',
+)
 
 
 def wait_healthy(expected):
@@ -142,14 +150,13 @@ def wait_healthy(expected):
             health = json.load(urllib.request.urlopen('http://127.0.0.1:14000/v1/health', timeout=5))
             if health.get('status') != 'ok':
                 raise RuntimeError('Encore health failed')
-            # Protected notification endpoint: 401 confirms its HTTP/auth stack is alive.
-            try:
-                urllib.request.urlopen('http://127.0.0.1:18091/api/v2/notification-groups', timeout=5)
-            except urllib.error.HTTPError as error:
-                if error.code != 401:
-                    raise
-            else:
-                raise RuntimeError('Notification endpoint accepted an unauthenticated request')
+            for path in notification_paths:
+                try:
+                    with urllib.request.urlopen('http://127.0.0.1:18091' + path, timeout=5):
+                        raise RuntimeError('Notification endpoint accepted an unauthenticated request')
+                except urllib.error.HTTPError as error:
+                    if error.code != 401:
+                        raise
             return
         except Exception:
             time.sleep(2)
@@ -165,7 +172,7 @@ def verify_tenant_once():
     token = (login.get('data') or {}).get('token')
     if not token:
         raise RuntimeError('Independent acceptance tenant login failed')
-    for path in ['/api/v2/thing-models', '/api/v2/notification-groups', '/automation-core/v1/rules?limit=5']:
+    for path in ['/api/v2/thing-models', *notification_paths, '/automation-core/v1/rules?limit=5']:
         request = urllib.request.Request('http://127.0.0.1' + path,
             headers={'Host': 'c.thingspanel.cn', 'Authorization': 'Bearer ' + token, 'x-token': token})
         try:
@@ -176,7 +183,9 @@ def verify_tenant_once():
         with response:
             if response.status != 200:
                 raise RuntimeError('Acceptance tenant native API failed')
-            json.load(response)
+            result = json.load(response)
+            if path in notification_paths and result.get('code') != 200:
+                raise RuntimeError('Acceptance tenant notification request failed')
 
 
 def verify_tenant():
@@ -189,9 +198,21 @@ def verify_tenant():
             time.sleep(2 ** attempt)
 
 
-with restore_services_on_failure(compose, services, run):
-    if any(pending for _, _, pending in plans):
-        run(compose_args + ['stop'] + services)
+def deploy_backend():
+    if coordinated:
+        subprocess.run([sys.executable, str(ROOT / 'incoming/deploy_backend.py'), SHA, str(lock.fileno())],
+                       check=True, pass_fds=(lock.fileno(),))
+    else:
+        prepare_notification_identity(RUNTIME)
+
+
+def stop_native():
+    run(compose_args + ['stop'] + services)
+
+
+def migrate():
+    if cutover.phase == 'completed' and any(pending for _, _, pending in plans):
+        stop_native()
     for database, role, pending in plans:
         if not pending:
             continue
@@ -202,6 +223,21 @@ with restore_services_on_failure(compose, services, run):
                 migration['version'], migration['filename'], migration['checksum'])
         script += 'UPDATE schema_migrations SET version={}, dirty=false; COMMIT;'.format(pending[-1]['version'])
         sql(database, script)
+
+
+app = pathlib.Path('/home/thingspanel/thingspanel-backend-community')
+relational = yaml.safe_load((app / 'configs/conf.yml').read_text())['relational']
+if relational['driver'] != 'postgres':
+    raise RuntimeError('The 47 notification rollout requires the existing PostgreSQL platform')
+platform = relational['postgres']['platform']['database']
+cutover = NotificationCutover(RUNTIME, release, manifest, config['services'], runtime['sql_servers'][0],
+                              platform, coordinated)
+normal_rollout = cutover.phase == 'completed'
+with restore_services_on_failure(compose, services, run,
+                                 allow_restore=lambda: normal_rollout or cutover.phase == 'initial'):
+    cutover.upgrade(run, stop_native, migrate, deploy_backend)
+    config = json.loads(compose.read_text())
+    cutover.configure_email(config['services'])
     for name in services:
         config['services'][name]['image'] = image
     temp = compose.with_name('compose.encore.next.private.json')
@@ -248,10 +284,12 @@ with restore_services_on_failure(compose, services, run):
         raise RuntimeError('Native scheduler acceptance failed')
 
     retire_notification_renewal(RUNTIME, ROOT, run)
+    cutover.complete()
 
     (release / 'deployment.json').write_text(json.dumps({'commit': SHA, 'image': image, 'image_id': image_id,
         'scheduler': 'tp-automation-tick.timer',
         'notification_identity': 'automatic-scoped-leases',
+        'notification_upgrade': cutover.phase,
         'pruned_artifacts':pruned_artifacts,
         'import_headroom_bytes':IMPORT_HEADROOM_BYTES,
         'previous_images': old_images, 'migrations_applied': {database: [m['version'] for m in pending]

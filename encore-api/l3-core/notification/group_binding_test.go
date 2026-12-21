@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"encore.app/l3-core/notification/contract"
 )
@@ -13,7 +14,10 @@ import (
 type bindingMembers struct{}
 
 func (bindingMembers) ResolveMember(_ context.Context, t, id, field string) ([]contract.Recipient, error) {
-	if t != "t" || field != "email" || id == "missing" {
+	if id == "missing" {
+		return nil, errContactMissing
+	}
+	if t != "t" || field != "email" || id == "offline" {
 		return nil, ErrLegacyDirectoryUnavailable
 	}
 	return []contract.Recipient{{Kind: "email", Address: id + "@example.test"}}, nil
@@ -34,7 +38,7 @@ func TestBindingPostgres(t *testing.T) {
  INSERT INTO notification_template_versions(tenant_id,id,template_id,name,event_type,channel,title,body,version,revision) VALUES ('t','v1','tpl','Water','alarm','email','{{subject}}','{{text}} / {{alarmId}}',2,1)`)
 	principal := UserPrincipal{UserID: "admin", TenantID: "t", Scopes: []string{"notification:manage", "notification:read"}, Roles: []string{"TENANT_ADMIN"}}
 	validator := &TargetValidator{Instances: s, Plugins: s}
-	planner := &SourceResolver{Groups: s, Projections: s, Members: bindingMembers{}, ValidateTarget: validator.Validate}
+	planner := &SourceResolver{Groups: s, Policies: s, Members: bindingMembers{}, ValidateTarget: validator.Validate}
 	h := &NotificationHTTPHandler{Core: &Core{Planner: planner, Store: s}, Store: s}
 	call := func(method, path, body string, v2 bool, status int) string {
 		t.Helper()
@@ -97,14 +101,8 @@ func TestBindingPostgres(t *testing.T) {
 	if e != nil || old.Revision != 1 || !strings.Contains(string(old.Bindings[0].ContentBinding), "v1") {
 		t.Fatal(old, e)
 	}
-	source := SourceProjectionPrincipal{DeploymentID: "dep", TenantIDs: []string{"t"}}
-	req := contract.SourceGroupProjectionRequest{SourceDeploymentID: "dep", TenantID: "t", LegacyGroupID: "legacy", NotificationGroupID: id, GroupRevision: 1}
-	if _, e = s.RegisterGroupProjection(context.WithValue(ctx, bindingCapability{}, false), source, req); e == nil {
-		t.Fatal("legacy projection allowed")
-	}
-	if _, e = s.RegisterGroupProjection(context.WithValue(ctx, bindingCapability{}, true), source, req); e != nil {
-		t.Fatal(e)
-	}
+	s.managedSourceDeployment = "dep"
+	publishFixture(t, s, "t", id, 1)
 	call("PUT", "/"+id, put, true, 200)
 	refs, e := s.recipientPolicyReferences(ctx, "t", "rg", nil)
 	if e != nil || refs.(map[string]any)["total"] != 1 {
@@ -112,6 +110,7 @@ func TestBindingPostgres(t *testing.T) {
 	}
 	_, event := sourceResolverFixture()
 	event.TenantID = "t"
+	event.OccurredAt = time.Now().UTC().Format(time.RFC3339Nano)
 	event.NotificationGroupID = id
 	event.SourceDeploymentID = "dep"
 	event.ExpiresAt = "2099-01-01T00:00:00Z"
@@ -137,11 +136,8 @@ func TestBindingPostgres(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	req.LegacyGroupID = "legacy-auto"
-	req.NotificationGroupID = dg.ID
-	if _, e = s.RegisterGroupProjection(context.WithValue(ctx, bindingCapability{}, true), source, req); e != nil {
-		t.Fatal(e)
-	}
+	publishFixture(t, s, "t", dg.ID, 1)
+	automation.OccurredAt = time.Now().UTC().Format(time.RFC3339Nano)
 	automation.NotificationGroupID = dg.ID
 	automation.SourceEventID = "automation-event"
 	autoAccepted, e := h.Core.ReceiveSourceEvent(ctx, SourcePrincipal{DeploymentID: "dep", TenantIDs: []string{"t"}}, "auto-direct-replay-001", automation)
@@ -171,16 +167,31 @@ func TestBindingPostgres(t *testing.T) {
 		t.Fatal(out)
 	}
 	exec(`UPDATE notification_recipient_groups SET version=2,members='[{"kind":"member","id":"alice"},{"kind":"member","id":"missing"}]'`)
-	if out := call("POST", "/preview", preview(b), true, 200); !strings.Contains(out, `"memberId":"missing"`) || !strings.Contains(out, `"targetCount":0`) {
+	if out := call("POST", "/preview", preview(b), true, 200); !strings.Contains(out, `"memberId":"missing"`) || !strings.Contains(out, `"targetCount":1`) || strings.Contains(out, "alice@") {
 		t.Fatal(out)
 	}
 	replay := receive()
 	if accepted.NotificationID != replay.NotificationID || strings.Join(accepted.DeliveryIDs, ",") != strings.Join(replay.DeliveryIDs, ",") {
 		t.Fatal("retry replaced existing plan")
 	}
-	blocked, e := planner.PlanSourceEvent(ctx, "t", event)
-	if e != nil || blocked.BlockedReason == "" || len(blocked.Deliveries) != 0 {
-		t.Fatal(blocked, e)
+	event.SourceEventID = "partial-event"
+	partial, err := h.Core.ReceiveSourceEvent(ctx, SourcePrincipal{DeploymentID: "dep", TenantIDs: []string{"t"}}, "binding-partial-event-001", event)
+	if err != nil || len(partial.DeliveryIDs) != 1 {
+		t.Fatal("valid recipient was suppressed", partial, err)
+	}
+	detail, err := s.GetNotification(ctx, "t", partial.NotificationID)
+	if err != nil || len(detail.RecipientIssues) != 1 || detail.RecipientIssues[0].Member != 2 || detail.RecipientIssues[0].Reason != "member_unavailable" {
+		t.Fatal("missing recipient issue lost", detail.RecipientIssues, err)
+	}
+	exec(`UPDATE notification_recipient_groups SET version=3,members='[{"kind":"member","id":"alice"},{"kind":"member","id":"offline"}]'`)
+	call("POST", "/preview", preview(b), true, 503)
+	event.SourceEventID = "transient-event"
+	if _, err = h.Core.ReceiveSourceEvent(ctx, SourcePrincipal{DeploymentID: "dep", TenantIDs: []string{"t"}}, "binding-transient-001", event); err == nil {
+		t.Fatal("transient directory failure accepted a partial event")
+	}
+	var attempts int
+	if err = db.QueryRow("SELECT count(*) FROM notification_requests WHERE source_event_id='transient-event'").Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatal("transient failure retained an intake record", attempts, err)
 	}
 }
 

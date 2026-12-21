@@ -194,20 +194,35 @@ export interface GroupView extends GroupCreate {
   id: string;
   revision: number;
   version: number;
-  migrationState: "native" | "legacy_unmigrated" | "projection_pending";
-  sourceProjections?: SourceGroupProjection[];
+  migrationState: "native" | "binding_upgrade_required";
 }
 
-export interface SourceGroupProjectionRequest {
-  sourceDeploymentId: string;
-  tenantId: string;
-  legacyGroupId: string;
-  notificationGroupId: string;
+export interface NotificationPublication {
+  nativeGroupId: string;
+  name: string;
   groupRevision: number;
+  routeVersion: number;
+  effectiveGroupRevision: number;
+  eventType?: "alarm" | "direct";
+  status: "published" | "stopped" | "unpublished" | "unavailable";
+  published: boolean;
+  ready: boolean;
 }
 
-export interface SourceGroupProjection extends SourceGroupProjectionRequest {
-  createdAt: string;
+export type NotificationPublicationChange = {
+  nativeGroupId: string;
+  expectedRouteVersion: number;
+} & ({ operation: "publish"; groupRevision: number } | { operation: "unpublish"; groupRevision?: never });
+
+export interface NotificationDefaultPolicy {
+  version: number;
+  selected: NotificationPublication | null;
+  availablePolicies: NotificationPublication[];
+}
+
+export interface NotificationDefaultChange {
+  nativeGroupId: string;
+  expectedVersion: number;
 }
 
 export interface Page<T> {
@@ -241,6 +256,7 @@ export interface DeliveryView extends DeliverySummary {
 }
 
 export interface NotificationView {
+  recipientIssues?: Array<{ binding: number; member?: number; reason: string }>;
   id: string;
   source: SourceRef;
   intakeStatus: IntakeStatus;
@@ -265,8 +281,9 @@ export interface SourceEventV1 {
   sourceEventId: string;
   actionId: string;
   tenantId: string;
-  notificationGroupId: string;
-  groupRevision: number;
+  useDefault?: true;
+  notificationGroupId?: string;
+  groupRevision?: number;
   occurredAt: string;
   expiresAt: string;
   payload: {

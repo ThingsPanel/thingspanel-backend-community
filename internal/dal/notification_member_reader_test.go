@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"project/internal/notificationtest"
 	"project/pkg/global"
 )
 
@@ -31,7 +32,7 @@ func createNotificationMemberReaderUsersFixture(t *testing.T) {
 }
 
 func TestResolveNotificationMemberContactIsTenantAndStatusScoped(t *testing.T) {
-	openNotificationSourceFixture(t)
+	notificationtest.Open(t)
 	createNotificationMemberReaderUsersFixture(t)
 	ctx := context.Background()
 
@@ -56,7 +57,7 @@ func TestResolveNotificationMemberContactIsTenantAndStatusScoped(t *testing.T) {
 }
 
 func TestResolveNotificationTenantRequiresActiveTenantAdmin(t *testing.T) {
-	openNotificationSourceFixture(t)
+	notificationtest.Open(t)
 	createNotificationMemberReaderUsersFixture(t)
 	ctx := context.Background()
 	active, err := ResolveNotificationTenant(ctx, "tenant-active")

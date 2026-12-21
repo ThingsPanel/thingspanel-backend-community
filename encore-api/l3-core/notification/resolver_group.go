@@ -19,13 +19,13 @@ type MemberResolver interface {
 	ResolveMember(context.Context, string, string, string) ([]contract.Recipient, error)
 }
 
-type projectionReader interface {
-	ListGroupProjections(context.Context, string, string) ([]contract.SourceGroupProjection, error)
+type policyReader interface {
+	PolicyAt(context.Context, string, string, string, time.Time) (policyPublication, error)
 }
 
 type SourceResolver struct {
 	Groups         GroupResolver
-	Projections    projectionReader
+	Policies       policyReader
 	Members        MemberResolver
 	ValidateTarget func(context.Context, string, contract.SubmitDelivery) error
 	Now            func() time.Time
@@ -49,9 +49,8 @@ type contentBinding struct {
 	ParamsMapping *map[string]string `json:"paramsMapping,omitempty"`
 }
 
-// PlanSourceEvent does no submission or sending. A failure in any binding
-// returns a blocked plan with zero deliveries, including failures after a
-// preceding binding was resolved. Store separately commits the whole plan.
+// Definite contact errors are recorded per target. Transient lookup errors
+// abort planning before any delivery is accepted, so a retry cannot duplicate it.
 func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, event contract.SourceEventV1) (SourceAcceptancePlan, error) {
 	plan := SourceAcceptancePlan{Event: event}
 	blocked := func(reason string) (SourceAcceptancePlan, error) {
@@ -59,7 +58,7 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 		plan.BlockedReason = reason
 		return plan, nil
 	}
-	if tenant == "" || event.TenantID != tenant || r.Groups == nil || r.Projections == nil || r.ValidateTarget == nil {
+	if tenant == "" || event.TenantID != tenant || r.Groups == nil || r.Policies == nil || r.ValidateTarget == nil {
 		return plan, ErrGroupResolution
 	}
 	now := time.Now()
@@ -73,7 +72,36 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 	if !expires.After(now) {
 		return blocked("blocked_expired")
 	}
-	group, err := r.Groups.ResolvePublished(ctx, tenant, event.NotificationGroupID, event.GroupRevision)
+	occurred, err := time.Parse(time.RFC3339Nano, event.OccurredAt)
+	if err != nil || !validPolicySelection(event) {
+		return plan, coreFailure(422, "invalid_source_event")
+	}
+	eventType := "alarm"
+	if string(event.Payload.Variables["sourceType"]) == `"automation"` {
+		eventType = "direct"
+		if event.UseDefault {
+			return blocked("event_type_mismatch")
+		}
+	}
+	p, err := r.Policies.PolicyAt(ctx, tenant, event.SourceDeploymentID, event.NotificationGroupID, occurred)
+	if err != nil {
+		return plan, err
+	}
+	if event.UseDefault && p.ID == "" {
+		return blocked("no_default")
+	}
+	if !event.UseDefault && p.ID != event.NotificationGroupID {
+		return blocked("policy_unavailable")
+	}
+	if !p.Published || p.Revision < 1 || (event.GroupRevision > 0 && event.GroupRevision != p.Revision) {
+		return blocked("group_revision_unavailable")
+	}
+	event.NotificationGroupID, event.GroupRevision = p.ID, p.Revision
+	plan.Event = event
+	if p.EventType != "" && p.EventType != eventType {
+		return blocked("event_type_mismatch")
+	}
+	group, err := r.Groups.ResolvePublished(ctx, tenant, p.ID, p.Revision)
 	if err != nil {
 		var storeError *StoreError
 		if errors.As(err, &storeError) && storeError.Kind == StoreErrorNotFound {
@@ -81,27 +109,8 @@ func (r *SourceResolver) PlanSourceEvent(ctx context.Context, tenant string, eve
 		}
 		return plan, ErrGroupResolution
 	}
-	if group.ID != event.NotificationGroupID || group.Revision != event.GroupRevision || !group.Enabled {
+	if group.ID != p.ID || group.Revision != p.Revision || !group.Enabled {
 		return blocked("group_revision_unavailable")
-	}
-	projections, err := r.Projections.ListGroupProjections(ctx, tenant, group.ID)
-	if err != nil {
-		return plan, ErrGroupResolution
-	}
-	mapped := false
-	for _, p := range projections {
-		if p.TenantID == tenant && p.SourceDeploymentID == event.SourceDeploymentID && p.NotificationGroupID == group.ID && p.GroupRevision == group.Revision {
-			mapped = true
-			break
-		}
-	}
-	if !mapped {
-		return blocked("source_projection_unavailable")
-	}
-	// Automation uses direct templates. Preserve the signed sourceType for history.
-	eventType := "alarm"
-	if string(event.Payload.Variables["sourceType"]) == `"automation"` {
-		eventType = "direct"
 	}
 	return r.planBindings(ctx, tenant, event, group, eventType, newBindingReport())
 }
@@ -129,6 +138,10 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 	seen := map[string]bool{}
 	for index, binding := range group.Bindings {
 		report.field = "bindings[" + itoa(index) + "]"
+		skipRecipient := func(reason string, position int, member string) {
+			plan.RecipientIssues = append(plan.RecipientIssues, contract.RecipientIssue{Binding: index + 1, Member: position, Reason: reason})
+			report.Errors = append(report.Errors, bindingIssue{Reason: reason, Field: report.field + ".recipientSource", MemberID: member})
+		}
 		if binding.BindingID == "" || binding.InstanceID == "" {
 			return blocked("invalid_group_binding")
 		}
@@ -166,6 +179,9 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 			res, ok := cache[key]
 			if !ok {
 				res, err = catalog.ResolveRecipientGroup(ctx, tenant, source.GroupID, string(channel), r.Members)
+				if errors.Is(err, errLegacyDirectoryScopeForbidden) {
+					return blocked("member_scope_forbidden")
+				}
 				if err != nil {
 					return bindingLookupFailure(err, "recipient_group_unavailable", blocked)
 				}
@@ -176,10 +192,10 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 			}
 			report.GroupVersions[source.GroupID] = res.Version
 			for _, m := range res.Missing {
-				report.Errors = append(report.Errors, bindingIssue{Reason: m.Reason, Field: report.field + ".recipientSource", MemberID: m.ID})
+				skipRecipient(m.Reason, m.position, m.ID)
 			}
-			if len(res.Missing) > 0 || len(res.Targets) == 0 {
-				return blocked("missing_address")
+			if len(res.Targets) == 0 && len(res.Missing) == 0 {
+				skipRecipient("missing_address", 0, "")
 			}
 			targets = res.Targets
 		case "literal":
@@ -198,11 +214,20 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 				return blocked("member_contact_unavailable")
 			}
 			targets, err = r.Members.ResolveMember(ctx, tenant, *source.UserID, *source.ContactField)
-			if err == nil && len(targets) == 0 && *source.ContactField == "appDevice" {
-				continue
+			if errors.Is(err, errLegacyDirectoryScopeForbidden) {
+				return blocked("member_scope_forbidden")
+			}
+			if err != nil && !errors.Is(err, errContactMissing) {
+				return SourceAcceptancePlan{Event: event}, ErrGroupResolution
 			}
 			if err != nil || len(targets) == 0 {
-				return blocked("member_contact_unavailable")
+				reason := "missing_address"
+				if *source.ContactField == "appDevice" {
+					reason = "app_no_active_devices"
+				}
+				skipRecipient(reason, 0, *source.UserID)
+				targets = nil
+				err = nil
 			}
 			for _, target := range targets {
 				if target.Kind != *source.ContactField && !(*source.ContactField == "appDevice" && target.Kind == "user_id") {
@@ -240,8 +265,9 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 		}
 		for _, target := range targets {
 			delivery := contract.SubmitDelivery{InstanceID: binding.InstanceID, Recipient: target, Content: content}
-			if strings.TrimSpace(target.Address) == "" {
-				return blocked("member_contact_unavailable")
+			if strings.TrimSpace(target.Address) == "" || ((target.Kind == "email" || target.Kind == "phone") && !validCatalogAddress(target.Kind, target.Address)) {
+				skipRecipient("invalid_address", 0, "")
+				continue
 			}
 			wire, e := json.Marshal(delivery)
 			if e != nil {
@@ -250,6 +276,23 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 			if seen[string(wire)] {
 				report.Deduplicated++
 				continue
+			}
+			if err := r.ValidateTarget(ctx, tenant, delivery); err != nil {
+				var failure *CoreFailure
+				if errors.As(err, &failure) {
+					if failure.Status >= 500 {
+						return SourceAcceptancePlan{Event: event}, ErrGroupResolution
+					}
+					if failure.Reason == "recipient_invalid" {
+						skipRecipient("invalid_address", 0, "")
+						continue
+					}
+				}
+				var storeError *StoreError
+				if errors.As(err, &storeError) && (storeError.Kind == StoreErrorUnavailable || storeError.Kind == StoreErrorProtectorMissing) {
+					return SourceAcceptancePlan{Event: event}, ErrGroupResolution
+				}
+				return blocked("binding_target_unavailable")
 			}
 			if len(plan.Deliveries) >= 500 {
 				return blocked("target_limit_exceeded")
@@ -261,19 +304,15 @@ func (r *SourceResolver) planBindings(ctx context.Context, tenant string, event 
 			if size > 1<<20 {
 				return blocked("expanded_intent_limit_exceeded")
 			}
-			if err := r.ValidateTarget(ctx, tenant, delivery); err != nil {
-				var storeError *StoreError
-				if errors.As(err, &storeError) && (storeError.Kind == StoreErrorUnavailable || storeError.Kind == StoreErrorProtectorMissing) {
-					return SourceAcceptancePlan{Event: event}, ErrGroupResolution
-				}
-				return blocked("binding_target_unavailable")
-			}
 			seen[string(wire)] = true
 			plan.Deliveries = append(plan.Deliveries, delivery)
 		}
 	}
 	if len(plan.Deliveries) == 0 {
-		return blocked("app_no_active_devices")
+		if len(plan.RecipientIssues) > 0 {
+			return blocked(plan.RecipientIssues[0].Reason)
+		}
+		return blocked("group_has_no_targets")
 	}
 	return plan, nil
 }

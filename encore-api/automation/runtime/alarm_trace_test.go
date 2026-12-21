@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encore.app/automation/domain"
-	"encore.app/automation/ports"
 	"encore.app/automation/store"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"os"
@@ -12,14 +11,6 @@ import (
 	"time"
 )
 
-type traceResolver struct {
-	ports.NotificationOwner
-	policy ports.NotificationPolicy
-}
-
-func (n *traceResolver) ResolvePolicy(context.Context, string, string) (ports.NotificationPolicy, error) {
-	return n.policy, nil
-}
 func TestAlarmTraceSnapshot(t *testing.T) {
 	if os.Getenv("TRACE_LOCAL_PG") != "1" {
 		t.Skip("requires local PostgreSQL Unix socket")
@@ -38,11 +29,10 @@ CREATE TEMP TABLE auto_outbox(id text,tenant_id text,run_id text,step_id text,ki
 		t.Fatal(err)
 	}
 	st := store.New(db)
-	n := &traceResolver{}
-	r := New(st, nil, n, nil, time.Now)
+	r := New(st, nil, nil, nil, time.Now)
 	rule := &store.Rule{TenantID: "a", ID: "rule", BindingSource: "template", Definition: domain.Definition{Alarm: &domain.AlarmSpec{NotifyUseDefault: true}}}
 	ep := &store.Episode{ID: "ep", TenantID: "a", SubjectID: "device"}
-	for i, kind := range []string{TransitionQualified, TransitionClear} {
+	for _, kind := range []string{TransitionQualified, TransitionClear} {
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatal(err)
@@ -56,7 +46,6 @@ CREATE TEMP TABLE auto_outbox(id text,tenant_id text,run_id text,step_id text,ki
 		if err = tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		n.policy = ports.NotificationPolicy{Configured: true, PolicyID: "original", GroupRevision: int64(i + 1)}
 	}
 	trs, err := st.ListTransitions(ctx, ep.ID)
 	if err != nil || len(trs) != 2 {
@@ -71,10 +60,7 @@ CREATE TEMP TABLE auto_outbox(id text,tenant_id text,run_id text,step_id text,ki
 		if obj["original"] != true || v["source"] != "template" {
 			t.Fatal(obj)
 		}
-		if tr.Kind == TransitionQualified && (v["reason"] != "no_default" || v["eventId"] != nil) {
-			t.Fatal(v)
-		}
-		if tr.Kind == TransitionClear && (v["revision"] != float64(1) || v["outboxState"] != "pending") {
+		if v["mode"] != "default" || v["reason"] != "queued" || v["eventId"] == nil || v["outboxState"] != "pending" {
 			t.Fatal(v)
 		}
 	}

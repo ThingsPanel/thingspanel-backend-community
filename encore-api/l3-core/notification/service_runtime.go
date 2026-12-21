@@ -47,7 +47,7 @@ func initService() (*Service, error) {
 		}
 	}
 	serviceToken := os.Getenv("NOTIFICATION_SERVICE_TOKEN")
-	if directory == nil || !validateManagedServiceConfig(serviceToken, readerDeployment) {
+	if directory == nil || serviceToken == readerToken || !validateManagedServiceConfig(serviceToken, readerDeployment) {
 		return nil, errors.New("notification service identity is unavailable")
 	}
 	store.managedSourceFingerprint = serviceFingerprint(serviceToken)
@@ -90,7 +90,7 @@ func initService() (*Service, error) {
 		return nil, err
 	}
 	validator := &TargetValidator{Instances: store, Plugins: store}
-	planner := &SourceResolver{Groups: store, Projections: store, ValidateTarget: validator.Validate}
+	planner := &SourceResolver{Groups: store, Policies: store, ValidateTarget: validator.Validate}
 	if directory != nil {
 		planner.Members = directory
 	}
@@ -103,7 +103,17 @@ func initService() (*Service, error) {
 	if err := worker.Start(context.Background()); err != nil {
 		return nil, errors.New("notification worker could not start")
 	}
-	return &Service{api: api, store: store, worker: worker, managedSources: managedSources}, nil
+	verificationToken := os.Getenv("NOTIFICATION_VERIFICATION_TOKEN")
+	if verificationToken == serviceToken || verificationToken == readerToken {
+		verificationToken = ""
+	}
+	verification := &verificationHandler{
+		token: verificationToken, deployment: readerDeployment, ready: privacy.Check,
+		origin: os.Getenv("NOTIFICATION_DEFAULT_SMTP_PLUGIN_ORIGIN"),
+		config: json.RawMessage(strings.TrimSpace(os.Getenv("NOTIFICATION_VERIFICATION_SMTP_CONFIG"))),
+		claim:  store.claimVerification, send: pluginHTTP.SendInstance,
+	}
+	return &Service{api: api, store: store, worker: worker, managedSources: managedSources, verification: verification}, nil
 }
 
 func (management *ManagementService) bootstrapBuiltinPlugins(ctx context.Context, getenv func(string) string) error {

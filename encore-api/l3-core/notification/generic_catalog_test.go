@@ -29,7 +29,7 @@ func TestGenericSelectionBoundaries(t *testing.T) {
 		}
 	}
 	t.Setenv("NOTIFICATION_INSTALL_SOCKET", "/tmp/test/install.sock")
-	if installerSocket(installSelection{"example.robot", "1.0.0"}) != "/tmp/test/generic.sock" {
+	if installerSocket(installSelection{"example.robot", "1.0.0"}) != filepath.FromSlash("/tmp/test/generic.sock") {
 		t.Fatal("generic socket not isolated")
 	}
 	t.Setenv("TP_INSTALL_TEST_LOOPBACK", "")
@@ -75,36 +75,33 @@ func TestGenericInstallDatabaseLockBlocksClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	// Inspect the actual lock state. Pool startup and a slow connection must
+	// never be mistaken for a conflicting claim.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		unlock()
-		t.Fatal(err)
+	probe := func(plugin string) (bool, error) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback()
+		var acquired bool
+		err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,742190643))`, plugin).Scan(&acquired)
+		return acquired, err
 	}
-	var unrelated bool
-	if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('thingspanel.smtp',742190643))`).Scan(&unrelated); err != nil || !unrelated {
-		unlock()
-		t.Fatalf("unrelated plugin blocked: %v", err)
-	}
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('example.robot',742190643))`)
-	_ = tx.Rollback()
+	other, otherErr := probe("thingspanel.smtp")
+	same, sameErr := probe("example.robot")
 	unlock()
-	if err == nil {
-		t.Fatal("installation did not exclude parallel claims")
+	if otherErr != nil || sameErr != nil || !other || same {
+		t.Fatalf("unexpected plugin lock state: unrelated=%t (%v), installing=%t (%v)", other, otherErr, same, sameErr)
 	}
-	tx, err = db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock_shared(hashtextextended('example.robot',742190643))`); err != nil {
-		t.Fatal(err)
+	if acquired, err := probe("example.robot"); err != nil || !acquired {
+		t.Fatalf("claim still blocked after unlock: %v", err)
 	}
 }
 
 func TestGenericCatalogCacheAndFreshInstall(t *testing.T) {
-	dir, dirErr := os.MkdirTemp("/tmp", "ng-")
+	dir, dirErr := os.MkdirTemp("", "ng-")
 	if dirErr != nil {
 		t.Fatal(dirErr)
 	}
@@ -170,7 +167,7 @@ func TestGenericDirectTargetRestrictions(t *testing.T) {
 
 func TestLegacyReceiptPollingDoesNotFetchGenericCatalog(t *testing.T) {
 	store, _ := newMigratedTestStore(t)
-	dir, dirErr := os.MkdirTemp("/tmp", "ng-")
+	dir, dirErr := os.MkdirTemp("", "ng-")
 	if dirErr != nil {
 		t.Fatal(dirErr)
 	}

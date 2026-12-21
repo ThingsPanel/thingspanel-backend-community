@@ -315,15 +315,6 @@ func RewriteSlots(d domain.Definition, fn func(string) string) domain.Definition
 	if d.Alarm != nil && d.Alarm.NotifyPolicyID != "" {
 		d.Alarm.NotifyPolicyID = fn(d.Alarm.NotifyPolicyID)
 	}
-	if d.Alarm != nil && d.Alarm.NotifyAliasID != "" {
-		_, wasSlot := SlotOf(d.Alarm.NotifyAliasID)
-		d.Alarm.NotifyAliasID = fn(d.Alarm.NotifyAliasID)
-		if _, stillSlot := SlotOf(d.Alarm.NotifyAliasID); wasSlot && !stillSlot {
-			// Import choices contain native IDs, not source-deployment aliases.
-			d.Alarm.NotifyPolicyID = d.Alarm.NotifyAliasID
-			d.Alarm.NotifyAliasID = ""
-		}
-	}
 	return d
 }
 

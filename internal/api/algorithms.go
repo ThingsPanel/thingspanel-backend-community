@@ -2,10 +2,14 @@ package api
 
 import (
 	"errors"
-	"github.com/gin-gonic/gin"
 	"net/http"
+	"strings"
+
 	"project/internal/algorithm"
 	"project/pkg/global"
+	"project/pkg/utils"
+
+	"github.com/gin-gonic/gin"
 )
 
 func RegisterAlgorithms(v1 *gin.RouterGroup) {
@@ -19,18 +23,41 @@ func RegisterAlgorithms(v1 *gin.RouterGroup) {
 	routes.GET("logs", algorithmHandler("logs"))
 }
 
+func algorithmError(c *gin.Context, status, code int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+}
+
+func algorithmTenant(c *gin.Context) (string, bool) {
+	if strings.TrimSpace(c.GetHeader("x-token")) == "" {
+		algorithmError(c, http.StatusUnauthorized, 200001, "authenticated user session required")
+		return "", false
+	}
+	value, _ := c.Get("claims")
+	claims, _ := value.(*utils.UserClaims)
+	if claims == nil || strings.TrimSpace(claims.ID) == "" || strings.TrimSpace(claims.TenantID) == "" {
+		algorithmError(c, http.StatusUnauthorized, 200001, "authenticated tenant session required")
+		return "", false
+	}
+	switch strings.ToUpper(strings.TrimSpace(claims.Authority)) {
+	case "TENANT_ADMIN", "SYS_ADMIN":
+		return strings.TrimSpace(claims.TenantID), true
+	default:
+		algorithmError(c, http.StatusForbidden, 201001, "tenant administrator required")
+		return "", false
+	}
+}
+
 func algorithmHandler(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		claims, ok := defaultPolicyClaims(c)
+		tenant, ok := algorithmTenant(c)
 		if !ok {
 			return
 		}
 		db := global.DB.WithContext(c.Request.Context())
-		tenant := claims.TenantID
 		var b algorithm.Binding
 		if c.Request.Method == http.MethodPost {
 			if err := c.ShouldBindJSON(&b); err != nil {
-				writeDefaultPolicyError(c, 400, 100002, "请求参数无效")
+				algorithmError(c, http.StatusBadRequest, 100002, "请求参数无效")
 				return
 			}
 		}
@@ -52,13 +79,13 @@ func algorithmHandler(action string) gin.HandlerFunc {
 		if err != nil {
 			switch {
 			case errors.Is(err, algorithm.ErrBinding), errors.Is(err, algorithm.ErrScope), errors.Is(err, algorithm.ErrMissing), errors.Is(err, algorithm.ErrConflict), errors.Is(err, algorithm.ErrInUse):
-				writeDefaultPolicyError(c, 400, 100002, err.Error())
+				algorithmError(c, http.StatusBadRequest, 100002, err.Error())
 			default:
-				writeDefaultPolicyError(c, 503, 101001, "算法服务暂不可用")
+				algorithmError(c, http.StatusServiceUnavailable, 101001, "算法服务暂不可用")
 			}
 			return
 		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, defaultPolicyEnvelope{Code: 200, Message: "Success", Data: data})
+		c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Success", "data": data})
 	}
 }

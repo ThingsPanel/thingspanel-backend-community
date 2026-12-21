@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	"encore.app/automation/domain"
 	"encore.app/automation/ports"
@@ -46,19 +47,19 @@ func TestNotificationTerminalReplay(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		state, reason, status string
-		revision              int64
+		policy                string
 		want                  stepOutcome
 		count                 int
 	}{
-		{ports.NotificationAccepted, "ready", "handed_off", 2, stepOK, 1},
-		{ports.NotificationFailed, "group_revision_unavailable", "failed", 9999, stepFailed, 1},
-		{ports.NotificationProviderUnknown, "unknown", "provider_unknown", 2, stepOK, 1},
-		{"", "", "failed", 0, stepFailed, 0},
+		{ports.NotificationAccepted, "ready", "handed_off", "policy", stepOK, 1},
+		{ports.NotificationFailed, "group_revision_unavailable", "failed", "policy", stepFailed, 1},
+		{ports.NotificationProviderUnknown, "unknown", "provider_unknown", "policy", stepOK, 1},
+		{"", "", "failed", "", stepFailed, 0},
 	} {
 		run := &store.Run{ID: NewID(), TenantID: "A"}
 		n := &frozenNotifier{result: ports.NotificationResult{State: tc.state, Message: tc.reason, NotificationID: "N61"}}
 		rt := New(store.New(db), nil, n, nil, nil)
-		step := domain.Step{Kind: domain.StepNotify, NotificationPolicyID: "policy", NotificationRevision: tc.revision, Value: "demo"}
+		step := domain.Step{Kind: domain.StepNotify, NotificationPolicyID: tc.policy, Value: "demo"}
 		for attempt := 0; attempt < 2; attempt++ {
 			sid, _, err := rt.ensureStep(ctx, run, 0, "notify")
 			if err != nil {
@@ -86,5 +87,18 @@ func TestNotificationTerminalReplay(t *testing.T) {
 				t.Fatalf("cross-tenant replay: %v %s %s %v", ok, state, ref, err)
 			}
 		}
+	}
+}
+
+func TestNotificationRetryIsBoundedByExpiry(t *testing.T) {
+	now := time.Now()
+	end := now.Add(time.Hour)
+	for _, tc := range []struct{ attempt, seconds int }{{0, 5}, {1, 5}, {2, 10}, {5, 80}, {100, 160}} {
+		if delay := notificationRetryAt(now, end, tc.attempt).Sub(now); delay != time.Duration(tc.seconds)*time.Second {
+			t.Fatalf("attempt %d delay %v", tc.attempt, delay)
+		}
+	}
+	if !notificationRetryAt(now, now.Add(time.Second), 3).Equal(now.Add(time.Second)) {
+		t.Fatal("retry past expiry")
 	}
 }

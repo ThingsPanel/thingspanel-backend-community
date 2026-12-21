@@ -22,6 +22,5 @@
   "id": "group-fixture",
   "revision": 1,
   "version": 1,
-  "migrationState": "native",
-  "sourceProjections": []
+  "migrationState": "native"
 }

@@ -41,31 +41,3 @@ func TestGroupRevisionEncryptsBindingsAndTypedReplayReturnsOriginalVersion(t *te
 		t.Fatalf("cross-tenant group lookup: %v", err)
 	}
 }
-
-func TestSourceProjectionPinsTargetAndCapsHistory(t *testing.T) {
-	store, _ := newMigratedTestStore(t)
-	ctx := context.Background()
-	instanceID := createFixtureInstance(t, store, "tenant-projection")
-	group, err := store.CreateGroup(ctx, "tenant-projection", "projection-group-0001", strings.Repeat("3", 64), contract.GroupCreate{Name: "Projection group", Enabled: true, Bindings: []contract.GroupBinding{{BindingID: "b", InstanceID: instanceID, RecipientSource: []byte(`{}`), ContentBinding: []byte(`{}`)}}})
-	if err != nil {
-		t.Fatal("create projection group")
-	}
-	principal := SourceProjectionPrincipal{DeploymentID: "deployment-projection", TenantIDs: []string{"tenant-projection"}}
-	request := contract.SourceGroupProjectionRequest{SourceDeploymentID: principal.DeploymentID, TenantID: "tenant-projection", LegacyGroupID: "legacy-1", NotificationGroupID: group.ID, GroupRevision: 1}
-	projection, err := store.RegisterGroupProjection(ctx, principal, request)
-	if err != nil || projection.NotificationGroupID != group.ID {
-		t.Fatalf("register projection: (%+v,%v)", projection, err)
-	}
-	changed := request
-	changed.NotificationGroupID = "other-group"
-	if _, err := store.RegisterGroupProjection(ctx, principal, changed); !isStoreError(err, StoreErrorConflict) {
-		t.Fatalf("projection target rewrite error=%v", err)
-	}
-	if _, err := store.RegisterGroupProjection(ctx, SourceProjectionPrincipal{DeploymentID: "other-deployment", TenantIDs: principal.TenantIDs}, request); !isStoreError(err, StoreErrorInvalid) {
-		t.Fatalf("cross-deployment projection error=%v", err)
-	}
-	list, err := store.ListGroupProjections(ctx, "tenant-projection", group.ID)
-	if err != nil || len(list) != 1 || list[0].GroupRevision != 1 {
-		t.Fatalf("projection history=(%+v,%v)", list, err)
-	}
-}

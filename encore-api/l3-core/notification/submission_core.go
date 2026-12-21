@@ -127,6 +127,13 @@ func (c *Core) acceptUserIntent(ctx context.Context, tenant, key string, request
 	return c.Store.AcceptSubmission(ctx, tenant, key, digest, normalized)
 }
 
+func validPolicySelection(event contract.SourceEventV1) bool {
+	if event.UseDefault {
+		return event.NotificationGroupID == "" && event.GroupRevision == 0
+	}
+	return validDirectoryPart(event.NotificationGroupID) && event.GroupRevision >= 0
+}
+
 func (c *Core) ReceiveSourceEvent(ctx context.Context, p SourcePrincipal, key string, event contract.SourceEventV1) (contract.AcceptedData, error) {
 	if c.Store == nil || c.Planner == nil {
 		return contract.AcceptedData{}, coreFailure(503, "notification_unavailable")
@@ -144,7 +151,7 @@ func (c *Core) ReceiveSourceEvent(ctx context.Context, p SourcePrincipal, key st
 	if !validIdempotencyKey(key) {
 		return contract.AcceptedData{}, coreFailure(400, "invalid_idempotency_key")
 	}
-	if event.SchemaVersion != "1.0" || strings.TrimSpace(event.SourceEventID) == "" || strings.TrimSpace(event.ActionID) == "" || strings.TrimSpace(event.NotificationGroupID) == "" || event.GroupRevision < 1 || event.Payload.Variables == nil {
+	if event.SchemaVersion != "1.0" || strings.TrimSpace(event.SourceEventID) == "" || strings.TrimSpace(event.ActionID) == "" || !validPolicySelection(event) || event.Payload.Variables == nil {
 		return contract.AcceptedData{}, coreFailure(422, "invalid_source_event")
 	}
 	occurred, err := time.Parse(time.RFC3339Nano, event.OccurredAt)

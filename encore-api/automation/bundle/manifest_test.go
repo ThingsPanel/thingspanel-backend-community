@@ -314,12 +314,12 @@ func TestASlotReferenceIsRecognisable(t *testing.T) {
 	}
 }
 
-func TestCommunityAliasBecomesPortableNotificationSlot(t *testing.T) {
+func TestNativePolicyBecomesPortableNotificationSlot(t *testing.T) {
 	d := baseDef()
-	d.Alarm = &domain.AlarmSpec{NotifyAliasID: "source-alias"}
+	d.Alarm = &domain.AlarmSpec{NotifyPolicyID: "source-policy"}
 	exported := RewriteSlots(d, func(string) string { return SlotValue("oncall") })
 	if slots := DefinitionSlots(exported); len(slots) != 1 || slots[0] != "oncall" {
-		t.Fatalf("lost alias dependency: %v", slots)
+		t.Fatalf("lost policy dependency: %v", slots)
 	}
 	imported := RewriteSlots(exported, func(string) string { return "target-native-group" })
 	if imported.Alarm.NotifyAliasID != "" || imported.Alarm.NotifyPolicyID != "target-native-group" {

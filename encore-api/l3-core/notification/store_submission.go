@@ -20,7 +20,7 @@ func (s *Store) AcceptSubmission(ctx context.Context, tenantID, idempotencyKey, 
 	if err != nil || !expires.After(s.now()) {
 		return contract.AcceptedData{}, storeErr(StoreErrorInvalid)
 	}
-	return s.acceptDeliveries(ctx, tenantID, "submission", idempotencyKey, intentDigest, request.Source, "", "", "", "", 0, "", request.Deliveries, expires)
+	return s.acceptDeliveries(ctx, tenantID, "submission", idempotencyKey, intentDigest, request.Source, "", "", "", "", 0, "", request.Deliveries, expires, nil)
 }
 
 // AcceptSourcePlan durably accepts one source event tuple. The tuple includes
@@ -54,10 +54,10 @@ func (s *Store) AcceptSourcePlan(ctx context.Context, tenantID, idempotencyKey, 
 	if string(event.Payload.Variables["sourceType"]) == `"automation"` {
 		source.Type = "automation"
 	}
-	return s.acceptDeliveries(ctx, tenantID, "source", idempotencyKey, intentDigest, source, event.SourceDeploymentID, event.SourceEventID, event.ActionID, event.NotificationGroupID, event.GroupRevision, plan.BlockedReason, plan.Deliveries, expires)
+	return s.acceptDeliveries(ctx, tenantID, "source", idempotencyKey, intentDigest, source, event.SourceDeploymentID, event.SourceEventID, event.ActionID, event.NotificationGroupID, event.GroupRevision, plan.BlockedReason, plan.Deliveries, expires, plan.RecipientIssues)
 }
 
-func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemKey, digest string, source contract.SourceRef, deploymentID, eventID, actionID, groupID string, groupRevision int64, blockedReason string, deliveries []contract.SubmitDelivery, expires time.Time) (contract.AcceptedData, error) {
+func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemKey, digest string, source contract.SourceRef, deploymentID, eventID, actionID, groupID string, groupRevision int64, blockedReason string, deliveries []contract.SubmitDelivery, expires time.Time, issues []contract.RecipientIssue) (contract.AcceptedData, error) {
 	if err := s.validateGenericPersistedTargets(ctx, tenantID, deliveries); err != nil {
 		return contract.AcceptedData{}, err
 	}
@@ -103,31 +103,29 @@ func (s *Store) acceptDeliveries(ctx context.Context, tenantID, operation, idemK
 	var groupArg any
 	var revisionArg any
 	if groupID != "" && intakeStatus == contract.IntakeReady {
-		if operation == "source" {
-			var published bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-				SELECT 1 FROM notification_source_group_revisions p
-				JOIN notification_group_revisions g ON g.tenant_id=p.tenant_id AND g.group_id=p.notification_group_id AND g.revision=p.group_revision
-				WHERE p.source_deployment_id=$1 AND p.tenant_id=$2 AND p.notification_group_id=$3 AND p.group_revision=$4 AND g.enabled=TRUE
-			)`, deploymentID, tenantID, groupID, groupRevision).Scan(&published); err != nil {
-				return contract.AcceptedData{}, classifyStoreError(err)
-			}
-			if !published {
-				return contract.AcceptedData{}, storeErr(StoreErrorNotFound)
-			}
-		}
+		// The planner resolves an immutable publication at the event time.
+		// Never re-evaluate against today's default or draft here.
 		groupArg = groupID
 		revisionArg = groupRevision
 	}
 	var sourceGroupArg any
 	var sourceRevisionArg any
 	if operation == "source" {
-		sourceGroupArg = groupID
+		if groupID != "" {
+			sourceGroupArg = groupID
+		}
 		if groupRevision > 0 {
 			sourceRevisionArg = groupRevision
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO notification_requests(tenant_id,id,source_type,source_id,source_deployment_id,source_event_id,action_id,group_id,group_revision,source_group_id,source_group_revision,intent_digest,intake_status,blocked_reason,expires_at) VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15)`, tenantID, requestID, source.Type, source.ID, deploymentID, eventID, actionID, groupArg, revisionArg, sourceGroupArg, sourceRevisionArg, digest, string(intakeStatus), blockedReason, expires)
+	if issues == nil {
+		issues = []contract.RecipientIssue{}
+	}
+	issueJSON, err := json.Marshal(issues)
+	if err != nil {
+		return contract.AcceptedData{}, storeErr(StoreErrorInvalid)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO notification_requests(tenant_id,id,source_type,source_id,source_deployment_id,source_event_id,action_id,group_id,group_revision,source_group_id,source_group_revision,intent_digest,intake_status,blocked_reason,expires_at,recipient_issues) VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,$16)`, tenantID, requestID, source.Type, source.ID, deploymentID, eventID, actionID, groupArg, revisionArg, sourceGroupArg, sourceRevisionArg, digest, string(intakeStatus), blockedReason, expires, string(issueJSON))
 	if err != nil {
 		return contract.AcceptedData{}, classifyStoreError(err)
 	}

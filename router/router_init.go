@@ -122,7 +122,6 @@ func RouterInit() *gin.Engine {
 	router.GET("/api/v1/notification/source-app-members/:id", reader.GetAppMemberDevices)
 	router.GET("/api/v1/notification/source-app-devices/:id", reader.GetAppDevice)
 	router.GET("/api/v1/notification/source-tenants/:id", reader.GetTenantPresence)
-	router.GET("/api/v1/notification/source-policies/:id", reader.GetAutomationPolicy)
 
 	api.RegisterAutomationOwnerRoutes(router, global.DB)
 
@@ -264,12 +263,6 @@ func RouterInit() *gin.Engine {
 			v1.DELETE("plugin/installs/:id", pluginidentity.PluginInstallUninstall)
 
 			apps.Model.DataScript.Init(v1) // 数据处理脚本
-
-			apps.Model.NotificationGroup.InitNotificationGroup(v1) // 通知组
-
-			apps.Model.NotificationHistoryGroup.InitNotificationHistory(v1) // 通知组
-
-			apps.Model.NotificationServicesConfig.Init(v1) // 通知服务配置
 
 			apps.Model.Alarm.Init(v1) // 告警模块
 

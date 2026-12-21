@@ -3,7 +3,6 @@ package croninit
 
 import (
 	"errors"
-	"time"
 
 	"project/internal/automationbridge"
 	"project/internal/service"
@@ -62,13 +61,5 @@ func CronInit() {
 		logrus.Debug("【定时任务】每天凌晨1点执行脚本任务开始：")
 		service.GroupApp.RunScript()
 	})
-	// 每天凌晨
-	err := c.AddFunc("2 0 * * * *", func() {
-		logrus.Debug("【定时任务】消息推送清理任务开始：", time.Now())
-		service.GroupApp.MessagePush.MessagePushMangeClear()
-	})
-	if err != nil {
-		logrus.Error("【定时任务】消息推送清理任务启动失败")
-	}
 	c.Start()
 }

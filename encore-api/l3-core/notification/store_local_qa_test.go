@@ -308,9 +308,6 @@ func (v localQAReceiptVerifier) VerifyUser(context.Context, string) (UserPrincip
 func (v localQAReceiptVerifier) VerifySource(context.Context, string) (SourcePrincipal, error) {
 	return SourcePrincipal{}, errors.New("unused")
 }
-func (v localQAReceiptVerifier) VerifySourceProjection(context.Context, string) (SourceProjectionPrincipal, error) {
-	return SourceProjectionPrincipal{}, errors.New("unused")
-}
 func (v localQAReceiptVerifier) VerifyReceipt(context.Context, string, string) (ReceiptPrincipal, error) {
 	return v.principal, nil
 }
@@ -1061,15 +1058,7 @@ func TestLocalQASourceSubmissionsPinGroupRevisionAcrossUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create published group: %v", err)
 	}
-	projectionPrincipal := SourceProjectionPrincipal{DeploymentID: deployment, TenantIDs: []string{tenant}}
-	registerRevision := func(revision int64) {
-		t.Helper()
-		_, err := store.RegisterGroupProjection(ctx, projectionPrincipal, contract.SourceGroupProjectionRequest{SourceDeploymentID: deployment, TenantID: tenant, LegacyGroupID: "legacy-group", NotificationGroupID: group.ID, GroupRevision: revision})
-		if err != nil {
-			t.Fatalf("register projection revision %d: %v", revision, err)
-		}
-	}
-	registerRevision(1)
+	publishFixture(t, store, tenant, group.ID, 1)
 	accept := func(eventID, idem string, revision int64, text string) contract.AcceptedData {
 		t.Helper()
 		event := contract.SourceEventV1{SchemaVersion: "1.0", SourceDeploymentID: deployment, SourceEventID: eventID, ActionID: "send-email", TenantID: tenant, NotificationGroupID: group.ID, GroupRevision: revision, OccurredAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
@@ -1091,7 +1080,9 @@ func TestLocalQASourceSubmissionsPinGroupRevisionAcrossUpdate(t *testing.T) {
 	if _, err := store.UpdateGroup(ctx, tenant, group.ID, "group-pin-update", strings.Repeat("f", 64), contract.GroupUpdate{ExpectedVersion: 1, GroupCreate: contract.GroupCreate{Name: "Published v2", Enabled: true, Bindings: []contract.GroupBinding{{BindingID: "binding-1", InstanceID: instance, RecipientSource: json.RawMessage(`{"kind":"literal","recipient":{"kind":"email","address":"group@example.test"}}`), ContentBinding: json.RawMessage(`{"kind":"text","title":"v2","text":"v2"}`)}}}}); err != nil {
 		t.Fatalf("publish group revision 2: %v", err)
 	}
-	registerRevision(2)
+	if _, err := store.changePolicy(ctx, tenant, "publish-second-revision", strings.Repeat("b", 64), publicationChange{ID: group.ID, Operation: "publish", Revision: 2, Expected: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
 	oldReplay, ok, err := store.FindSourceReplay(ctx, tenant, "group-pin-source-1", strings.Repeat("e", 64), deployment, "group-pin-event-1", "send-email")
 	if err != nil || !ok || oldReplay.NotificationID != old.NotificationID || len(oldReplay.DeliveryIDs) != 1 || oldReplay.DeliveryIDs[0] != oldDelivery {
 		t.Fatalf("old source replay changed after group publish: replay=%+v ok=%v err=%v", oldReplay, ok, err)

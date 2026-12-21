@@ -30,11 +30,66 @@ class NotificationIdentityTests(unittest.TestCase):
             config = json.loads((root / 'compose.encore.private.json').read_text())
             core, auto = [config['services'][s]['environment'] for s in ['notification-core', 'encore-api']]
             self.assertEqual(core['NOTIFICATION_SERVICE_TOKEN'], auto['NOTIFICATION_SERVICE_TOKEN'])
-            self.assertEqual(core['NOTIFICATION_SERVICE_TOKEN'], backend['NOTIFICATION_SERVICE_TOKEN'])
+            self.assertNotIn('NOTIFICATION_SERVICE_TOKEN', backend)
+            self.assertNotIn('NOTIFICATION_SOURCE_BRIDGE_ENABLED', backend)
             self.assertGreaterEqual(len(core['NOTIFICATION_SERVICE_TOKEN']), 32)
+            self.assertEqual(core['NOTIFICATION_VERIFICATION_TOKEN'], backend['NOTIFICATION_VERIFICATION_TOKEN'])
+            self.assertNotIn('NOTIFICATION_VERIFICATION_TOKEN', auto)
+            self.assertNotIn('NOTIFICATION_VERIFICATION_SMTP_CONFIG', backend)
+            self.assertNotIn(core['NOTIFICATION_VERIFICATION_TOKEN'],
+                             [core['NOTIFICATION_SERVICE_TOKEN'], core['NOTIFICATION_LEGACY_READER_TOKEN']])
             self.assertEqual(core['PROVIDER_PRIVATE_SETTING'], before['services']['notification-core']['environment']['PROVIDER_PRIVATE_SETTING'])
             self.assertFalse(RETIRED_ENV.intersection(auto))
             self.assertNotIn('tenant', json.dumps(json.loads((root / 'notification-service.identity.private.json').read_text())))
+
+    def test_upgrade_keeps_existing_keys_and_rejects_shared_verification_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            self.fixture(root)
+            path = root / 'notification-service.identity.private.json'
+            prepare_notification_identity(root)
+            old = json.loads(path.read_text())
+            del old['verification_token']
+            path.write_text(json.dumps(old))
+            prepare_notification_identity(root)
+            upgraded = json.loads(path.read_text())
+            self.assertNotIn('verification_token', old)
+            self.assertTrue(old.items() <= upgraded.items())
+            upgraded['verification_token'] = old['service_token']
+            path.write_text(json.dumps(upgraded))
+            with self.assertRaises(RuntimeError):
+                prepare_notification_identity(root)
+
+    def test_reject_invalid_inherited_reader_before_saving_any_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            config = self.fixture(root)
+            path = root / 'compose.encore.private.json'
+            for invalid in ('short', 'x' * 8193, 'x' * 32 + ' ', 'x' * 32 + '\x00'):
+                config['services']['notification-core']['environment']['NOTIFICATION_LEGACY_READER_TOKEN'] = invalid
+                config['services']['encore-api']['environment']['TP_NOTIFICATION_SOURCE_READER_TOKEN'] = invalid
+                original = json.dumps(config)
+                path.write_text(original)
+                with self.assertRaises(RuntimeError):
+                    prepare_notification_identity(root)
+                self.assertFalse((root / 'notification-service.identity.private.json').exists())
+                self.assertEqual(path.read_text(), original)
+
+    def test_upgrade_rejects_shared_source_and_reader_before_adding_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            self.fixture(root)
+            prepare_notification_identity(root)
+            path = root / 'notification-service.identity.private.json'
+            identity = json.loads(path.read_text())
+            del identity['verification_token']
+            identity['reader_token'] = identity['service_token']
+            path.write_text(json.dumps(identity))
+            before = (root / 'compose.encore.private.json').read_bytes()
+            with self.assertRaises(RuntimeError):
+                prepare_notification_identity(root)
+            self.assertEqual(json.loads(path.read_text()), identity)
+            self.assertEqual((root / 'compose.encore.private.json').read_bytes(), before)
 
     def test_scope_mismatch_fails_without_replacing_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -57,7 +112,7 @@ class NotificationIdentityTests(unittest.TestCase):
             'env': {'NOTIFICATION_MEMBER_READER_TENANT_IDS': 'old-tenant',
                     'NOTIFICATION_PROJECTION_BEARER_TOKEN': 'old-projection'}}}
         original = copy.deepcopy(process)
-        spec = backend_process_spec(process, {'NOTIFICATION_SERVICE_TOKEN': 'new-identity'})
+        spec = backend_process_spec(process, {'NOTIFICATION_VERIFICATION_TOKEN': 'new-identity'})
         self.assertFalse(RETIRED_ENV.intersection(spec['env']))
         self.assertEqual(spec['env']['DATABASE_PASSWORD'], 'fixture-private')
         self.assertEqual(spec['args'], original['pm2_env']['args'])

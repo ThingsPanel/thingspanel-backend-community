@@ -894,21 +894,20 @@ func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store
 }
 
 func (r *Runtime) performNotify(ctx context.Context, run *store.Run, stepID string, step domain.Step, pc int) (stepOutcome, error) {
-	if step.NotificationRevision < 1 {
-		return r.recordStepDispatchFailure(ctx, stepID, "missing_notification_revision", "通知策略缺少发布版本，请重新选择已发布策略")
+	if step.NotificationPolicyID == "" {
+		return r.recordStepDispatchFailure(ctx, stepID, "missing_notification_policy", "请选择已发布的通知策略")
 	}
 	// The body is frozen here, once. The dispatcher sends exactly these bytes on
 	// every attempt, so editing the notification group later cannot rewrite a
 	// message that is already queued.
 	now := r.Now()
 	payload, _ := json.Marshal(map[string]any{
-		"policy_id":      step.NotificationPolicyID,
-		"group_revision": step.NotificationRevision,
-		"subject":        "自动化通知",
-		"text":           step.Value,
-		"variables":      map[string]any{"sourceType": "automation"},
-		"occurred_at":    now.UTC().Format(time.RFC3339Nano),
-		"expires_at":     now.Add(24 * time.Hour).UTC().Format(time.RFC3339Nano),
+		"policy_id":   step.NotificationPolicyID,
+		"subject":     "自动化通知",
+		"text":        step.Value,
+		"variables":   map[string]any{"sourceType": "automation"},
+		"occurred_at": now.UTC().Format(time.RFC3339Nano),
+		"expires_at":  now.Add(24 * time.Hour).UTC().Format(time.RFC3339Nano),
 	})
 	item := &store.OutboxItem{
 		ID: NewID(), TenantID: run.TenantID, RunID: run.ID, StepID: stepID,

@@ -2,6 +2,15 @@ package notification
 
 import "net/http"
 
+//encore:api public raw method=POST path=/internal/notification/verification-email
+func (s *Service) VerificationEmail(w http.ResponseWriter, r *http.Request) {
+	if s.verification == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	s.verification.ServeHTTP(w, r)
+}
+
 //encore:api public raw method=POST path=/internal/notification/source-credentials
 func (s *Service) ManagedSourceCredentials(w http.ResponseWriter, r *http.Request) {
 	if s.managedSources == nil {
@@ -55,24 +64,20 @@ func (s *Service) SourceEventV2(w http.ResponseWriter, r *http.Request) { s.api.
 //encore:api public raw method=POST path=/api/v1/notification-instances/:instance_id/receipts
 func (s *Service) ReceiptV1(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
 
+//encore:api public raw method=GET,POST path=/api/v2/notification-policy-publications
+func (s *Service) PolicyPublicationsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
+
+//encore:api public raw method=GET,PUT path=/api/v2/notification-default-policy
+func (s *Service) DefaultPolicyV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
+
 //encore:api public raw method=GET,POST path=/api/v2/notification-groups
 func (s *Service) GroupsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
 
 //encore:api public raw method=GET,PUT path=/api/v2/notification-groups/:id
 func (s *Service) GroupV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
 
-//encore:api public raw method=POST path=/api/v2/notification-group-projections
-func (s *Service) GroupProjectionsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
-
 //encore:api public raw method=GET,PUT path=/api/v2/notification-plugin-grants
 func (s *Service) PluginGrantsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
-
-// This deployment adapter requires the separate projection identity.
-//
-//encore:api public raw method=GET path=/api/v1/notification-source/group-snapshots/:id
-func (s *Service) SourceGroupSnapshotV1(w http.ResponseWriter, r *http.Request) {
-	s.api.ServeHTTP(w, r)
-}
 
 //encore:api public raw method=GET,PUT path=/api/v2/notification-plugins/:id/settings
 func (s *Service) PluginSettingsV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }

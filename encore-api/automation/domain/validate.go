@@ -414,17 +414,14 @@ func countSteps(steps []Step, depth int) (count, maxDepth int) {
 // trustworthy: an identity that survives re-publishing, and intake channels that
 // are declared rather than assumed.
 func validateAlarmSpec(a *AlarmSpec, add func(string, string, string)) {
-	selections := 0
-	for _, selected := range []bool{a.NotifyUseDefault, a.NotifyAliasID != "", a.NotifyPolicyID != ""} {
-		if selected {
-			selections++
-		}
+	if a.NotifyAliasID != "" {
+		add("alarm.notify_alias_id", "notification_policy_migration_required", "请重新选择已发布的通知策略")
 	}
-	if selections > 1 {
-		add("alarm", "ambiguous_notification_policy", "默认、社区别名和原生通知策略只能选择一种")
+	if a.NotifyUseDefault && a.NotifyPolicyID != "" {
+		add("alarm", "ambiguous_notification_policy", "默认和指定通知策略只能选择一种")
 	}
-	if len(a.NotifyAliasID) > 128 || strings.TrimSpace(a.NotifyAliasID) != a.NotifyAliasID {
-		add("alarm.notify_alias_id", "invalid_notification_alias", "通知策略别名无效")
+	if len(a.NotifyPolicyID) > 128 || strings.TrimSpace(a.NotifyPolicyID) != a.NotifyPolicyID {
+		add("alarm.notify_policy_id", "invalid_notification_policy", "通知策略 ID 无效")
 	}
 	if k := strings.TrimSpace(a.Key); k != "" {
 		if len(k) > 120 {
@@ -493,4 +490,22 @@ func validAlarmKey(k string) bool {
 		}
 	}
 	return k != ""
+}
+
+// NeedsNotificationSelection guards disabled rules that could not be migrated.
+// Enabling a rule does not otherwise revalidate or rewrite its definition.
+func (d Definition) NeedsNotificationSelection() bool {
+	if d.Alarm != nil && d.Alarm.NotifyAliasID != "" {
+		return true
+	}
+	var missing func([]Step) bool
+	missing = func(steps []Step) bool {
+		for _, s := range steps {
+			if s.Kind == StepNotify && s.NotificationPolicyID == "" || missing(s.Then) || missing(s.Else) {
+				return true
+			}
+		}
+		return false
+	}
+	return missing(d.Steps)
 }

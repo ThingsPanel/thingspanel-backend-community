@@ -2,7 +2,6 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -704,7 +703,7 @@ func TestNotificationStepUsesNotificationOwner(t *testing.T) {
 	e := newEnv(t)
 	def := e.baseDefinition()
 	def.Steps = []domain.Step{{
-		Kind: domain.StepNotify, NotificationPolicyID: "np-1", NotificationRevision: 7, Value: "温度过高",
+		Kind: domain.StepNotify, NotificationPolicyID: "np-1", Value: "温度过高",
 	}}
 	e.createRule(def)
 
@@ -715,37 +714,11 @@ func TestNotificationStepUsesNotificationOwner(t *testing.T) {
 	if e.notif.calls[0].PolicyID != "np-1" {
 		t.Fatalf("want policy np-1, got %q", e.notif.calls[0].PolicyID)
 	}
-	if got := e.notif.calls[0].GroupRevision; got != 7 {
-		t.Fatalf("want pinned policy revision 7, got %d", got)
+	if got := e.notif.calls[0].GroupRevision; got != 0 {
+		t.Fatalf("want unpinned policy, got %d", got)
 	}
 	if e.notif.calls[0].Variables["sourceType"] != "automation" {
 		t.Fatal("automation notification lost its source classification")
-	}
-}
-
-// A legacy action can have an ID but no pinned revision. Loading it must
-// never silently redirect the notification to the current policy.
-func TestNotificationStepMissingRevisionFailsWithoutSending(t *testing.T) {
-	e := newEnv(t)
-	def := e.baseDefinition()
-	def.Steps = []domain.Step{{Kind: domain.StepNotify, NotificationPolicyID: "np-1", Value: "温度过高"}}
-	rule := e.createRule(def)
-	e.ingest("ev-notify-unversioned", e.dev1, "temperature", 35.0, "")
-	runs := e.runs(rule.ID)
-	if len(runs) != 1 || runs[0].Status != runtime.StatusFailed || len(e.notif.calls) != 0 {
-		t.Fatalf("want one failed run and no notification, got runs=%+v calls=%d", runs, len(e.notif.calls))
-	}
-	steps, err := e.st.ListSteps(e.ctx(), runs[0].ID)
-	if err != nil || len(steps) != 1 || steps[0].Status != "failed" {
-		t.Fatalf("want one failed step, got %+v, err=%v", steps, err)
-	}
-	var detail struct{ Reason, Message string }
-	if err := json.Unmarshal(steps[0].Detail, &detail); err != nil || detail.Reason != "missing_notification_revision" || detail.Message == "" {
-		t.Fatalf("missing actionable reason: %s", steps[0].Detail)
-	}
-	outbox, err := e.st.OutboxForRun(e.ctx(), runs[0].ID)
-	if err != nil || len(outbox) != 0 {
-		t.Fatalf("unversioned step queued for delivery: %+v, err=%v", outbox, err)
 	}
 }
 

@@ -12,11 +12,12 @@ import (
 	"encore.app/l3-core/notification/contract"
 )
 
+var errContactMissing = errors.New("notification member contact missing")
 var ErrLegacyDirectoryUnavailable = errors.New("notification legacy directory is unavailable")
 var errLegacyDirectoryScopeForbidden = errors.New("notification legacy directory scope is forbidden")
 
 // LegacyDirectoryReader holds a read-only installation credential. It never uses
-// a user's session, source-ingress credential, or projection credential.
+// a user's session or source-ingress credential.
 type LegacyDirectoryReader struct {
 	base       string
 	token      string
@@ -108,8 +109,20 @@ func (c *LegacyDirectoryReader) ResolveMember(ctx context.Context, tenant, user,
 	}
 	query := url.Values{"tenantId": {tenant}, "contactField": {field}}
 	found, err := c.read(ctx, "/api/v1/notification/source-members/"+url.PathEscape(user)+"?"+query.Encode(), tenant, &result)
-	if err != nil || !found || result.UserID != user || result.TenantID != tenant || result.ContactField != field || result.Address == "" || len(result.Address) > 320 || strings.TrimSpace(result.Address) != result.Address || strings.ContainsAny(result.Address, "\r\n\x00") {
-		return nil, ErrLegacyDirectoryUnavailable
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errContactMissing
+	}
+	if result.UserID != user || result.TenantID != tenant || result.ContactField != field {
+		return nil, errLegacyDirectoryScopeForbidden
+	}
+	if result.Address == "" {
+		return nil, errContactMissing
+	}
+	if len(result.Address) > 320 || strings.TrimSpace(result.Address) != result.Address || strings.ContainsAny(result.Address, "\r\n\x00") {
+		return nil, errContactMissing
 	}
 	return []contract.Recipient{{Kind: field, Address: result.Address}}, nil
 }
@@ -126,7 +139,16 @@ func (c *LegacyDirectoryReader) resolveAppDevices(ctx context.Context, tenant, u
 		DeviceIDs []string `json:"deviceIds"`
 	}
 	found, err := c.read(ctx, "/api/v1/notification/source-app-members/"+url.PathEscape(user)+"?tenantId="+url.QueryEscape(tenant), tenant, &data)
-	if err != nil || !found || data.TenantID != tenant || data.UserID != user || len(data.DeviceIDs) > 500 {
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errContactMissing
+	}
+	if data.TenantID != tenant || data.UserID != user {
+		return nil, errLegacyDirectoryScopeForbidden
+	}
+	if len(data.DeviceIDs) > 500 {
 		return nil, ErrLegacyDirectoryUnavailable
 	}
 	result := make([]contract.Recipient, 0, len(data.DeviceIDs))

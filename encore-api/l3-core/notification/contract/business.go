@@ -215,41 +215,29 @@ type GroupBinding struct {
 }
 
 type GroupView struct {
-	ID                string                  `json:"id"`
-	Name              string                  `json:"name"`
-	Enabled           bool                    `json:"enabled"`
-	Bindings          []GroupBinding          `json:"bindings"`
-	SourceProjections []SourceGroupProjection `json:"sourceProjections,omitempty"`
-	Revision          int64                   `json:"revision"`
-	Version           int64                   `json:"version"`
-	MigrationState    string                  `json:"migrationState"`
+	ID             string         `json:"id"`
+	Name           string         `json:"name"`
+	Enabled        bool           `json:"enabled"`
+	Bindings       []GroupBinding `json:"bindings"`
+	Revision       int64          `json:"revision"`
+	Version        int64          `json:"version"`
+	MigrationState string         `json:"migrationState"`
 }
-
-type SourceGroupProjectionRequest struct {
-	SourceDeploymentID  string `json:"sourceDeploymentId"`
-	TenantID            string `json:"tenantId"`
-	LegacyGroupID       string `json:"legacyGroupId"`
-	NotificationGroupID string `json:"notificationGroupId"`
-	GroupRevision       int64  `json:"groupRevision"`
-}
-
-type SourceGroupProjection struct {
-	SourceDeploymentID  string `json:"sourceDeploymentId"`
-	TenantID            string `json:"tenantId"`
-	LegacyGroupID       string `json:"legacyGroupId"`
-	NotificationGroupID string `json:"notificationGroupId"`
-	GroupRevision       int64  `json:"groupRevision"`
-	CreatedAt           string `json:"createdAt"`
-}
-
-const MaxSourceGroupProjectionRevisions = 128
 
 type ValidationResult struct {
 	Valid  bool         `json:"valid"`
 	Errors []FieldError `json:"errors"`
 }
 
+// RecipientIssue uses one-based positions. Never include an address or directory response.
+type RecipientIssue struct {
+	Binding int    `json:"binding"`
+	Member  int    `json:"member,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 type NotificationView struct {
+	RecipientIssues    []RecipientIssue  `json:"recipientIssues,omitempty"`
 	SourceDeploymentID string            `json:"sourceDeploymentId,omitempty"`
 	SourceEventID      string            `json:"sourceEventId,omitempty"`
 	ActionID           string            `json:"actionId,omitempty"`
@@ -300,8 +288,9 @@ type SourceEventV1 struct {
 	SourceEventID       string             `json:"sourceEventId"`
 	ActionID            string             `json:"actionId"`
 	TenantID            string             `json:"tenantId"`
-	NotificationGroupID string             `json:"notificationGroupId"`
-	GroupRevision       int64              `json:"groupRevision"`
+	NotificationGroupID string             `json:"notificationGroupId,omitempty"`
+	UseDefault          bool               `json:"useDefault,omitempty"`
+	GroupRevision       int64              `json:"groupRevision,omitempty"`
 	OccurredAt          string             `json:"occurredAt"`
 	ExpiresAt           string             `json:"expiresAt"`
 	Payload             SourceEventPayload `json:"payload"`

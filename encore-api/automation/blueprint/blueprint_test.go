@@ -396,3 +396,14 @@ func containsChange(changes []ParamChange, param, from, to string) bool {
 	}
 	return false
 }
+
+func TestAlarmTemplatesReferenceNativePolicy(t *testing.T) {
+	for _, key := range []string{keyHighTemperature, keyDoorLeftOpen, keyDeviceOffline} {
+		values := minimal(key)
+		values["notify_policy"] = "published-policy"
+		inst, issues := Instantiate(key, 0, values)
+		if inst == nil || inst.Definition.Alarm == nil || inst.Definition.Alarm.NotifyPolicyID != "published-policy" || inst.Definition.Alarm.NotifyUseDefault || inst.Definition.NeedsNotificationSelection() {
+			t.Fatalf("%s invalid selection: %v", key, issues)
+		}
+	}
+}

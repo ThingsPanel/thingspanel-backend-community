@@ -16,11 +16,6 @@ type groupHTTPStore interface {
 	groupQueryStore
 	FindManagementReplay(context.Context, string, string, string, string) (ManagementReplay, bool, error)
 	GetGroupRevision(context.Context, string, string, int64) (contract.GroupView, error)
-	RegisterGroupProjectionIdempotent(context.Context, SourceProjectionPrincipal, string, string, contract.SourceGroupProjectionRequest) (contract.SourceGroupProjection, error)
-}
-
-type groupProjectionHTTPStore interface {
-	RegisterGroupProjectionIdempotent(context.Context, SourceProjectionPrincipal, string, string, contract.SourceGroupProjectionRequest) (contract.SourceGroupProjection, error)
 }
 
 // ServeNotificationGroupRoutes is called by the root raw handler after user
@@ -44,58 +39,6 @@ func (h *NotificationHTTPHandler) ServeNotificationGroupRoutes(w http.ResponseWr
 	}
 	serveNotificationGroupRoutes(w, r, principal, h.Store)
 	return true
-}
-
-// ServeNotificationGroupProjectionRoute is called before user-JWT verification;
-// the endpoint accepts only a deployment-scoped source projection credential.
-func (h *NotificationHTTPHandler) ServeNotificationGroupProjectionRoute(w http.ResponseWriter, r *http.Request) bool {
-	if r == nil || strings.TrimSuffix(r.URL.Path, "/") != "/api/v2/notification-group-projections" {
-		return false
-	}
-	setGroupHTTPHeaders(w)
-	if h == nil {
-		writeGroupDomainError(w, http.StatusServiceUnavailable, "notification_unavailable", nil)
-		return true
-	}
-	serveNotificationGroupProjectionRoute(w, r, h.Verifier, h.Store)
-	return true
-}
-
-func serveNotificationGroupProjectionRoute(w http.ResponseWriter, r *http.Request, verifier PrincipalVerifier, store groupProjectionHTTPStore) {
-	if r.Method != http.MethodPost {
-		writeGroupDomainError(w, http.StatusNotFound, "not_found", nil)
-		return
-	}
-	if verifier == nil || store == nil {
-		writeGroupDomainError(w, http.StatusServiceUnavailable, "notification_unavailable", nil)
-		return
-	}
-	principal, err := verifier.VerifySourceProjection(r.Context(), r.Header.Get("Authorization"))
-	if err != nil {
-		writeGroupDomainError(w, http.StatusUnauthorized, "source_authentication_required", nil)
-		return
-	}
-	var request contract.SourceGroupProjectionRequest
-	_, digest, err := readManagementBody(r, "SourceGroupProjectionRequest", &request)
-	if err != nil {
-		writeGroupDomainError(w, http.StatusBadRequest, "invalid_projection", nil)
-		return
-	}
-	if principal.DeploymentID != request.SourceDeploymentID || !containsString(principal.TenantIDs, request.TenantID) {
-		writeGroupDomainError(w, http.StatusForbidden, "source_scope_mismatch", nil)
-		return
-	}
-	key := r.Header.Get("Idempotency-Key")
-	if !validManagementRequest(key, digest) {
-		writeGroupDomainError(w, http.StatusBadRequest, "invalid_idempotency_key", nil)
-		return
-	}
-	projection, err := store.RegisterGroupProjectionIdempotent(bindingContext(r), principal, key, digest, request)
-	if err != nil {
-		writeGroupStoreError(w, err)
-		return
-	}
-	writeGroupSuccess(w, http.StatusOK, projection)
 }
 
 func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, principal UserPrincipal, store groupHTTPStore) {
@@ -161,11 +104,6 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 				writeGroupStoreError(w, err)
 				return
 			}
-			view, err = attachGroupProjections(r.Context(), store, principal.TenantID, view)
-			if err != nil {
-				writeGroupStoreError(w, err)
-				return
-			}
 			writeGroupSuccess(w, http.StatusCreated, view)
 			return
 		}
@@ -174,11 +112,6 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			return
 		}
 		view, err := store.CreateGroup(r.Context(), principal.TenantID, key, digest, request)
-		if err != nil {
-			writeGroupStoreError(w, err)
-			return
-		}
-		view, err = attachGroupProjections(r.Context(), store, principal.TenantID, view)
 		if err != nil {
 			writeGroupStoreError(w, err)
 			return
@@ -202,9 +135,6 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			return
 		}
 		view, err := store.GetGroup(r.Context(), principal.TenantID, id)
-		if err == nil {
-			view, err = attachGroupProjections(r.Context(), store, principal.TenantID, view)
-		}
 		if err != nil {
 			writeGroupStoreError(w, err)
 			return
@@ -256,11 +186,6 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 				writeGroupStoreError(w, err)
 				return
 			}
-			view, err = attachGroupProjections(r.Context(), store, principal.TenantID, view)
-			if err != nil {
-				writeGroupStoreError(w, err)
-				return
-			}
 			protectGroupRead(r, &view)
 			writeGroupSuccess(w, http.StatusOK, view)
 			return
@@ -270,11 +195,6 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			return
 		}
 		view, err := store.UpdateGroup(bindingContext(r), principal.TenantID, id, key, digest, request)
-		if err != nil {
-			writeGroupStoreError(w, err)
-			return
-		}
-		view, err = attachGroupProjections(r.Context(), store, principal.TenantID, view)
 		if err != nil {
 			writeGroupStoreError(w, err)
 			return

@@ -295,7 +295,6 @@ func DefinitionSlots(d domain.Definition) []string {
 	walk(d.Steps)
 	if d.Alarm != nil {
 		add(d.Alarm.NotifyPolicyID)
-		add(d.Alarm.NotifyAliasID)
 	}
 	sort.Strings(out)
 	return out

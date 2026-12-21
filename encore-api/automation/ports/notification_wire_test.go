@@ -30,6 +30,7 @@ func TestAutomationNotificationMatchesActualCoreWireSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	occurred := time.Date(2026, 12, 21, 5, 0, 1, 987654321, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveLeaseFixture(t, w, r, "deployment-a") {
 			return
@@ -43,7 +44,14 @@ func TestAutomationNotificationMatchesActualCoreWireSchema(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		if r.Header.Get("Idempotency-Key") != "notification-key" {
+		data := body.(map[string]any)
+		if _, ok := data["groupRevision"]; ok || data["occurredAt"] != occurred.Format(time.RFC3339Nano) {
+			t.Error("policy pinned or event time truncated")
+		}
+		if data["useDefault"] != true && data["notificationGroupId"] != "group-a" {
+			t.Error("policy selection lost")
+		}
+		if r.Header.Get("Idempotency-Key") != "notification-key" && r.Header.Get("Idempotency-Key") != "notification-default" {
 			t.Error("idempotency key lost")
 		}
 		w.WriteHeader(202)
@@ -51,8 +59,12 @@ func TestAutomationNotificationMatchesActualCoreWireSchema(t *testing.T) {
 	}))
 	defer server.Close()
 	owner := NewHTTPNotificationOwner(Config{NotificationURL: server.URL, NotificationServiceIdentity: fixtureIdentity, DeploymentID: "deployment-a"})
-	result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: "tenant-a", PolicyID: "group-a", GroupRevision: 1, Subject: "acceptance", Text: "body", Variables: map[string]any{"sourceType": "automation"}, SourceEventID: "event-a", ActionID: "action-a", IdempotencyKey: "notification-key", OccurredAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: "tenant-a", PolicyID: "group-a", Subject: "acceptance", Text: "body", Variables: map[string]any{"sourceType": "automation"}, SourceEventID: "event-a", ActionID: "action-a", IdempotencyKey: "notification-key", OccurredAt: occurred, ExpiresAt: occurred.Add(time.Hour)})
 	if err != nil || result.State != NotificationAccepted {
 		t.Fatalf("valid notification not accepted: %+v %v", result, err)
+	}
+	result, err = owner.Submit(context.Background(), NotificationRequest{TenantID: "tenant-a", UseDefault: true, Subject: "alarm", Text: "body", SourceEventID: "event-b", ActionID: "action-b", IdempotencyKey: "notification-default", OccurredAt: occurred, ExpiresAt: occurred.Add(time.Hour)})
+	if err != nil || result.State != NotificationAccepted {
+		t.Fatalf("default event rejected: %+v %v", result, err)
 	}
 }

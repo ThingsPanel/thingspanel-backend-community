@@ -1,12 +1,8 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"project/initialize"
@@ -28,7 +24,6 @@ func (*Alarm) CreateAlarmConfig(req *model.CreateAlarmConfigReq) (data *model.Al
 	data.Name = req.Name
 	data.Description = req.Description
 	data.AlarmLevel = req.AlarmLevel
-	data.NotificationGroupID = req.NotificationGroupID
 	data.CreatedAt = t
 	data.UpdatedAt = t
 	data.TenantID = req.TenantID
@@ -82,9 +77,6 @@ func (*Alarm) UpdateAlarmConfig(req *model.UpdateAlarmConfigReq) (data *model.Al
 	if req.AlarmLevel != nil {
 		data.AlarmLevel = *req.AlarmLevel
 	}
-	if req.NotificationGroupID != nil {
-		data.NotificationGroupID = *req.NotificationGroupID
-	}
 	data.UpdatedAt = time.Now().UTC()
 	data.TenantID = *req.TenantID
 	data.Remark = req.Remark
@@ -92,7 +84,7 @@ func (*Alarm) UpdateAlarmConfig(req *model.UpdateAlarmConfigReq) (data *model.Al
 		data.Enabled = *req.Enabled
 	}
 
-	err = dal.UpdateAlarmConfigFields(data, req.NotificationGroupID != nil)
+	err = dal.UpdateAlarmConfigFields(data)
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),
@@ -216,7 +208,7 @@ func (*Alarm) GetConfigByDevice(req *model.GetDeviceAlarmStatusReq) ([]model.Ala
 	return data, nil
 }
 
-// AddAlarmInfo 触发告警信息，增加告警信息及发送通知
+// AddAlarmInfo 只写入告警记录。通知事件由原生自动化引擎随告警事务写入。
 func (*Alarm) AddAlarmInfo(alarmConfigID, content string) (bool, string) {
 	alarmConfig, err := dal.GetAlarmByID(alarmConfigID)
 	if err != nil {
@@ -241,76 +233,9 @@ func (*Alarm) AddAlarmInfo(alarmConfigID, content string) (bool, string) {
 		ProcessingResult: "UND",
 		TenantID:         alarmConfig.TenantID,
 	}
-	var subject, notificationContent, alertJSON string
-	bridge := currentSourceBridge()
-	if alarmConfig.NotificationGroupID != "" || bridge != nil && bridge.Enabled() {
-		subject = fmt.Sprintf("[ALERT] %s [%s]", alarmConfig.Name, alarmConfig.AlarmLevel)
-		description := ""
-		if alarmConfig.Description != nil {
-			description = *alarmConfig.Description
-		}
-		notificationContent = fmt.Sprintf(`Alert: %s
-Level: %s
-Time: %s
-Description: %s
-Details: %s`, alarmConfig.Name, alarmConfig.AlarmLevel, t.Format("2006-01-02 15:04:05"), description, content)
-		var tenantAdminID string
-		if tenantAdmin, lookupErr := dal.GetTenantAdmin(alarmConfig.TenantID); lookupErr == nil && tenantAdmin != nil {
-			tenantAdminID = tenantAdmin.ID
-		}
-		alertData := map[string]interface{}{"id": id, "alarm_record_type": "info", "subject": subject, "content": notificationContent, "timestamp": t.Format(time.RFC3339), "alarm_config_id": alarmConfig.ID, "alarm_level": alarmConfig.AlarmLevel, "tenant_id": alarmConfig.TenantID, "tenant_admin_id": tenantAdminID, "device_ids": []string{}, "devices": []map[string]interface{}{}}
-		buffer := &bytes.Buffer{}
-		encoder := json.NewEncoder(buffer)
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(alertData); err != nil {
-			logrus.Warn("alarm notification payload could not be encoded")
-		} else {
-			alertJSON = strings.TrimSpace(buffer.String())
-		}
-	}
-
-	route := dal.SourceRouteSnapshot{Engine: "legacy"}
-	if alarmConfig.NotificationGroupID == "" && (bridge == nil || !bridge.Enabled()) {
-		err = dal.SaveAlarmInfoQuietly(context.Background(), alarmRow)
-	} else if alarmConfig.NotificationGroupID != "" && (bridge == nil || !bridge.Enabled()) {
-		err = dal.SaveAlarmInfoQuietly(context.Background(), alarmRow)
-	} else if alertJSON == "" {
-		remark := "source_payload_unavailable"
-		alarmRow.Remark = &remark
-		err = dal.SaveAlarmInfoQuietly(context.Background(), alarmRow)
-		route.Engine = "blocked"
-	} else if alarmConfig.NotificationGroupID == "" {
-		route, _, err = dal.SaveAlarmInfoWithDefaultSource(context.Background(), alarmRow, bridge.DeploymentID(), alarmConfig.TenantID, func(snapshot dal.SourceRouteSnapshot, aliasID string) (*dal.SourceOutboxRecord, error) {
-			return bridge.buildOutbox(snapshot, alarmConfig.TenantID, aliasID, id, uuid.New(), t, subject, notificationContent, alertJSON)
-		})
-		if errors.Is(err, dal.ErrDefaultPolicyUnavailable) {
-			remark := "default_policy_unavailable"
-			alarmRow.Remark = &remark
-			err = dal.SaveAlarmInfoQuietly(context.Background(), alarmRow)
-			route.Engine = "blocked"
-		}
-	} else {
-		key := dal.SourceRouteKey{DeploymentID: bridge.DeploymentID(), TenantID: alarmConfig.TenantID, LegacyGroup: alarmConfig.NotificationGroupID}
-		route, err = dal.SaveAlarmInfoWithSource(context.Background(), alarmRow, key, func(snapshot dal.SourceRouteSnapshot) (*dal.SourceOutboxRecord, error) {
-			return bridge.buildOutbox(snapshot, alarmConfig.TenantID, alarmConfig.NotificationGroupID, id, uuid.New(), t, subject, notificationContent, alertJSON)
-		})
-		if errors.Is(err, dal.ErrSourceRouteUnavailable) {
-			// Routing metadata failure preserves the alarm and suppresses every sender.
-			remark := "source_route_unavailable"
-			alarmRow.Remark = &remark
-			err = dal.SaveAlarmInfoQuietly(context.Background(), alarmRow)
-			route.Engine = "blocked"
-			if err == nil {
-				logrus.Warn("notification source route unavailable; alarm saved and delivery suppressed")
-			}
-		}
-	}
-	if err != nil {
+	if err := dal.SaveAlarmInfoQuietly(context.Background(), alarmRow); err != nil {
 		logrus.Warn("alarm persistence failed")
 		return false, ""
-	}
-	if route.Engine == "legacy" && alarmConfig.NotificationGroupID != "" && alertJSON != "" {
-		GroupApp.NotificationServicesConfig.ExecuteNotification(alarmConfig.NotificationGroupID, alertJSON)
 	}
 	return true, id
 }
@@ -358,84 +283,7 @@ func (*Alarm) AlarmExecute(alarmConfigID, content, scene_automation_id, group_id
 	}
 	alarmName = alarmConfig.Name
 	id := uuid.New()
-	var subject, notificationContent, alertJSON string
 	t := time.Now().UTC()
-	bridge := currentSourceBridge()
-	if alarmConfig.NotificationGroupID != "" || bridge != nil && bridge.Enabled() {
-		// 组装标准的通知内容
-		subject = fmt.Sprintf("[ALERT] %s [%s]", alarmConfig.Name, alarmConfig.AlarmLevel)
-
-		// 处理描述字段的指针类型
-		description := ""
-		if alarmConfig.Description != nil {
-			description = *alarmConfig.Description
-		}
-
-		notificationContent = fmt.Sprintf(`Alert: %s
-Level: %s
-Time: %s
-Description: %s
-Details: %s`,
-			alarmConfig.Name,
-			alarmConfig.AlarmLevel,
-			t.Format("2006-01-02 15:04:05"),
-			description,
-			content)
-
-		// 获取租户管理员ID
-		var tenantAdminID string
-		if tenantAdmin, err := dal.GetTenantAdmin(alarmConfig.TenantID); err == nil && tenantAdmin != nil {
-			tenantAdminID = tenantAdmin.ID
-		}
-
-		// 获取设备详细信息
-		var devices []map[string]interface{}
-		for _, deviceID := range device_ids {
-			if deviceInfo, err := dal.GetDeviceByID(deviceID); err == nil && deviceInfo != nil {
-				device := map[string]interface{}{
-					"id":              deviceInfo.ID,
-					"device_number":   deviceInfo.DeviceNumber,
-					"name":            deviceInfo.Name,
-					"current_version": deviceInfo.CurrentVersion,
-					"created_at":      deviceInfo.CreatedAt,
-					"label":           deviceInfo.Label,
-					"product_id":      deviceInfo.ProductID,
-					"is_online":       deviceInfo.IsOnline,
-					"access_way":      deviceInfo.AccessWay,
-					"description":     deviceInfo.Description,
-					"tenant_id":       deviceInfo.TenantID,
-				}
-				devices = append(devices, device)
-			}
-		}
-
-		// 构建增强的告警JSON
-		alertData := map[string]interface{}{
-			"id":                id,
-			"alarm_config_id":   alarmConfigID,
-			"alarm_config_name": alarmConfig.Name,
-			"subject":           subject,
-			"content":           notificationContent,
-			"timestamp":         t.Format(time.RFC3339),
-			"alarm_level":       alarmConfig.AlarmLevel,
-			"tenant_id":         alarmConfig.TenantID,
-			"tenant_admin_id":   tenantAdminID,
-			"device_ids":        device_ids,
-			"devices":           devices,
-		}
-
-		// 序列化JSON，不转义HTML字符
-		buffer := &bytes.Buffer{}
-		encoder := json.NewEncoder(buffer)
-		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(alertData)
-		if err != nil {
-			logrus.Warn("alarm notification payload could not be encoded")
-		} else {
-			alertJSON = strings.TrimSpace(buffer.String())
-			notificationContent, _ = alertData["content"].(string)
-		}
-	}
 	device_ids_str, _ := json.Marshal(device_ids)
 
 	alarmRow := &model.AlarmHistory{
@@ -451,54 +299,10 @@ Details: %s`,
 		AlarmStatus:       alarmConfig.AlarmLevel,
 		CreateAt:          t,
 	}
-	route := dal.SourceRouteSnapshot{Engine: "legacy"}
-	if alarmConfig.NotificationGroupID == "" && (bridge == nil || !bridge.Enabled()) {
-		err = dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow)
-	} else if alarmConfig.NotificationGroupID != "" && (bridge == nil || !bridge.Enabled()) {
-		err = dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow)
-	} else if alertJSON == "" {
-		remark := "source_payload_unavailable"
-		alarmRow.Remark = &remark
-		err = dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow)
-		route.Engine = "blocked"
-	} else if alarmConfig.NotificationGroupID == "" {
-		route, _, err = dal.SaveAlarmHistoryWithDefaultSource(context.Background(), alarmRow, bridge.DeploymentID(), alarmConfig.TenantID, func(snapshot dal.SourceRouteSnapshot, aliasID string) (*dal.SourceOutboxRecord, error) {
-			return bridge.buildOutbox(snapshot, alarmConfig.TenantID, aliasID, id, uuid.New(), t, subject, notificationContent, alertJSON)
-		})
-		if errors.Is(err, dal.ErrDefaultPolicyUnavailable) {
-			remark := "default_policy_unavailable"
-			alarmRow.Remark = &remark
-			err = dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow)
-			route.Engine = "blocked"
-		}
-	} else {
-		key := dal.SourceRouteKey{DeploymentID: bridge.DeploymentID(), TenantID: alarmConfig.TenantID, LegacyGroup: alarmConfig.NotificationGroupID}
-		route, err = dal.SaveAlarmHistoryWithSource(context.Background(), alarmRow, key, func(snapshot dal.SourceRouteSnapshot) (*dal.SourceOutboxRecord, error) {
-			return bridge.buildOutbox(snapshot, alarmConfig.TenantID, alarmConfig.NotificationGroupID, id, uuid.New(), t, subject, notificationContent, alertJSON)
-		})
-		if errors.Is(err, dal.ErrSourceRouteUnavailable) {
-			remark := "source_route_unavailable"
-			alarmRow.Remark = &remark
-			err = dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow)
-			route.Engine = "blocked"
-			if err == nil {
-				logrus.Warn("notification source route unavailable; alarm saved and delivery suppressed")
-			}
-		}
-	}
-	if err != nil {
+	if err := dal.SaveAlarmHistoryQuietly(context.Background(), alarmRow); err != nil {
 		logrus.Warn("alarm persistence failed")
 		return false, alarmName, "告警持久化失败"
 	}
-	if route.Engine == "legacy" && alarmConfig.NotificationGroupID != "" && alertJSON != "" {
-		GroupApp.NotificationServicesConfig.ExecuteNotification(alarmConfig.NotificationGroupID, alertJSON)
-	}
-	for _, deviceId := range device_ids {
-		// 已废弃：手机端推送现在通过通知系统统一处理
-		// 不再需要获取 deviceInfo，因为推送已通过通知系统处理
-		_ = deviceId // 避免未使用变量警告
-	}
-	//return true, alarmName, err.Error()
 	return true, alarmName, ""
 }
 

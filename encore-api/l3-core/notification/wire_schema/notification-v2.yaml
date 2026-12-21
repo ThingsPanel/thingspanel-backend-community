@@ -16,7 +16,6 @@ tags:
   - name: PluginGrants
   - name: Instances
   - name: Groups
-  - name: GroupProjections
   - name: Notifications
   - name: SourceIngress
   - name: Receipts
@@ -578,6 +577,101 @@ paths:
         '403': {$ref: '#/components/responses/DomainError'}
         '404': {$ref: '#/components/responses/DomainError'}
         '409': {$ref: '#/components/responses/DomainError'}
+  /api/v2/notification-policy-publications:
+    get:
+      tags: [Groups]
+      operationId: getNotificationPublication
+      x-required-permission: notification:read
+      parameters: [{name: nativeGroupId, in: query, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: Current policy state in the authenticated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: integer}
+                  message: {type: string}
+                  requestId: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationPublication'}
+        '400': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
+    post:
+      tags: [Groups]
+      operationId: postNotificationPublication
+      x-required-permission: notification:manage
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationPublicationChange'}
+      responses:
+        '200':
+          description: Current policy state in the authenticated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: integer}
+                  message: {type: string}
+                  requestId: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationPublication'}
+        '400': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
+  /api/v2/notification-default-policy:
+    get:
+      tags: [Groups]
+      operationId: getNotificationDefaultPolicy
+      x-required-permission: notification:read
+      responses:
+        '200':
+          description: Current policy state in the authenticated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: integer}
+                  message: {type: string}
+                  requestId: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationDefaultPolicy'}
+        '400': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
+    put:
+      tags: [Groups]
+      operationId: putNotificationDefaultPolicy
+      x-required-permission: notification:manage
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationDefaultChange'}
+      responses:
+        '200':
+          description: Current policy state in the authenticated tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: integer}
+                  message: {type: string}
+                  requestId: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationDefaultPolicy'}
+        '400': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
+        '403': {$ref: '#/components/responses/DomainError'}
+        '409': {$ref: '#/components/responses/DomainError'}
   /api/v2/notification-groups:
     parameters: [{$ref: "#/components/parameters/BindingVersion"}]
     get:
@@ -636,51 +730,6 @@ paths:
         '403': {$ref: '#/components/responses/DomainError'}
         '404': {$ref: '#/components/responses/DomainError'}
         '409': {$ref: '#/components/responses/DomainError'}
-        '422': {$ref: '#/components/responses/DomainError'}
-  /api/v2/notification-group-projections:
-    post:
-      tags: [GroupProjections]
-      operationId: registerNotificationGroupProjection
-      summary: Register a legacy group mapping using a deployment-scoped relay identity.
-      description: |
-        This endpoint is reserved for the authenticated legacy source adapter;
-        ordinary user JWTs cannot create or change migration projections. The
-        source credential binds sourceDeploymentId and an allowed tenant set.
-        The service verifies tenantId against that credential and verifies that
-        notificationGroupId/groupRevision is an already-published group revision
-        in the same tenant. The tuple (sourceDeploymentId, tenantId,
-        legacyGroupId) is permanently bound to one notificationGroupId. A
-        separate immutable record is stored for each groupRevision. Replaying
-        the same tuple and revision returns its original record; binding that
-        tuple to another group or changing the target for an existing revision
-        conflicts. Any already-published revision of the bound group may be
-        recorded, including a missing historical revision; the latest revision
-        is the maximum recorded revision and replaying an older revision never
-        lowers it. Group views return the complete projection history, bounded
-        to 128 revisions per source tuple for v1; attempts beyond that limit
-        conflict and require the later T08 history/pagination work. The caller
-        records a projection in its own legacy database before routing that
-        legacy group to Encore. Its switch transaction uses expected-old-revision
-        compare-and-swap and rejects downgrade, so replay or concurrent workers
-        cannot restore an older route.
-      security: [{SourceProjectionBearer: []}]
-      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/SourceGroupProjectionRequest'}
-      responses:
-        '200': {$ref: '#/components/responses/GroupProjection'}
-        '400': {$ref: '#/components/responses/RuntimeOrDomainError'}
-        '401': {$ref: '#/components/responses/RuntimeOrDomainError'}
-        '403': {$ref: '#/components/responses/DomainError'}
-        '404': {$ref: '#/components/responses/DomainError'}
-        '409':
-          description: Stable source tuple or revision target conflict, source projection history reached 128 records, or idempotency key reused with different intent.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/DomainError'}
         '422': {$ref: '#/components/responses/DomainError'}
   /api/v2/notifications:
     get:
@@ -1197,10 +1246,6 @@ components:
       type: http
       scheme: bearer
       description: Relay-only credential bound server-side to sourceDeploymentId and allowed tenant IDs.
-    SourceProjectionBearer:
-      type: http
-      scheme: bearer
-      description: Legacy group projection identity bound server-side to one sourceDeploymentId and an allowed tenant set; distinct from user and receipt credentials.
     InstanceReceiptBearer:
       type: http
       scheme: bearer
@@ -1312,11 +1357,6 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/EnvelopeGroup'}
-    GroupProjection:
-      description: Durable, validated mapping from one legacy group identity to a published Encore group revision.
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/EnvelopeGroupProjection'}
     Accepted:
       description: Intent committed durably before response. Does not mean accepted by provider or delivered.
       content:
@@ -1371,6 +1411,52 @@ components:
         application/json:
           schema: {$ref: '../notification/plugin-v1.openapi.yaml#/components/schemas/ProtocolError'}
   schemas:
+    NotificationPublicationChange:
+      type: object
+      additionalProperties: false
+      required: [operation, nativeGroupId, expectedRouteVersion]
+      properties:
+        operation: {enum: [publish, unpublish]}
+        nativeGroupId: {type: string, minLength: 1, maxLength: 128}
+        groupRevision: {type: integer, minimum: 1}
+        expectedRouteVersion: {type: integer, minimum: 0, maximum: 9007199254740991}
+      oneOf:
+        - properties: {operation: {const: publish}}
+          required: [groupRevision]
+        - properties: {operation: {const: unpublish}}
+          not: {required: [groupRevision]}
+    NotificationDefaultChange:
+      type: object
+      additionalProperties: false
+      required: [nativeGroupId, expectedVersion]
+      properties:
+        nativeGroupId: {type: string, maxLength: 128, description: Empty clears the default}
+        expectedVersion: {type: integer, minimum: 0, maximum: 9007199254740991}
+    NotificationPublication:
+      type: object
+      required: [nativeGroupId, groupRevision, routeVersion, effectiveGroupRevision, name, status, published, ready]
+      properties:
+        nativeGroupId: {type: string}
+        groupRevision: {type: integer}
+        routeVersion: {type: integer}
+        effectiveGroupRevision: {type: integer}
+        name: {type: string}
+        status: {enum: [published, stopped, unpublished, unavailable]}
+        published: {type: boolean}
+        ready: {type: boolean}
+        eventType: {enum: [alarm, direct]}
+    NotificationDefaultPolicy:
+      type: object
+      required: [version, selected, availablePolicies]
+      properties:
+        version: {type: integer}
+        selected:
+          oneOf:
+            - {$ref: '#/components/schemas/NotificationPublication'}
+            - {type: 'null'}
+        availablePolicies:
+          type: array
+          items: {$ref: '#/components/schemas/NotificationPublication'}
     NonEmptyString: {type: string, minLength: 1, pattern: '\S'}
     Channel: {type: string, enum: [email, sms, voice, im, webhook]}
     DispatchStatus: {type: string, enum: [queued, sending, accepted, failed, unknown]}
@@ -1483,12 +1569,6 @@ components:
         - type: object
           properties:
             data: {$ref: '#/components/schemas/Group'}
-    EnvelopeGroupProjection:
-      allOf:
-        - {$ref: '#/components/schemas/EnvelopeBase'}
-        - type: object
-          properties:
-            data: {$ref: '#/components/schemas/SourceGroupProjection'}
     EnvelopeAccepted:
       allOf:
         - {$ref: '#/components/schemas/EnvelopeBase'}
@@ -1831,27 +1911,6 @@ components:
         name: {$ref: '#/components/schemas/NonEmptyString'}
         enabled: {type: boolean}
         bindings: {type: array, items: {$ref: '#/components/schemas/GroupBinding'}}
-    SourceGroupProjectionRequest:
-      type: object
-      additionalProperties: false
-      required: [sourceDeploymentId, tenantId, legacyGroupId, notificationGroupId, groupRevision]
-      properties:
-        sourceDeploymentId: {$ref: '#/components/schemas/NonEmptyString'}
-        tenantId: {$ref: '#/components/schemas/NonEmptyString'}
-        legacyGroupId: {$ref: '#/components/schemas/NonEmptyString'}
-        notificationGroupId: {$ref: '#/components/schemas/NonEmptyString'}
-        groupRevision: {type: integer, minimum: 1}
-    SourceGroupProjection:
-      type: object
-      additionalProperties: false
-      required: [sourceDeploymentId, tenantId, legacyGroupId, notificationGroupId, groupRevision, createdAt]
-      properties:
-        sourceDeploymentId: {$ref: '#/components/schemas/NonEmptyString'}
-        tenantId: {$ref: '#/components/schemas/NonEmptyString'}
-        legacyGroupId: {$ref: '#/components/schemas/NonEmptyString'}
-        notificationGroupId: {$ref: '#/components/schemas/NonEmptyString'}
-        groupRevision: {type: integer, minimum: 1}
-        createdAt: {type: string, format: date-time}
     GroupUpdate:
       type: object
       additionalProperties: false
@@ -1923,13 +1982,7 @@ components:
         id: {$ref: '#/components/schemas/NonEmptyString'}
         revision: {type: integer, minimum: 1}
         version: {type: integer, minimum: 1}
-        migrationState: {type: string, enum: [native, legacy_unmigrated, projection_pending, binding_upgrade_required]}
-        sourceProjections:
-          type: array
-          readOnly: true
-          maxItems: 128
-          items: {$ref: '#/components/schemas/SourceGroupProjection'}
-          description: Complete immutable projection history for this source tuple, ordered by groupRevision; v1 caps history at 128 records.
+        migrationState: {type: string, enum: [native, binding_upgrade_required]}
     Accepted:
       type: object
       additionalProperties: false
@@ -1952,6 +2005,15 @@ components:
         actionId: {type: string}
         policyId: {type: string}
         policyRevision: {type: integer, minimum: 1}
+        recipientIssues:
+          type: array
+          items:
+            type: object
+            required: [binding, reason]
+            properties:
+              binding: {type: integer, minimum: 1}
+              member: {type: integer, minimum: 1}
+              reason: {type: string}
         intakeStatus: {$ref: '#/components/schemas/IntakeStatus'}
         blockedReason: {type: string}
         createdAt: {type: string, format: date-time}

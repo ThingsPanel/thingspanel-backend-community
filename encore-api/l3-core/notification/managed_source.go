@@ -66,7 +66,7 @@ func (h *managedSourceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF || !validDirectoryPart(req.TenantID) || (req.Purpose != CredentialPurposeSource && req.Purpose != CredentialPurposeProjection) {
+	if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF || !validDirectoryPart(req.TenantID) || req.Purpose != CredentialPurposeSource {
 		fail(400, "invalid_source_scope")
 		return
 	}
@@ -93,7 +93,7 @@ func (h *managedSourceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 func (s *Store) issueManagedSource(ctx context.Context, deployment, tenant string, purpose CredentialPurpose, fingerprint string) (managedSourceLease, error) {
 	var empty managedSourceLease
-	if !validDirectoryPart(tenant) || deployment == "" || len(fingerprint) != 64 || (purpose != CredentialPurposeSource && purpose != CredentialPurposeProjection) {
+	if !validDirectoryPart(tenant) || deployment == "" || len(fingerprint) != 64 || purpose != CredentialPurposeSource {
 		return empty, ErrCredentialInvalid
 	}
 	db, err := s.database()

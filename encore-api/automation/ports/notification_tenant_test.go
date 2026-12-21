@@ -60,7 +60,7 @@ func TestNotificationManagedCredentialsStayWithinTenant(t *testing.T) {
 	defer srv.Close()
 	owner := NewHTTPNotificationOwner(Config{NotificationURL: srv.URL, DeploymentID: "deployment-a", NotificationServiceIdentity: fixtureIdentity})
 	for _, tenant := range []string{"a", "b", "a"} {
-		result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: tenant})
+		result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: tenant, UseDefault: true})
 		if err != nil || result.State != NotificationAccepted {
 			t.Fatalf("submit %s: %v %+v", tenant, err, result)
 		}
@@ -96,7 +96,7 @@ func TestNotificationManagedRefreshPreservesEventIdentity(t *testing.T) {
 	}))
 	defer srv.Close()
 	owner := NewHTTPNotificationOwner(Config{NotificationURL: srv.URL, DeploymentID: "deployment-a", NotificationServiceIdentity: fixtureIdentity})
-	result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: "a", IdempotencyKey: "same-key-0001"})
+	result, err := owner.Submit(context.Background(), NotificationRequest{TenantID: "a", UseDefault: true, IdempotencyKey: "same-key-0001"})
 	if err != nil || result.State != NotificationAccepted || sends != 2 || leases != 2 {
 		t.Fatalf("refresh failed: %v %+v sends=%d leases=%d", err, result, sends, leases)
 	}
@@ -132,7 +132,10 @@ func TestManagedLeaseSingleflightExpiryAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted, _ := newSourceCredentialClient(srv.URL, "deployment-a", fixtureIdentity, srv.Client())
-	if _, err := restarted.Credential(context.Background(), "a", "projection"); err != nil {
+	if _, err := restarted.Credential(context.Background(), "a", "projection"); err == nil {
+		t.Fatal("retired credential requested")
+	}
+	if _, err := restarted.Credential(context.Background(), "a", "source"); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 3 {

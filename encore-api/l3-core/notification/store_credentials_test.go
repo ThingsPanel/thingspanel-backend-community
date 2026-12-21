@@ -21,7 +21,7 @@ func TestNotificationCredentialHashScopeAndAtomicRotation(t *testing.T) {
 	if err != nil || loaded.ID != first.ID || len(loaded.AllowedTenantIDs) != 2 || loaded.AllowedTenantIDs[0] != "tenant-a" {
 		t.Fatalf("find source credential: (%+v,%v)", loaded, err)
 	}
-	if _, err := store.FindNotificationCredential(ctx, CredentialPurposeProjection, first.TokenHash); !isStoreError(err, StoreErrorNotFound) {
+	if _, err := store.FindNotificationCredential(ctx, CredentialPurposeReceipt, first.TokenHash); !isStoreError(err, StoreErrorNotFound) {
 		t.Fatalf("purpose confusion lookup: %v", err)
 	}
 	badReplacement := NotificationCredentialRecord{ID: "source-cred-invalid", Purpose: first.Purpose, TokenHash: first.TokenHash, DeploymentID: first.DeploymentID, AllowedTenantIDs: []string{"tenant-a", "tenant-b"}, ExpiresAt: now.Add(2 * time.Hour), RotatedFrom: first.ID}

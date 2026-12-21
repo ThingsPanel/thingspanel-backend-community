@@ -1,3 +1,6 @@
+//go:build ignore
+
+// browser-pack.sh builds this file explicitly in the notification-adapters module.
 // Offline-only lifecycle fixture. No provider SDK or external network calls.
 package main
 
@@ -33,8 +36,8 @@ func (simulation) Send(_ context.Context, r sdk.SendRequest) (sdk.SendResult, er
 	if r.Config["mode"] != "simulate" || r.Config["token"] != "test-secret" || r.Content.Kind != (simulation{}).Manifest().ContentModes[0] {
 		return sdk.SendResult{}, os.ErrInvalid
 	}
-	log.Printf("SIMULATED_INBOX delivery=%s kind=%s body=%s", r.DeliveryID,r.Content.Kind,r.Content.Text)
- return sdk.SendResult{Outcome: "accepted", DeliveryID: r.DeliveryID, ProviderMessageID: "simulated-" + r.DeliveryID}, nil
+	log.Printf("SIMULATED_INBOX delivery=%s kind=%s", r.DeliveryID, r.Content.Kind)
+	return sdk.SendResult{Outcome: "accepted", DeliveryID: r.DeliveryID, ProviderMessageID: "simulated-" + r.DeliveryID}, nil
 }
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "manifest" {

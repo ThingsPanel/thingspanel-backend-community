@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,15 @@ func TestLegacyDirectoryPinsReadIdentityAndTenant(t *testing.T) {
 	}
 	if values, err := reader.ResolveMember(context.Background(), "tenant-test", "user-test", "email"); err != nil || len(values) != 1 || values[0].Address != "fixture@example.test" {
 		t.Fatal("member not resolved", err)
+	}
+	for _, tc := range []struct {
+		mode string
+		want error
+	}{{"missing", errContactMissing}, {"unavailable", ErrLegacyDirectoryUnavailable}, {"forbidden", errLegacyDirectoryScopeForbidden}, {"other", errLegacyDirectoryScopeForbidden}} {
+		mode = tc.mode
+		if _, err := reader.ResolveMember(context.Background(), "tenant-test", "user-test", "email"); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: got %v", mode, err)
+		}
 	}
 	for _, value := range []string{"other", "redirect", "missing"} {
 		mode = value

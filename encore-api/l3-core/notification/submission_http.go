@@ -29,12 +29,6 @@ func (h *NotificationHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	path := r.URL.Path
-	if h.serveSourceGroupInspection(w, r) {
-		return
-	}
-	if r.Method == http.MethodPost && h.ServeNotificationGroupProjectionRoute(w, r) {
-		return
-	}
 	if r.Method == http.MethodPost && path == "/api/v2/notification-ingress/events" {
 		principal, err := h.Verifier.VerifySource(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
@@ -102,11 +96,11 @@ func (h *NotificationHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		writeNotificationFailure(w, r, coreFailure(401, "authentication_required"))
 		return
 	}
-	if h.ServeRecipientCatalog(w, r, principal) || h.ServeTemplateCatalog(w, r, principal) || h.ServeNotificationGroupRoutes(w, r, principal) {
+	if path == policyPublicationPath || path == defaultPolicyPath {
+		h.servePolicy(w, r, principal)
 		return
 	}
-	if path == "/v1/notifications/history" && r.Method == http.MethodGet {
-		h.serveHistoryCompatibility(w, r, principal)
+	if h.ServeRecipientCatalog(w, r, principal) || h.ServeTemplateCatalog(w, r, principal) || h.ServeNotificationGroupRoutes(w, r, principal) {
 		return
 	}
 	if r.Method == http.MethodPost && path == "/api/v2/notifications" {

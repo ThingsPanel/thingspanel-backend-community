@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://thingspanel.example.invalid/specs/notification/source-event-v1.schema.json",
   "title": "ThingsPanel Source Notification Event v1",
-  "description": "Stable, tenant-authorized source intent sent by the legacy community outbox to Encore notification ingress. Tenant authority is derived from the relay credential and checked against the body value. Implementations must additionally reject duplicate JSON object keys, excessive nesting, oversized bodies, trailing JSON and unsupported schemas before semantic intake.",
+  "description": "Stable, tenant-authorized source intent sent by a trusted business outbox to Encore notification ingress. Tenant authority is derived from the relay credential and checked against the body value. Implementations must additionally reject duplicate JSON object keys, excessive nesting, oversized bodies, trailing JSON and unsupported schemas before semantic intake.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,13 +11,16 @@
     "sourceEventId",
     "actionId",
     "tenantId",
-    "notificationGroupId",
-    "groupRevision",
     "occurredAt",
     "expiresAt",
     "payload"
   ],
+  "oneOf": [
+    {"required": ["notificationGroupId"], "not": {"required": ["useDefault"]}},
+    {"required": ["useDefault"], "not": {"anyOf": [{"required": ["notificationGroupId"]}, {"required": ["groupRevision"]}]}}
+  ],
   "properties": {
+    "useDefault": {"const": true},
     "schemaVersion": {"type": "string", "const": "1.0"},
     "sourceDeploymentId": {"$ref": "#/$defs/id"},
     "sourceEventId": {"$ref": "#/$defs/id"},

@@ -12,43 +12,40 @@ import (
 )
 
 type Controller struct {
-	UserApi                       // 用户管理
-	DictApi                       // 字典管理
-	ProductApi                    // 产品管理
-	OTAApi                        // ota管理
-	UpLoadApi                     // 上传
-	ProtocolPluginApi             // 协议插件
-	DeviceApi                     // 设备
-	DeviceDebugApi                // 设备调试日志
-	DeviceModelApi                // 设备物模型
-	UiElementsApi                 // UI元素控制
-	BoardApi                      // 首页
-	TelemetryDataApi              // 遥测数据
-	AttributeDataApi              // 属性数据
-	EventDataApi                  // 事件数据
-	CommandSetLogApi              // 命令下发记录
-	CommandPlanApi                // 持久命令计划的预览、授权和提交
-	OperationLogsApi              // 系统日志
-	LogoApi                       // 站标
-	DataPolicyApi                 // 数据清理
-	DeviceConfigApi               // 设备配置
-	DataScriptApi                 // 数据处理脚本
-	RoleApi                       // 用户管理
-	CasbinApi                     // 权限管理
-	NotificationGroupApi          // 通知组
-	NotificationHistoryApi        // 通知历史
-	NotificationServicesConfigApi // 通知服务配置
-	NotificationIdentityApi       // Encore 通知的只读用户会话核验
-	AlarmApi                      // 告警
-	SceneAutomationsApi           // 场景联动
-	SceneApi                      // 场景
-	SystemApi                     // 系统相关
-	SysFunctionApi                // 功能设置
-	VisPluginApi                  // 可视化插件
-	ServicePluginApi              // 插件管理
-	ServiceAccessApi              // 服务接入管理
-	ExpectedDataApi               // 预期数据
-	OpenAPIKeyApi                 // OpenAPI密钥
+	UserApi                 // 用户管理
+	DictApi                 // 字典管理
+	ProductApi              // 产品管理
+	OTAApi                  // ota管理
+	UpLoadApi               // 上传
+	ProtocolPluginApi       // 协议插件
+	DeviceApi               // 设备
+	DeviceDebugApi          // 设备调试日志
+	DeviceModelApi          // 设备物模型
+	UiElementsApi           // UI元素控制
+	BoardApi                // 首页
+	TelemetryDataApi        // 遥测数据
+	AttributeDataApi        // 属性数据
+	EventDataApi            // 事件数据
+	CommandSetLogApi        // 命令下发记录
+	CommandPlanApi          // 持久命令计划的预览、授权和提交
+	OperationLogsApi        // 系统日志
+	LogoApi                 // 站标
+	DataPolicyApi           // 数据清理
+	DeviceConfigApi         // 设备配置
+	DataScriptApi           // 数据处理脚本
+	RoleApi                 // 用户管理
+	CasbinApi               // 权限管理
+	NotificationIdentityApi // Encore 通知的只读用户会话核验
+	AlarmApi                // 告警
+	SceneAutomationsApi     // 场景联动
+	SceneApi                // 场景
+	SystemApi               // 系统相关
+	SysFunctionApi          // 功能设置
+	VisPluginApi            // 可视化插件
+	ServicePluginApi        // 插件管理
+	ServiceAccessApi        // 服务接入管理
+	ExpectedDataApi         // 预期数据
+	OpenAPIKeyApi           // OpenAPI密钥
 	MessagePushApi
 	SystemMonitorApi
 	DeviceAuthApi // 设备动态认证

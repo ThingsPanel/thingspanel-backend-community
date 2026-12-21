@@ -60,14 +60,14 @@ type DeliveryPage struct {
 // recipient expansion. A blocked plan carries a stable reason code and no
 // delivery targets.
 type SourceAcceptancePlan struct {
-	Event         contract.SourceEventV1
-	Deliveries    []contract.SubmitDelivery
-	BlockedReason string
+	RecipientIssues []contract.RecipientIssue
+	Event           contract.SourceEventV1
+	Deliveries      []contract.SubmitDelivery
+	BlockedReason   string
 }
 
-// SourceEventPlanner is a domain-owned dependency. It must not infer identity
-// from the event body; Store independently checks source deployment/tenant
-// scope and pins the group revision in its transaction.
+// The core checks tenant scope before planning. The planner resolves the
+// publication and the store persists its immutable revision with the request.
 type SourceEventPlanner interface {
 	PlanSourceEvent(ctx context.Context, tenantID string, event contract.SourceEventV1) (SourceAcceptancePlan, error)
 }

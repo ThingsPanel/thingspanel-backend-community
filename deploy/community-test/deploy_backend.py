@@ -8,7 +8,13 @@ PM='/root/.local/share/pnpm/pm2'
 SHA=sys.argv[1]
 if not re.fullmatch('[0-9a-f]{40}',SHA):raise SystemExit('Invalid source revision')
 os.umask(0o077);ROOT.mkdir(mode=0o700,exist_ok=True)
-lock=(ROOT/'deployment.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX)
+# Only the coordinated deployer may switch Gin. Reuse its open file
+# description so the parent retains the lock across both deployments.
+if len(sys.argv)!=3:raise SystemExit('Use the coordinated release entry point')
+lock=int(sys.argv[2])
+if not os.path.samestat(os.fstat(lock),(ROOT/'deployment.lock').stat()):
+ raise SystemExit('Invalid deployment lock')
+fcntl.flock(lock,fcntl.LOCK_EX)
 release=ROOT/'backend-releases'/SHA
 if release.exists():
  receipt=release/'result.json'
@@ -133,7 +139,8 @@ ecosystem=release/'backend.ecosystem.private.json'
 private_json(ecosystem,{'apps':[backend_process_spec(process,notification_env)]})
 try:
  install_resources(release)
- run([PM,'stop','thingspanel-backend-community'])
+ if process['pm2_env'].get('status')!='stopped':
+  run([PM,'stop','thingspanel-backend-community'])
  install_file(binary,target)
  run([PM,'delete','thingspanel-backend-community'])
  run([PM,'start',str(ecosystem),'--only','thingspanel-backend-community'])

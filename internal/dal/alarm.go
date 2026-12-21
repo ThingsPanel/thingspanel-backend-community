@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func CreateAlarmConfig(d *model.AlarmConfig) error {
@@ -29,10 +30,8 @@ func UpdateAlarmConfig(d *model.AlarmConfig) error {
 	return nil
 }
 
-// UpdateAlarmConfigFields preserves the generated GORM non-zero update
-// behavior for optional fields while allowing an explicit empty group ID to
-// be written when a caller supplied notification_group_id: "".
-func UpdateAlarmConfigFields(d *model.AlarmConfig, setNotificationGroup bool) error {
+// UpdateAlarmConfigFields never rewrites historical notification references.
+func UpdateAlarmConfigFields(d *model.AlarmConfig) error {
 	if d == nil || d.ID == "" {
 		return fmt.Errorf("invalid alarm config update")
 	}
@@ -45,9 +44,6 @@ func UpdateAlarmConfigFields(d *model.AlarmConfig, setNotificationGroup bool) er
 	}
 	if d.AlarmLevel != "" {
 		updates["alarm_level"] = d.AlarmLevel
-	}
-	if setNotificationGroup {
-		updates["notification_group_id"] = d.NotificationGroupID
 	}
 	if !d.CreatedAt.IsZero() {
 		updates["created_at"] = d.CreatedAt
@@ -136,19 +132,31 @@ func GetAlarmConfigListByPage(d *model.GetAlarmConfigListByPageReq) (int64, inte
 	}
 
 	queryBuilder = queryBuilder.Order(q.CreatedAt.Desc())
-	queryBuilder = queryBuilder.LeftJoin(query.NotificationGroup, q.NotificationGroupID.EqCol(query.NotificationGroup.ID))
 
 	if d.Page != 0 && d.PageSize != 0 {
 		queryBuilder = queryBuilder.Offset((d.Page - 1) * d.PageSize).Limit(d.PageSize)
 	}
 	list := make([]map[string]interface{}, 0)
-	err = queryBuilder.Select(
-		q.ALL, query.NotificationGroup.Name.As("notification_group_name")).Scan(&list)
+	err = queryBuilder.Select(q.ALL).Scan(&list)
 
 	if err != nil {
 		return 0, nil, err
 	}
 	return count, list, nil
+}
+
+func SaveAlarmInfoQuietly(ctx context.Context, alarm *model.AlarmInfo) error {
+	if global.DB == nil || alarm == nil {
+		return errors.New("alarm persistence unavailable")
+	}
+	return global.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Create(alarm).Error
+}
+
+func SaveAlarmHistoryQuietly(ctx context.Context, alarm *model.AlarmHistory) error {
+	if global.DB == nil || alarm == nil {
+		return errors.New("alarm persistence unavailable")
+	}
+	return global.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Create(alarm).Error
 }
 
 func CreateAlarmInfo(d *model.AlarmInfo) error {
@@ -232,7 +240,6 @@ func GetAlarmInfoListByPage(d *model.GetAlarmInfoListByPageReq) (int64, interfac
 	if err != nil {
 		return 0, nil, err
 	}
-	attachAlarmNotifications(d.TenantID, list)
 	return count, list, nil
 }
 
@@ -286,7 +293,6 @@ func GetAlarmHistoryListByPage(d *model.GetAlarmHisttoryListByPage, tenantID str
 		_ = query.Device.Where(query.Device.ID.In(deviceIds...)).Select(query.Device.ID, query.Device.Name).Scan(&deviceList)
 		list[i]["alarm_device_list"] = deviceList
 	}
-	attachAlarmNotifications(tenantID, list)
 	return count, list, nil
 }
 

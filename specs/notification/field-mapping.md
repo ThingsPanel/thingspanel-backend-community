@@ -1,8 +1,6 @@
-# Notification contract field mapping plan
+# Notification contract field mapping
 
-Status: business wire contract revision .8 frozen by the coordinator on
-2026-10-09. This does not mean the notification product or its business
-handlers are complete.
+Local revision 2026-12-21. Deployment and upgrade validation are pending.
 The canonical business contract is `../openapi/notification-v2.yaml`. Plugin
 wire v1 remains snake_case in `plugin-v1.openapi.yaml`; source ingress is the
 separate `source-event-v1.schema.json` schema.
@@ -24,7 +22,7 @@ one another.
 | `InstanceCreate`, `InstanceUpdate`, `Instance` | `InstanceCreate`, `InstanceUpdate`, `InstanceView` | Tenant comes from verified identity; response includes non-secret config and `secretState` booleans only; secret updates distinguish omitted, `set`, and `clear`. |
 | `Recipient`, `Content`, `Source` | `Recipient`, tagged `Content`, `SourceRef` | Content is a strict tagged union. Never accept a caller-supplied tenant in explicit submit. |
 | `NotificationSubmit`, `Accepted`, `Notification` | `SubmitRequest`, `AcceptedResponse`, `NotificationView` | Hash canonical intent/source/expiry; stable IDs are generated server-side; 202 follows durable commit. |
-| `GroupBinding`, `GroupCreate`, `GroupUpdate`, `Group`, `SourceGroupProjection` | `GroupBinding`, `GroupCreate`, `GroupUpdate`, `GroupView`, `SourceGroupProjectionRequest`, `SourceGroupProjection` | Revisions are immutable; ordinary user requests cannot write source mappings; a deployment-scoped source projection identity can map only its own deployment/allowed tenant to an already-published group revision. Member user IDs remain distinct from provider user/chat IDs. |
+| `GroupBinding`, `GroupCreate`, `GroupUpdate`, `Group` | `GroupBinding`, `GroupCreate`, `GroupUpdate`, `GroupView` | Publishing selects an immutable revision in the authenticated tenant. Member IDs are distinct from provider user and chat IDs. |
 | `Delivery`, `DeliverySummary`, statuses | `DeliveryView`, `DeliveryStatus` | Dispatch and delivery status are separate typed enums; config version and masked recipient are visible, with redacted errors only. |
 | `SourceEvent` schema | `SourceEventV1` | Validate source deployment/tenant binding against the relay principal; never trust body tenant alone. |
 | plugin `Manifest`, `ValidateRequest`, `SendRequest`, `SendResult`, `Receipt` | `PluginManifestV1`, `PluginValidateRequestV1`, `PluginSendRequestV1`, `PluginSendResultV1`, `PluginReceiptV1` | Preserve snake_case and plugin-owned semantics; serialize using explicit wire structs. |
@@ -56,22 +54,13 @@ same-key update replay returns the original resource ID/version while its
 `requestId` is generated for the current HTTP request. The receipt ACK is a
 standalone `{ accepted: true }` type with no envelope.
 
-Legacy group projection is registered through `POST
-/api/v2/notification-group-projections` using a dedicated source-projection
-bearer, not a user JWT. The bearer is bound to a source deployment and allowed
-tenant IDs; the service checks the request deployment and tenant against that
-identity and verifies the target group revision is published in that tenant.
-The stable source tuple `(sourceDeploymentId, tenantId, legacyGroupId)` binds
-permanently to one `notificationGroupId`; a separate immutable record is keyed
-by that tuple plus `groupRevision`. Exact same-revision replays return their
-original record. A different target for the tuple or an existing revision
-conflicts. A missing historical revision may be backfilled, but it never lowers
-the latest revision, which is the maximum recorded revision. V1 allows at most
-128 records per source tuple; the complete read-only history is returned in the
-group view, and T08 owns future pagination/retention work. The legacy adapter
-persists the returned projection before switching its group in a transaction
-that compare-and-swaps the expected old revision and rejects downgrades.
-User-created or edited groups expose validated projections as read-only data.
+Tenant administrators publish or stop a revision through
+`/api/v2/notification-policy-publications` and select a tenant default through
+`/api/v2/notification-default-policy`. Each change requires the expected version
+and an idempotency key. A rule sends either `notificationGroupId` or
+`useDefault: true`. The core resolves both the default and publication at
+`occurredAt`. If an earlier queued event includes `groupRevision`, the revision
+must agree with that publication. New events omit it.
 
 ## Coordinator amendment .7: explicit tenant plugin grants
 
@@ -135,16 +124,9 @@ compatibility with existing manifests. Contract fixtures cover legacy
 omission, a declared identity list, an empty list, duplicate names, and an
 invalid field name.
 
-The business contract is now `notification-contracts-2026-10-09.8`. The .7 →
-.8 change adds the optional plugin `identity_fields` declaration, safe summary
-mapping, and immutable identity update rules above. Plugin `api_version` and
-source event v1 remain unchanged.
-
-The legacy APP group model can have several active push targets per member.
-The current member binding resolves one selected contact field and therefore
-does not preserve that APP fan-out. Until a dedicated adapter passes T08's
-fan-out conformance cases, APP groups that need multiple active targets remain
-on the legacy engine; they must not be represented as fully projected.
+App push resolves devices through tenant-scoped registration and the UniPush
+adapter. Legacy push registrations are excluded. Validate device enrollment
+and multi-device delivery before cutover.
 
 ## Frozen wire and fixture boundaries
 
@@ -163,7 +145,7 @@ camelCase changed to snake_case, plugin snake_case changed to camelCase, and
 unknown fields. `consumer-fixtures.ts` uses these business/source/secret types
 and `@ts-expect-error` cases; it passes strict no-emit compilation with the
 frontend workspace's pinned TypeScript 5.8.3 using
-`../frontend/node_modules/.bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler specs/notification/consumer-fixtures.ts` from the contracts worktree root.
+`../thingspanel-frontend-community/node_modules/.bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler specs/notification/consumer-fixtures.ts` from the contracts worktree root.
 
 Coordinator froze G1 on 2026-10-09 for Encore framework/toolchain and contract
 wire plumbing. The scratch probe evidence is in `../../../evidence/t01-http-probe.json`,
@@ -173,7 +155,7 @@ wire plumbing. The scratch probe evidence is in `../../../evidence/t01-http-prob
 `../../../evidence/T00-REPORT.md`. It demonstrates framework HTTP 201/202/401/409,
 exact conflict reason, raw receipt ACK, routing, SQL rollback/commit, init and
 shutdown. It does not prove product handlers, durable business stores,
-deployment/tenant authorization, projection CAS, provider delivery, or
+deployment/tenant authorization, publication version checks, provider delivery, or
 production privacy; those remain T03/T07/T08 acceptance work. The typed
 sensitive-body fake sentinel had zero trace-event matches, while fake
 Authorization and ordinary raw-body sentinels each appeared twice in local

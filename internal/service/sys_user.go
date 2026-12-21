@@ -350,7 +350,13 @@ func (*User) GetVerificationCode(email, isRegister string) error {
 		})
 	}
 
-	err = global.REDIS.Set(context.Background(), email+"_code", verificationCode, 5*time.Minute).Err()
+	send, err := newVerificationSender()
+	if err != nil {
+		return errcode.New(200010)
+	}
+	const validity = 5 * time.Minute
+	expiresAt := time.Now().UTC().Add(validity)
+	err = global.REDIS.Set(context.Background(), email+"_code", verificationCode, validity).Err()
 	if err != nil {
 		return errcode.WithData(errcode.CodeCacheError, map[string]interface{}{
 			"operation": "save_verification_code",
@@ -359,15 +365,8 @@ func (*User) GetVerificationCode(email, isRegister string) error {
 		})
 	}
 
-	err = GroupApp.NotificationServicesConfig.SendTestEmail(&model.SendTestEmailReq{
-		Email: email,
-		Body:  fmt.Sprintf("Your verification code is %s", verificationCode),
-	})
-	if err != nil {
-		return errcode.WithData(200010, map[string]interface{}{ // 新增: 验证码邮件发送失败
-			"email": email,
-			"error": err.Error(),
-		})
+	if err = send(context.Background(), email, verificationCode, isRegister == "1", expiresAt); err != nil {
+		return errcode.New(200010)
 	}
 	return nil
 }

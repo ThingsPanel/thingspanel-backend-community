@@ -81,6 +81,12 @@ jobs:
         run: |
           go test -count=1 ./internal/brokercommands
           go test -count=1 ./internal/service -run '^(TestExpectedDataIngressPostgresAdmissionDispatchRetryAndScope|TestNativeRuntimeLifecycleOwnershipReplayAndLeaseFence|TestNativeDeletionRetainsRestartSafeIdentity|TestNativeRuntimeConfigurationPostgresProjectionAndLeaseFence)$'
+      - name: Verify notification cutover against PostgreSQL
+        working-directory: encore-api
+        run: |
+          go test -mod=readonly -tags notification_standalone -count=1 ./internal/notificationcutover ./cmd/notification-cutover
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -tags notification_standalone -o ../notification-cutover ./cmd/notification-cutover
+          go test -mod=readonly -tags notification_standalone -count=1 ./l3-core/notification -run '^TestNotificationUpgradePostgres$'
       - name: Compile and test native services
         working-directory: encore-api
         run: |
@@ -108,7 +114,7 @@ jobs:
           python3 -m unittest discover -s deploy/community-test -p test_encore_artifacts.py
           python3 -m unittest discover -s deploy/community-test -p test_artifact_transfer.py
           python3 -m unittest discover -s deploy/community-test -p test_encore_image.py
-          python3 -m unittest discover -s deploy/community-test -p test_notification_identity.py
+          python3 -m unittest discover -s deploy/community-test -p 'test_notification*.py'
           python3 -m unittest discover -s deploy/community-test -p test_broker_upgrade.py
       - name: Build complete native image away from the live server
         working-directory: encore-api
@@ -125,6 +131,7 @@ jobs:
           set -euo pipefail
           mkdir -p candidate
           install -m 700 metadata-import-tenant candidate/metadata-import-tenant
+          install -m 700 notification-cutover candidate/notification-cutover
           git archive --format=tar HEAD encore-api pkg/relational | tar -xf - -C candidate
           docker save "tp-community-encore:source-$GITHUB_SHA" | gzip -1 > candidate/image.tar.gz
           python3 - <<'PY'
@@ -218,20 +225,23 @@ jobs:
           scp "${args[@]}" deploy/community-test/upgrade_acceptance.py root@47.92.253.145:/opt/tp-community-actions/incoming/
           ssh "${args[@]}" root@47.92.253.145 "if test -f /opt/tp-community-actions/rollout-mode.private.json; then python3 /opt/tp-community-actions/incoming/provision_native_runtime.py '$GITHUB_SHA'; fi"
           ssh "${args[@]}" root@47.92.253.145 'python3 /opt/tp-community-actions/incoming/rollout_preflight.py'
-      - name: Deploy verified backend after all code checks pass
+      - name: Stage verified backend deployer for coordinated rollout
         if: inputs.deploy_runtime && inputs.deploy_backend
         run: |
           set -euo pipefail
           args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts)
           scp "${args[@]}" deploy/community-test/broker_upgrade.py deploy/community-test/deploy_backend.py deploy/community-test/notification_identity.py root@47.92.253.145:/opt/tp-community-actions/incoming/
-          ssh "${args[@]}" root@47.92.253.145 "python3 /opt/tp-community-actions/incoming/deploy_backend.py '$GITHUB_SHA'"
       - name: Upload source and deploy native services
         if: inputs.deploy_runtime
+        env:
+          INCLUDE_BACKEND: ${{ inputs.deploy_backend }}
         run: |
           set -euo pipefail
           args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts -o ServerAliveInterval=20 -o ServerAliveCountMax=9)
-          scp "${args[@]}" deploy/community-test/deploy_encore.py deploy/community-test/deployment_guard.py deploy/community-test/encore_migrations.py deploy/community-test/encore_artifacts.py deploy/community-test/automation_tick.py deploy/community-test/notification_identity.py root@47.92.253.145:/opt/tp-community-actions/incoming/
-          ssh "${args[@]}" root@47.92.253.145 "python3 /opt/tp-community-actions/incoming/deploy_encore.py '$GITHUB_SHA'"
+          scp "${args[@]}" deploy/community-test/deploy_encore.py deploy/community-test/notification_cutover.py deploy/community-test/deployment_guard.py deploy/community-test/encore_migrations.py deploy/community-test/encore_artifacts.py deploy/community-test/automation_tick.py deploy/community-test/notification_identity.py root@47.92.253.145:/opt/tp-community-actions/incoming/
+          rollout=""
+          if [ "$INCLUDE_BACKEND" = true ]; then rollout=--with-backend; fi
+          ssh "${args[@]}" root@47.92.253.145 "python3 /opt/tp-community-actions/incoming/deploy_encore.py '$GITHUB_SHA' $rollout"
       - name: Preserve source identity
         uses: actions/upload-artifact@v4
         with:

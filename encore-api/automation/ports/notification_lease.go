@@ -62,7 +62,7 @@ func newSourceCredentialClient(base, deployment, identity string, client *http.C
 }
 
 func (c *sourceCredentialClient) Credential(ctx context.Context, tenant, purpose string) (string, error) {
-	if c == nil || !validLeaseScope(tenant) || (purpose != "source" && purpose != "projection") {
+	if c == nil || !validLeaseScope(tenant) || purpose != "source" {
 		return "", errors.New("notification credential scope unavailable")
 	}
 	key := tenant + "\x00" + purpose

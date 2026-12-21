@@ -482,6 +482,15 @@ func (s *Service) SetRuleEnabled(ctx context.Context, id string, req *SetEnabled
 	if err != nil {
 		return nil, err
 	}
+	if req.Enabled {
+		rule, err := rt.Store().GetRule(ctx, tenantID, id)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if rule.Definition.NeedsNotificationSelection() {
+			return nil, &errs.Error{Code: errs.InvalidArgument, Message: "请重新选择已发布的通知策略后再启用规则"}
+		}
+	}
 	if _, err := rt.Store().SetEnabled(ctx, tenantID, id, req.Enabled, req.Version); err != nil {
 		return nil, internal(err)
 	}
@@ -1576,7 +1585,7 @@ func init() {
 	rlog.Info("automation owner starting",
 		"deployment", cfg.DeploymentID,
 		"community_base_url", cfg.CommunityBaseURL != "",
-		"notification_url", cfg.NotificationURL != "" || cfg.CommunityBaseURL != "",
+		"notification_url", cfg.NotificationURL != "",
 		"auth_mode", envOr("TP_AUTH_MODE", "legacy-jwt"),
 	)
 }

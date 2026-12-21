@@ -57,8 +57,7 @@ func TestReceiptRecoverySkipsUnmatchedWithoutAttemptsAndFencesWorkerFinish(t *te
 
 func TestConcurrentReceiptAndFinishRemainRecoverable(t *testing.T) {
 	store, db := newMigratedTestStore(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	instanceID := createWorkerFixtureInstance(t, store, "receipt-finish-race", "https://receipt-race.example.test")
 	accepted := submitWorkerFixtures(t, store, "receipt-finish-race", instanceID, 1)
 	claims, _, err := store.ClaimDeliveriesFair(ctx, 1, time.Minute, "")
@@ -71,6 +70,9 @@ func TestConcurrentReceiptAndFinishRemainRecoverable(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `CREATE TRIGGER notification_pause_finish BEFORE UPDATE ON notification_deliveries FOR EACH ROW EXECUTE FUNCTION notification_pause_finish()`); err != nil {
 		t.Fatal("install fixture-only race trigger")
 	}
+	// The deadline covers the concurrent finish and receipt, not fixture setup.
+	raceCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	providerID := "provider-race"
 	deliveryID := claims[0].DeliveryID
 	event := contract.PluginReceiptV1{EventID: "receipt-during-finish", ProviderMessageID: providerID, DeliveryID: &deliveryID, Status: "delivered", OccurredAt: time.Now().UTC().Format(time.RFC3339)}
@@ -79,7 +81,7 @@ func TestConcurrentReceiptAndFinishRemainRecoverable(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		finishErr = store.FinishDelivery(ctx, DeliveryFinish{
+		finishErr = store.FinishDelivery(raceCtx, DeliveryFinish{
 			TenantID: claims[0].TenantID, DeliveryID: deliveryID, AttemptID: claims[0].AttemptID, LeaseToken: claims[0].LeaseToken,
 			Result: contract.PluginSendResultV1{DeliveryID: deliveryID, Outcome: "accepted", ProviderMessageID: &providerID, ReceiptExpected: true}, FinishedAt: time.Now().UTC(),
 		})
@@ -88,7 +90,7 @@ func TestConcurrentReceiptAndFinishRemainRecoverable(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, receiptErr = store.AcceptReceipt(ctx, ReceiptPrincipal{TenantID: "receipt-finish-race", InstanceID: instanceID}, event, strings.Repeat("a", 64))
+		_, receiptErr = store.AcceptReceipt(raceCtx, ReceiptPrincipal{TenantID: "receipt-finish-race", InstanceID: instanceID}, event, strings.Repeat("a", 64))
 	}()
 	wg.Wait()
 	if finishErr != nil || receiptErr != nil {

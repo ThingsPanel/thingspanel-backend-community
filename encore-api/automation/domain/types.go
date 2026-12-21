@@ -191,12 +191,10 @@ type AlarmSpec struct {
 	// that exists always has its message queued, and a message never exists for an
 	// alarm that was rolled back. Empty means "raise the alarm, notify nobody",
 	// which is a legitimate configuration.
-	NotifyPolicyID string `json:"notify_policy_id,omitempty"`
-	// Community selections are resolved at each transition, then frozen in outbox.
+	NotifyPolicyID   string `json:"notify_policy_id,omitempty"`
 	NotifyUseDefault bool   `json:"notify_use_default,omitempty"`
-	NotifyAliasID    string `json:"notify_alias_id,omitempty"`
-	// NotifyRevision pins the group snapshot the policy was authored against.
-	NotifyRevision int64 `json:"notify_revision,omitempty"`
+	// Detect unmigrated rules so they cannot silently fall back to another policy.
+	NotifyAliasID string `json:"notify_alias_id,omitempty"`
 }
 
 // Allows reports whether a channel may qualify this policy.
@@ -354,14 +352,10 @@ type Step struct {
 	Wait                 Duration `json:"wait,omitempty"`
 	AlarmPolicyID        string   `json:"alarm_policy_id,omitempty"`
 	NotificationPolicyID string   `json:"notification_policy_id,omitempty"`
-	// NotificationRevision pins the notification group snapshot this step was
-	// authored against. It is frozen into the intent, so editing the group later
-	// cannot change a message that is already queued.
-	NotificationRevision int64  `json:"notification_revision,omitempty"`
-	ContinueOnFailure    bool   `json:"continue_on_failure,omitempty"`
-	Then                 []Step `json:"then,omitempty"` // finite if/else branch
-	Else                 []Step `json:"else,omitempty"`
-	Condition            *Group `json:"condition,omitempty"`
+	ContinueOnFailure    bool     `json:"continue_on_failure,omitempty"`
+	Then                 []Step   `json:"then,omitempty"` // finite if/else branch
+	Else                 []Step   `json:"else,omitempty"`
+	Condition            *Group   `json:"condition,omitempty"`
 	// Guard is re-evaluated immediately before this step runs. It exists because
 	// "check something first" is not the same decision as "if X then Y else Z":
 	// a branch picks a path, a guard decides whether this particular action may

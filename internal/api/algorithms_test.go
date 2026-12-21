@@ -1,27 +1,32 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"project/internal/algorithm"
+	"project/pkg/global"
+	"project/pkg/utils"
+
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"os"
-	"project/internal/algorithm"
-	"project/pkg/global"
-	"strings"
-
-	"net/http/httptest"
-	"testing"
-
-	"github.com/gin-gonic/gin"
-	"project/pkg/utils"
 )
 
 func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
 	for _, test := range []struct {
-		authority, tenant string
-		status            int
+		authority, tenant, token string
+		status, code             int
 	}{
-		{"", "t", 401}, {"TENANT_USER", "t", 403}, {"TENANT_ADMIN", "", 401},
+		{"", "t", "session", 401, 200001},
+		{"TENANT_USER", "t", "session", 403, 201001},
+		{"TENANT_ADMIN", "", "session", 401, 200001},
+		{"TENANT_ADMIN", "t", " ", 401, 200001},
+		{"SYS_ADMIN", " ", "session", 401, 200001},
 	} {
 		engine := gin.New()
 		group := engine.Group("/api/v1", func(c *gin.Context) {
@@ -35,12 +40,26 @@ func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
 		}
 		for _, route := range engine.Routes() {
 			req := httptest.NewRequest(route.Method, route.Path, nil)
-			req.Header.Set("x-token", "session")
+			req.Header.Set("x-token", test.token)
 			w := httptest.NewRecorder()
 			engine.ServeHTTP(w, req)
-			if w.Code != test.status {
-				t.Errorf("%s: %d", route.Path, w.Code)
+			var resp struct{ Code int }
+			if json.Unmarshal(w.Body.Bytes(), &resp) != nil || w.Code != test.status || resp.Code != test.code {
+				t.Errorf("%s: HTTP %d, code %d", route.Path, w.Code, resp.Code)
 			}
+		}
+	}
+}
+
+func TestAlgorithmTenantUsesAuthenticatedScope(t *testing.T) {
+	for _, role := range []string{"TENANT_ADMIN", "SYS_ADMIN"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("GET", "/?tenant_id=other", nil)
+		c.Request.Header.Set("x-token", "session")
+		claims := &utils.UserClaims{ID: "user", Authority: role, TenantID: " tenant "}
+		c.Set("claims", claims)
+		if id, ok := algorithmTenant(c); !ok || id != "tenant" || claims.TenantID != " tenant " {
+			t.Fatalf("%s should use the authenticated tenant without changing session claims", role)
 		}
 	}
 }

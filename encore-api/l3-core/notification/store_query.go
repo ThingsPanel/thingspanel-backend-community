@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -16,10 +17,14 @@ func (s *Store) GetNotification(ctx context.Context, tenantID, notificationID st
 		return contract.NotificationView{}, err
 	}
 	var view contract.NotificationView
+	var issues []byte
 	var created time.Time
-	err = db.QueryRowContext(ctx, `SELECT id,source_type,source_id,intake_status,COALESCE(blocked_reason,''),created_at,COALESCE(source_deployment_id,''),COALESCE(source_event_id,''),COALESCE(action_id,''),COALESCE(source_group_id,group_id,''),COALESCE(source_group_revision,group_revision,0) FROM notification_requests WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID).Scan(&view.ID, &view.Source.Type, &view.Source.ID, &view.IntakeStatus, &view.BlockedReason, &created, &view.SourceDeploymentID, &view.SourceEventID, &view.ActionID, &view.PolicyID, &view.PolicyRevision)
+	err = db.QueryRowContext(ctx, `SELECT id,source_type,source_id,intake_status,COALESCE(blocked_reason,''),created_at,COALESCE(source_deployment_id,''),COALESCE(source_event_id,''),COALESCE(action_id,''),COALESCE(source_group_id,group_id,''),COALESCE(source_group_revision,group_revision,0),recipient_issues FROM notification_requests WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID).Scan(&view.ID, &view.Source.Type, &view.Source.ID, &view.IntakeStatus, &view.BlockedReason, &created, &view.SourceDeploymentID, &view.SourceEventID, &view.ActionID, &view.PolicyID, &view.PolicyRevision, &issues)
 	if err != nil {
 		return contract.NotificationView{}, classifyStoreError(err)
+	}
+	if err := json.Unmarshal(issues, &view.RecipientIssues); err != nil {
+		return contract.NotificationView{}, storeErr(StoreErrorUnavailable)
 	}
 	view.CreatedAt = created.UTC().Format(time.RFC3339Nano)
 	rows, err := db.QueryContext(ctx, `SELECT id,dispatch_status,delivery_status,attempt_count,COALESCE(provider_message_id,''),COALESCE(error_code,'') FROM notification_deliveries WHERE tenant_id=$1 AND request_id=$2 ORDER BY ordinal`, tenantID, notificationID)

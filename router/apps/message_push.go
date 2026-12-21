@@ -15,9 +15,5 @@ func (*MessagePush) Init(Router *gin.RouterGroup) {
 		url.POST("", api.Controllers.MessagePushApi.CreateMessagePush)
 		//注销
 		url.POST("/logout", api.Controllers.MessagePushApi.MessagePushMangeLogout)
-		//获取配置
-		url.GET("/config", api.Controllers.MessagePushApi.GetMessagePushConfig)
-		//设置配置
-		url.POST("/config", api.Controllers.MessagePushApi.SetMessagePushConfig)
 	}
 }

@@ -9,12 +9,17 @@ import pathlib
 
 
 @contextmanager
-def restore_services_on_failure(compose, services, run):
+def restore_services_on_failure(compose, services, run, allow_restore=lambda: True):
     compose = pathlib.Path(compose)
     previous = compose.read_bytes()
     try:
         yield
     except BaseException:
+        if not allow_restore():
+            # Data may already use the new format, even if the client lost
+            # the commit response. Never reactivate an old writer here.
+            run(['docker', 'compose', '-f', str(compose), 'stop'] + list(services))
+            raise
         recovery = compose.with_name(compose.name + '.recovery')
         recovery.write_bytes(previous)
         os.chmod(str(recovery), 0o600)

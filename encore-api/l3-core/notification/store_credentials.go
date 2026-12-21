@@ -158,7 +158,7 @@ func validateNotificationCredential(r NotificationCredentialRecord, now time.Tim
 		if r.TenantID == "" || r.InstanceID == "" || r.DeploymentID != "" || len(allowed) != 0 {
 			return storeErr(StoreErrorInvalid)
 		}
-	case CredentialPurposeSource, CredentialPurposeProjection:
+	case CredentialPurposeSource:
 		if r.TenantID != "" || r.InstanceID != "" || r.DeploymentID == "" || len(allowed) == 0 {
 			return storeErr(StoreErrorInvalid)
 		}
@@ -195,7 +195,7 @@ func canonicalAllowedTenants(values []string) ([]string, error) {
 	return out, nil
 }
 func validCredentialPurpose(purpose CredentialPurpose) bool {
-	return purpose == CredentialPurposeSource || purpose == CredentialPurposeProjection || purpose == CredentialPurposeReceipt
+	return purpose == CredentialPurposeSource || purpose == CredentialPurposeReceipt
 }
 func validTokenHash(value string) bool {
 	if len(value) != 64 {

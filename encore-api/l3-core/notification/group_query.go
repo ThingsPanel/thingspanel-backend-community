@@ -68,37 +68,16 @@ func loadNotificationGroupPage(ctx context.Context, store groupQueryStore, tenan
 	if end > len(groups) {
 		end = len(groups)
 	}
-	result.Items = make([]contract.GroupView, 0, end-start)
-	for _, group := range groups[start:end] {
-		group, err = attachGroupProjections(ctx, store, tenant, group)
-		if err != nil {
-			return notificationGroupPage{Items: []contract.GroupView{}, Page: page, PageSize: pageSize}, err
-		}
-		result.Items = append(result.Items, group)
-	}
+	result.Items = groups[start:end]
 	return result, nil
 }
 
 type groupQueryStore interface {
 	ListGroups(context.Context, string) ([]contract.GroupView, error)
-	ListGroupProjections(context.Context, string, string) ([]contract.SourceGroupProjection, error)
-}
-
-func attachGroupProjections(ctx context.Context, store groupQueryStore, tenant string, group contract.GroupView) (contract.GroupView, error) {
-	projections, err := store.ListGroupProjections(ctx, tenant, group.ID)
-	if err != nil {
-		return contract.GroupView{}, err
-	}
-	group.MigrationState = "native"
-	group.SourceProjections = projections
-	if group.SourceProjections == nil {
-		group.SourceProjections = []contract.SourceGroupProjection{}
-	}
-	return group, nil
 }
 
 // Bindings are encrypted. Inspect only tenant-owned drafts and revisions
-// registered with the source, without exposing the other targets or content.
+// currently published, without exposing the other targets or content.
 func (s *Store) recipientPolicyReferences(ctx context.Context, tenant, id string, q url.Values) (any, error) {
 	page, size, err := parseNotificationGroupPage(q)
 	if err != nil {
@@ -111,13 +90,13 @@ func (s *Store) recipientPolicyReferences(ctx context.Context, tenant, id string
 	items := []any{}
 	total := 0
 	for _, g := range groups {
-		projections, e := s.ListGroupProjections(ctx, tenant, g.ID)
+		_, pub, e := readPolicies(ctx, s.db, tenant, g.ID, 0)
 		if e != nil {
 			return nil, e
 		}
 		revisions := map[int64]bool{g.Revision: false}
-		for _, p := range projections {
-			revisions[p.GroupRevision] = true
+		if pub.Published {
+			revisions[pub.Revision] = true
 		}
 		matched := false
 		for rev := range revisions {
