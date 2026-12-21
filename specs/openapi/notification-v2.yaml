@@ -1958,6 +1958,7 @@ components:
       additionalProperties: false
       required: [name, enabled, bindings]
       properties:
+        expectedRouteVersion: {type: integer, minimum: 0, maximum: 0, description: Apply publication state atomically with creation.}
         name: {$ref: '#/components/schemas/NonEmptyString'}
         enabled: {type: boolean}
         bindings: {type: array, items: {$ref: '#/components/schemas/GroupBinding'}}
@@ -1966,6 +1967,7 @@ components:
       additionalProperties: false
       required: [name, enabled, bindings, expectedVersion]
       properties:
+        expectedRouteVersion: {type: integer, minimum: 0, maximum: 9007199254740991, description: Check publication state and apply enabled changes atomically.}
         name: {$ref: '#/components/schemas/NonEmptyString'}
         enabled: {type: boolean}
         bindings: {type: array, items: {$ref: '#/components/schemas/GroupBinding'}}

@@ -35,6 +35,12 @@ func (s *Store) createGroup(ctx context.Context, tenantID, idempotencyKey, reque
 		return contract.GroupView{}, classifyStoreError(err)
 	}
 	defer tx.Rollback()
+	// Use the same lock order as activation and default selection, before locking the group.
+	if request.ExpectedRouteVersion != nil {
+		if err := lockPolicyTenant(ctx, tx, tenantID); err != nil {
+			return contract.GroupView{}, err
+		}
+	}
 	groupID := uuid.NewString()
 	reused := false
 	if private {
@@ -73,7 +79,11 @@ func (s *Store) createGroup(ctx context.Context, tenantID, idempotencyKey, reque
 	if err := s.insertGroupBindings(ctx, tx, tenantID, groupID, 1, request.Enabled, request.Bindings); err != nil {
 		return contract.GroupView{}, err
 	}
-	if purpose != "" {
+	if request.ExpectedRouteVersion != nil {
+		if err := s.applyGroupState(ctx, tx, tenantID, groupID, 1, request); err != nil {
+			return contract.GroupView{}, err
+		}
+	} else if purpose != "" {
 		actual, e := s.publicationPurpose(ctx, tx, tenantID, groupID, 1)
 		if e != nil {
 			return contract.GroupView{}, e
@@ -107,6 +117,12 @@ func (s *Store) UpdateGroup(ctx context.Context, tenantID, groupID, idempotencyK
 		return contract.GroupView{}, classifyStoreError(err)
 	}
 	defer tx.Rollback()
+	// Use the same lock order as activation and default selection, before locking the group.
+	if request.ExpectedRouteVersion != nil {
+		if err := lockPolicyTenant(ctx, tx, tenantID); err != nil {
+			return contract.GroupView{}, err
+		}
+	}
 	if record, err := findIdempotencyTx(ctx, tx, tenantID, "group.update:"+groupID, idempotencyKey); err != nil {
 		return contract.GroupView{}, err
 	} else if record != nil {
@@ -158,10 +174,31 @@ func (s *Store) UpdateGroup(ctx context.Context, tenantID, groupID, idempotencyK
 	if _, err := tx.ExecContext(ctx, `UPDATE notification_groups SET current_version=$3,current_revision=$3,updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, groupID, next); err != nil {
 		return contract.GroupView{}, classifyStoreError(err)
 	}
+	if request.ExpectedRouteVersion != nil {
+		if err := s.applyGroupState(ctx, tx, tenantID, groupID, next, request.GroupCreate); err != nil {
+			return contract.GroupView{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return contract.GroupView{}, classifyStoreError(err)
 	}
 	return s.getGroupVersion(ctx, tenantID, groupID, next)
+}
+
+// An inactive edit must never stop an active policy. Stopping is an explicit list action.
+func (s *Store) applyGroupState(ctx context.Context, tx *sql.Tx, tenant, id string, revision int64, request contract.GroupCreate) error {
+	expected := *request.ExpectedRouteVersion
+	if request.Enabled {
+		return s.publishPolicy(ctx, tx, tenant, publicationChange{ID: id, Expected: expected, Revision: revision, Operation: "publish"})
+	}
+	_, current, err := readPolicies(ctx, tx, tenant, id, 0)
+	if err != nil {
+		return err
+	}
+	if current.Published || current.Version != expected {
+		return storeErr(StoreErrorVersionConflict)
+	}
+	return nil
 }
 
 func (s *Store) GetGroup(ctx context.Context, tenantID, groupID string) (contract.GroupView, error) {

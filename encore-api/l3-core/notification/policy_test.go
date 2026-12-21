@@ -97,6 +97,75 @@ func publishFixture(t *testing.T, s *Store, tenant, id string, rev int64) {
 	}
 }
 
+func TestPublicPolicySavePostgres(t *testing.T) {
+	s, db := newMigratedTestStore(t)
+	ctx := context.Background()
+	const tenant = "tenant-policy-save"
+	r, _ := sourceResolverFixture()
+	b := r.Groups.(resolverFixture).group.Bindings[0]
+	b.InstanceID = createFixtureInstance(t, s, tenant)
+	route := int64(0)
+	body := contract.GroupCreate{Name: "shared", Enabled: true, Bindings: []contract.GroupBinding{b}, ExpectedRouteVersion: &route}
+	digest := strings.Repeat("b", 64)
+	g, err := s.CreateGroup(ctx, tenant, "create-active-policy", digest, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(version, publication int64, active bool) {
+		t.Helper()
+		got, e := s.GetGroup(ctx, tenant, g.ID)
+		if e != nil || got.Version != version {
+			t.Fatal(got.Version, e)
+		}
+		_, p, e := readPolicies(ctx, db, tenant, g.ID, 0)
+		if e != nil || p.Version != publication || p.Ready != active || p.Published != active || (active && p.EffectiveRevision != version) {
+			t.Fatal(p, e)
+		}
+	}
+	check(1, 1, true)
+	edit := func(key string, version int64) error {
+		_, e := s.UpdateGroup(ctx, tenant, g.ID, key, digest, contract.GroupUpdate{ExpectedVersion: version, GroupCreate: body})
+		return e
+	}
+	if e := edit("stale-activation", 1); !isStoreError(e, StoreErrorVersionConflict) {
+		t.Fatal(e)
+	}
+	check(1, 1, true)
+	route = 1
+	body.Name = "updated"
+	for i := 0; i < 2; i++ {
+		if e := edit("save-and-activate", 1); e != nil {
+			t.Fatal(e)
+		}
+	}
+	check(2, 2, true)
+	if _, err = s.changePolicy(ctx, tenant, "disable-shared", digest, publicationChange{ID: g.ID, Operation: "unpublish", Expected: 2}, nil); err != nil {
+		t.Fatal(err)
+	}
+	route = 2
+	if e := edit("stale-after-stop", 2); !isStoreError(e, StoreErrorVersionConflict) {
+		t.Fatal(e)
+	}
+	check(2, 3, false)
+	route = 3
+	body.Enabled = false
+	if e := edit("save-stopped", 2); e != nil {
+		t.Fatal(e)
+	}
+	check(3, 3, false)
+	body.Enabled = true
+	if e := edit("restart-stopped", 3); e != nil {
+		t.Fatal(e)
+	}
+	check(4, 4, true)
+	route = 4
+	body.Enabled = false
+	if e := edit("accidental-stop", 4); !isStoreError(e, StoreErrorVersionConflict) {
+		t.Fatal(e)
+	}
+	check(4, 4, true)
+}
+
 func TestPolicyPublicationPostgres(t *testing.T) {
 	s, db := newMigratedTestStore(t)
 	s.managedSourceDeployment = "dep"

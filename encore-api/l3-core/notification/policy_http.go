@@ -7,6 +7,10 @@ const (
 	defaultPolicyPath     = "/api/v2/notification-default-policy"
 )
 
+func isPolicyAdmin(p UserPrincipal) bool {
+	return containsRole(p.Roles, "TENANT_ADMIN") || containsRole(p.Roles, "SYS_ADMIN")
+}
+
 func (h *NotificationHTTPHandler) servePolicy(w http.ResponseWriter, r *http.Request, p UserPrincipal) {
 	result, err := h.policyRequest(r, p)
 	if err != nil {
@@ -24,7 +28,7 @@ func (h *NotificationHTTPHandler) policyRequest(r *http.Request, p UserPrincipal
 	if err := requireNotificationScope(p, scope); err != nil {
 		return nil, err
 	}
-	if !containsRole(p.Roles, "TENANT_ADMIN") && !containsRole(p.Roles, "SYS_ADMIN") {
+	if !isPolicyAdmin(p) {
 		return nil, coreFailure(403, "admin_required")
 	}
 	defaults := r.URL.Path == defaultPolicyPath

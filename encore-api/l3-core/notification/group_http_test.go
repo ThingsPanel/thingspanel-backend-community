@@ -12,13 +12,14 @@ import (
 )
 
 type groupHTTPTestStore struct {
-	groups      map[string]contract.GroupView
-	tenantByID  map[string]string
-	replays     map[string]ManagementReplay
-	replayFound bool
-	createCalls int
-	updateCalls int
-	lastTenant  string
+	groups        map[string]contract.GroupView
+	tenantByID    map[string]string
+	replays       map[string]ManagementReplay
+	replayFound   bool
+	createCalls   int
+	updateCalls   int
+	expectedRoute *int64
+	lastTenant    string
 
 	instance contract.InstanceView
 	plugin   contract.PluginView
@@ -44,6 +45,7 @@ func (s *groupHTTPTestStore) CreateGroup(_ context.Context, tenant, _, _ string,
 
 func (s *groupHTTPTestStore) UpdateGroup(_ context.Context, tenant, id, _, _ string, request contract.GroupUpdate) (contract.GroupView, error) {
 	s.updateCalls++
+	s.expectedRoute = request.ExpectedRouteVersion
 	if s.tenantByID[id] != tenant {
 		return contract.GroupView{}, storeErr(StoreErrorNotFound)
 	}
@@ -140,6 +142,48 @@ func TestGroupHTTPRejectsSourceMappingAndRequiresNotificationManage(t *testing.T
 	serveNotificationGroupRoutes(response, request, UserPrincipal{TenantID: "tenant-1", UserID: "admin", Scopes: []string{"notification:manage"}}, store)
 	if response.Code != http.StatusBadRequest || store.createCalls != 0 {
 		t.Fatalf("sourceMapping was not rejected as an unknown wire field: status/calls=%d/%d body=%s", response.Code, store.createCalls, response.Body.String())
+	}
+}
+
+func TestGroupSaveChecksPublicationPermission(t *testing.T) {
+	store := newGroupHTTPTestStore()
+	for _, tc := range []struct {
+		admin   bool
+		version string
+		code    int
+	}{{false, "0", 403}, {true, "-1", 400}, {true, "0", 201}} {
+		user := UserPrincipal{TenantID: "tenant-1", UserID: "user", Scopes: []string{"notification:manage"}}
+		if tc.admin {
+			user.Roles = []string{"TENANT_ADMIN"}
+		}
+		body := `{"name":"group","enabled":false,"bindings":[],"expectedRouteVersion":` + tc.version + `}`
+		request := httptest.NewRequest(http.MethodPost, "/api/v2/notification-groups", strings.NewReader(body))
+		request.Header.Set("Idempotency-Key", "group-create-active")
+		response := httptest.NewRecorder()
+		serveNotificationGroupRoutes(response, request, user, store)
+		if response.Code != tc.code {
+			t.Fatalf("status %d want %d: %s", response.Code, tc.code, response.Body.String())
+		}
+	}
+}
+
+func TestGroupUpdateChecksPublicationPermission(t *testing.T) {
+	store := newGroupHTTPTestStore()
+	store.tenantByID["group-1"] = "one"
+	body := `{"name":"group","enabled":false,"bindings":[],"expectedVersion":2,"expectedRouteVersion":7}`
+	user := UserPrincipal{TenantID: "one", UserID: "u", Scopes: []string{"notification:manage"}}
+	for _, want := range []int{403, 200} {
+		request := httptest.NewRequest(http.MethodPut, "/api/v2/notification-groups/group-1", strings.NewReader(body))
+		request.Header.Set("Idempotency-Key", "group-save-active")
+		response := httptest.NewRecorder()
+		serveNotificationGroupRoutes(response, request, user, store)
+		if response.Code != want {
+			t.Fatalf("status %d want %d: %s", response.Code, want, response.Body.String())
+		}
+		user.Roles = []string{"TENANT_ADMIN"}
+	}
+	if store.updateCalls != 1 || store.expectedRoute == nil || *store.expectedRoute != 7 {
+		t.Fatal("missing publication precondition")
 	}
 }
 

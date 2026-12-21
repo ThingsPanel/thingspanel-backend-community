@@ -96,6 +96,14 @@ func readPolicies(ctx context.Context, db groupRevisionReader, tenant, id string
 	return d, target, nil
 }
 
+func lockPolicyTenant(ctx context.Context, tx *sql.Tx, tenant string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,742190644))`, tenant)
+	if err != nil {
+		return classifyStoreError(err)
+	}
+	return nil
+}
+
 // Serialize changes per tenant, including the very first publication and a
 // concurrent default selection. Failed changes roll back their idempotency key.
 func (s *Store) changePolicy(ctx context.Context, tenant, key, digest string, change publicationChange, choice *defaultChange) (any, error) {
@@ -111,8 +119,8 @@ func (s *Store) changePolicy(ctx context.Context, tenant, key, digest string, ch
 		return nil, classifyStoreError(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,742190644))`, tenant); err != nil {
-		return nil, classifyStoreError(err)
+	if err = lockPolicyTenant(ctx, tx, tenant); err != nil {
+		return nil, err
 	}
 	op, id, next := "policy.publish", change.ID, change.Expected+1
 	if choice != nil {

@@ -81,6 +81,10 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 			writeGroupDomainError(w, http.StatusBadRequest, "invalid_group", nil)
 			return
 		}
+		if request.ExpectedRouteVersion != nil && !isPolicyAdmin(principal) {
+			writeGroupDomainError(w, http.StatusForbidden, "admin_required", nil)
+			return
+		}
 		if !supportsBindings(request.Bindings, bindingV2(r)) {
 			writeGroupDomainError(w, 409, "binding_upgrade_required", nil)
 			return
@@ -150,6 +154,10 @@ func serveNotificationGroupRoutes(w http.ResponseWriter, r *http.Request, princi
 		_, digest, err := readManagementBody(r, "GroupUpdate", &request)
 		if err != nil {
 			writeGroupDomainError(w, http.StatusBadRequest, "invalid_group", nil)
+			return
+		}
+		if request.ExpectedRouteVersion != nil && !isPolicyAdmin(principal) {
+			writeGroupDomainError(w, http.StatusForbidden, "admin_required", nil)
 			return
 		}
 		if !supportsBindings(request.Bindings, bindingV2(r)) {

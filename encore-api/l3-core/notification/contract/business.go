@@ -197,9 +197,10 @@ type ReceiptCredentialResponse struct {
 }
 
 type GroupCreate struct {
-	Name     string         `json:"name"`
-	Enabled  bool           `json:"enabled"`
-	Bindings []GroupBinding `json:"bindings"`
+	ExpectedRouteVersion *int64         `json:"expectedRouteVersion,omitempty"`
+	Name                 string         `json:"name"`
+	Enabled              bool           `json:"enabled"`
+	Bindings             []GroupBinding `json:"bindings"`
 }
 
 type GroupUpdate struct {
