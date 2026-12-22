@@ -204,3 +204,20 @@ R7 已合并推送：安装器 develop `dd9dbbd`、后端 develop `59b67038`、�
 交接文档 `docs/HANDOVER-RESTART-BACKUP-UPGRADE-2026-11-13.md` 已合入后端 develop；worktree `wp-r-handover` 与分支 `wp/R-handover` 已删除。
 
 - 2026-11-17: `.claude/worktrees/sso-compat-20261117`, `wp/sso-compat-develop` / `wp/sso-compat-main`; Codex; user-requested ThingsVis SSO compatibility repair; retain for review, deletion after user confirmation.
+
+## 2026-12-22 · TCLI1
+
+Codex 在 .claude/worktrees/TCLI1 使用 wp/TCLI1-ai 负责 CLI 第一阶段和 Modbus 验收，预计合并当日清理。
+
+## 2026-12-22 · TCLI2
+
+Codex 在已登记 .claude/worktrees/TCLI1 继续 wp/TCLI1-ai 第二阶段，只改 CLI 与配套说明，预计合并后清理。
+配套独立 MCP 位于 thingspanel-mcp/.claude/worktrees/TCLI2，分支 codex/tcli2-community，基于 v0.2.0。等待两边审阅后统一处理。
+
+## 2026-12-22 · TCLI3
+
+延续 wp/TCLI1-ai 的 .claude/worktrees/TCLI1 和独立 MCP codex/tcli2-community，负责机房任务、独立验收与教程，审阅后统一清理。
+
+## 2026-12-22 · TCLI4
+
+延续 wp/TCLI1-ai 工作区，隔离验收机房告警、恢复、通知、回滚及跨助手盲测。

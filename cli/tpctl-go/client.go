@@ -55,12 +55,13 @@ type apiError struct {
 }
 
 type client struct {
-	baseURL      string
-	token        string
-	tenant       string
-	http         *http.Client
-	communityAPI bool
-	ifMatch      string
+	marketToken, visToken, visBearer string
+	baseURL                          string
+	token                            string
+	tenant                           string
+	http                             *http.Client
+	communityAPI                     bool
+	ifMatch                          string
 }
 
 func newClient(baseURL, token, tenant string, timeout time.Duration) *client {
@@ -68,7 +69,7 @@ func newClient(baseURL, token, tenant string, timeout time.Duration) *client {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		tenant:  tenant,
-		http:    &http.Client{Timeout: timeout},
+		http:    &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -118,6 +119,15 @@ func (c *client) call(method, path string, query url.Values, body any,
 			req.Header.Set("x-token", c.token)
 		}
 	}
+	if c.marketToken != "" {
+		req.Header.Set("X-Market-Token", c.marketToken)
+	}
+	if c.visBearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.visBearer)
+	}
+	if c.visToken != "" {
+		req.Header.Set("X-ThingsVis-Authorization", "Bearer "+c.visToken)
+	}
 	if c.tenant != "" {
 		req.Header.Set("X-Tenant-ID", c.tenant)
 	}
@@ -136,10 +146,13 @@ func (c *client) call(method, path string, query url.Values, body any,
 		return nil, unknownOutcome(method, path, idem, err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	raw, readErr := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
 
 	out := &response{status: res.StatusCode, body: raw, requestID: res.Header.Get("X-Request-ID"), etag: res.Header.Get("ETag")}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
+		if readErr != nil || len(raw) > 8<<20 || (len(raw) > 0 && !json.Valid(raw)) {
+			return out, invalidResponse(method, res.StatusCode)
+		}
 		return out, nil
 	}
 	return out, decodeError(res.StatusCode, raw, idem)
@@ -162,7 +175,7 @@ func unknownOutcome(method, path, idem string, err error) *apiError {
 		e.ExitCode = exitUnavailable
 	}
 	if idem != "" {
-		e.Hint = fmt.Sprintf("用同一幂等键重试（--idempotency-key %s），服务端会返回同一次结果", idem)
+		e.Hint = fmt.Sprintf("先查询状态，确认接口支持重试后沿用 --idempotency-key %s 和原请求条件", idem)
 	}
 	return e
 }
@@ -248,7 +261,11 @@ func exitForCode(code string, status int) int {
 	case "internal":
 		return exitError
 	}
-	return exitForCode(httpCodeName(status), status)
+	fallback := httpCodeName(status)
+	if fallback == "unknown" {
+		return exitError
+	}
+	return exitForCode(fallback, status)
 }
 
 // newRequestID is a correlation id we send and echo. Encore may generate its
@@ -288,3 +305,13 @@ func sanitizeKey(s string) string {
 }
 
 var errNoResponse = errors.New("no response")
+
+func invalidResponse(method string, status int) *apiError {
+	e := &apiError{HTTPStatus: status, Code: "invalid_response", Message: "服务未返回完整 JSON（上限 8 MiB），请检查地址和网关路由，社区入口可用 --gateway", ExitCode: exitUnavailable}
+	if method != http.MethodGet {
+		e.Code = "outcome_unknown"
+		e.ExitCode = exitUnknownOutcome
+		e.Message += "。写入结果未知，请先查询状态"
+	}
+	return e
+}

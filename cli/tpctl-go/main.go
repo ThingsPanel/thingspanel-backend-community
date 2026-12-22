@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "2.0.0"
+const version = "3.0.0"
 
 // ---------------------------------------------------------------------------
 // Command description
@@ -33,23 +33,26 @@ type flagSpec struct {
 }
 
 type command struct {
-	name   string
-	usage  string
-	method string
-	path   string // ":id" placeholders, filled from positional args
-	args   []string
-	flags  []flagSpec
-	build  func(in *invocation) (any, map[string][]string, error)
+	business                      *businessOp
+	mcp                           *mcpOperation
+	confirm, invoked, optionalKey bool
+	name                          string
+	usage                         string
+	method                        string
+	path                          string // ":id" placeholders, filled from positional args
+	args                          []string
+	flags                         []flagSpec
+	build                         func(in *invocation) (any, map[string][]string, error)
 	// sideEffect marks commands that can change something. They get an
 	// idempotency key automatically; reads do not, because a read that is
 	// retried twice is not a problem worth a header.
 	sideEffect bool
 	// headerOnlyKey keeps APIs that use the Idempotency-Key header from
 	// receiving the automation-specific request_id field in their JSON body.
-	headerOnlyKey  bool
-	communityAPI   bool
-	noIdempotency  bool
-	strictPath     bool
+	headerOnlyKey bool
+	communityAPI  bool
+	noIdempotency bool
+
 	nativeMetadata bool
 	requireIfMatch bool
 	downloadFile   bool
@@ -66,6 +69,7 @@ type command struct {
 }
 
 type invocation struct {
+	body   map[string]any
 	cmd    *command
 	args   []string
 	values map[string][]string
@@ -124,10 +128,13 @@ func (in *invocation) jsonFile(name string) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		// An array is accepted for --samples, wrapped into the request shape.
 		var arr []any
-		if json.Unmarshal(raw, &arr) == nil {
+		if name == "samples" && json.Unmarshal(raw, &arr) == nil && arr != nil {
 			return map[string]any{name: arr}, nil
 		}
 		return nil, fmt.Errorf("--%s 不是合法 JSON 对象: %v", name, err)
+	}
+	if obj == nil {
+		return nil, fmt.Errorf("--%s 需要 JSON 对象", name)
 	}
 	return obj, nil
 }
@@ -210,11 +217,12 @@ func commands() commandsList {
 				{name: "device-config", kind: "string", help: "按设备模板过滤"},
 				{name: "name", kind: "string", help: "名称包含"},
 				{name: "enabled", kind: "string", help: "true|false"},
+				{name: "has_alarm_step", kind: "bool", help: "仅含告警动作的规则"},
 				{name: "limit", kind: "int", def: "50"},
 				{name: "offset", kind: "int"},
 			},
 			build: func(in *invocation) (any, map[string][]string, error) {
-				q := queryOf(in, "kind", "name", "enabled", "limit", "offset")
+				q := queryOf(in, "kind", "name", "enabled", "has_alarm_step", "limit", "offset")
 				if v := in.last("device"); v != "" {
 					q["device_id"] = []string{v}
 				}
@@ -658,7 +666,7 @@ func commands() commandsList {
 		}
 	}
 	for _, cmd := range added {
-		cmd.strictPath = true
+
 		if cmd.nativeMetadata && cmd.method == "GET" && !cmd.downloadFile {
 			cmd.flags = append(cmd.flags, flagSpec{name: "save-etag", kind: "string", help: "将响应中的原样 ETag 保存到新文件"})
 		}
@@ -666,7 +674,7 @@ func commands() commandsList {
 			cmd.flags = append(cmd.flags, flagSpec{name: "if-match-file", kind: "string", help: "读取保存的原样强 ETag"})
 		}
 	}
-	return append(base, added...)
+	return registerBusiness(append(base, added...))
 }
 
 func enabledBody(in *invocation, enabled bool) (any, map[string][]string, error) {
@@ -768,13 +776,14 @@ type commandsList []*command
 // ---------------------------------------------------------------------------
 
 type globalFlags struct {
-	baseURL        string
-	token          string
-	tenant         string
-	timeout        time.Duration
-	idempotencyKey string
-	raw            bool
-	pretty         bool
+	explicitBase, gateway, dryRun bool
+	baseURL                       string
+	token                         string
+	tenant                        string
+	timeout                       time.Duration
+	idempotencyKey                string
+	raw                           bool
+	pretty                        bool
 }
 
 func defaultGlobal() globalFlags {
@@ -803,6 +812,9 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	if code != exitOK {
 		return code
 	}
+	if len(args) > 1 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
+		args = []string{"help", strings.Join(args[:min(2, len(args)-1)], ".")}
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		printHelp(stdout, args)
 		return exitOK
@@ -816,6 +828,24 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 
+	if code, handled := runDiscovery(args, stdout, stderr); handled {
+		return code
+	}
+	switch args[0] {
+	case "room":
+		for _, word := range argv {
+			if word == "--dry-run" {
+				g.dryRun = true
+			}
+		}
+		return runRoom(args, g, stdout, stderr)
+	case "login", "logout", "context", "doctor", "whoami":
+		if g.dryRun {
+			return usageErr(stderr, "登录与环境管理不支持 --dry-run")
+		}
+		code, _ := runContext(args, &g, stdout, stderr)
+		return code
+	}
 	cs := commands()
 	cmd, rest, err := pickCommand(cs, args)
 	if err != nil {
@@ -826,14 +856,41 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	}
 
 	in, perr := parseCommandFlags(cmd, rest, &g)
+	if perr == nil {
+		in.cmd = cmd
+		perr = loadMCPArguments(in, &g)
+	}
 	if perr != nil {
 		writeError(stdout, stderr, g, cmd.name, "", &apiError{
 			Code: "usage", Message: perr.Error(), ExitCode: exitUsage,
 		})
 		return exitUsage
 	}
+	// A missing flag value must never swallow the preview switch and turn it into a real write.
+	for _, word := range argv {
+		if word == "--dry-run" && !g.dryRun {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "--dry-run 不能作为其他选项的值", ExitCode: exitUsage})
+			return exitUsage
+		}
+	}
+	if cmd.sideEffect && !g.dryRun {
+		if v := os.Getenv("TPCTL_READ_ONLY"); v != "" && v != "0" && v != "false" {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "read_only", Message: "TPCTL_READ_ONLY 已阻止写入。可用 --dry-run 检查请求。", ExitCode: exitDenied})
+			return exitDenied
+		}
+	}
+	if code, handled := runContext(args, &g, stdout, stderr); handled {
+		return code
+	}
+	if g.gateway && needsCorePrefix(cmd.path) {
+		g.baseURL = strings.TrimRight(g.baseURL, "/") + "/automation-core"
+	}
 	in.cmd = cmd
 	in.global = g
+	if err := validateBusiness(in); err != nil {
+		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: err.Error(), ExitCode: exitUsage})
+		return exitUsage
+	}
 	if cmd.nativeMetadata && g.tenant != "" {
 		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "原生元数据接口由授权身份确定租户，请勿设置 --tenant 或 TPCTL_TENANT", ExitCode: exitUsage})
 		return exitUsage
@@ -884,6 +941,19 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		})
 		return exitUsage
 	}
+	if cmd.invoked && cmd.mcp != nil {
+		if cmd.mcp.Body && body == nil {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "该工具需要请求体", ExitCode: exitUsage})
+			return exitUsage
+		}
+		if fields, ok := body.(map[string]any); cmd.mcp.Location == "body" && ok && fields["request_id"] != nil && fields["request_id"] != g.idempotencyKey {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "request_id 与幂等键不一致", ExitCode: exitUsage})
+			return exitUsage
+		}
+	}
+	if g.dryRun {
+		return localPreview(in, body, stdout, stderr)
+	}
 	if cmd.downloadFile {
 		c := newClient(g.baseURL, g.token, "", g.timeout)
 		if err := downloadMetadataArtifact(c, in.args[0], in.last("output-file")); err != nil {
@@ -913,7 +983,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	idem := ""
 	if cmd.sideEffect && !cmd.noIdempotency {
 		idem = g.idempotencyKey
-		if idem == "" {
+		if idem == "" && !cmd.optionalKey {
 			keyPath := cmd.path
 			if cmd.headerOnlyKey {
 				keyPath = path + "\n" + ifMatch
@@ -932,8 +1002,29 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	c := newClient(g.baseURL, g.token, g.tenant, g.timeout)
 	c.communityAPI = cmd.communityAPI
 	c.ifMatch = ifMatch
+	if err := secondaryToken(c, cmd.name); err != nil {
+		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: err.Error(), ExitCode: exitUsage})
+		return exitUsage
+	}
+	if cmd.invoked && cmd.mcp != nil && cmd.mcp.Location == "body" {
+		idem = ""
+	}
 	resp, apiErr := c.call(cmd.method, path, toValues(query), body, idem, requestID)
 	if apiErr != nil {
+		if cmd.business != nil {
+			apiErr.Message = "请求失败，请核对命令参数、服务状态与身份权限"
+			apiErr.Fields = nil
+		}
+		if (cmd.business != nil || cmd.invoked) && cmd.sideEffect && apiErr.HTTPStatus >= 500 {
+			apiErr.Code = "outcome_unknown"
+			apiErr.ExitCode = exitUnknownOutcome
+			apiErr.Message = "写入结果未知，先核对服务端状态"
+			apiErr.Retryable = false
+		}
+		if (cmd.noIdempotency || cmd.optionalKey) && cmd.sideEffect {
+			apiErr.Retryable = false
+			apiErr.Hint = "此操作不保证幂等，请先查询结果，勿自动重试。"
+		}
 		if !cmd.sideEffect && apiErr.Code == "outcome_unknown" {
 			apiErr.Code, apiErr.ExitCode, apiErr.Message = "unavailable", exitUnavailable, "服务不可达: "+apiErr.Message
 		}
@@ -946,8 +1037,23 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	if resp.requestID != "" {
 		requestID = resp.requestID
 	}
+	if cmd.business != nil {
+		secrets := []string{c.token, c.marketToken, c.visBearer, c.visToken}
+		if obj, ok := body.(map[string]any); ok {
+			for _, key := range []string{"marketToken", "market_token", "password"} {
+				if s, ok := obj[key].(string); ok {
+					secrets = append(secrets, s)
+				}
+			}
+		}
+		resp.body = redactBusiness(resp.body, secrets...)
+	}
 	if cmd.verdict != nil {
 		if v := cmd.verdict(resp.body); v != nil {
+			if cmd.business != nil {
+				v.Message = "业务请求被拒绝，请按应用错误码核对参数与权限"
+				resp.body = nil
+			}
 			writeVerdict(stdout, stderr, g, cmd.name, requestID, resp, v)
 			return v.ExitCode
 		}
@@ -1112,18 +1218,24 @@ func intentLabel(cmd *command) string {
 }
 
 func fillPath(cmd *command, args []string) (string, error) {
-	if len(args) < len(cmd.args) {
+	if len(args) != len(cmd.args) {
 		return "", fmt.Errorf("%s 需要参数: %s", cmd.name, strings.Join(cmd.args, " "))
 	}
 	path := cmd.path
 	for i, name := range cmd.args {
+		if cmd.name == "user.get" {
+			switch strings.ToLower(strings.TrimSpace(args[i])) {
+			case "logout", "refresh", "detail", "selector":
+				return "", fmt.Errorf("请提供用户 ID")
+			}
+		}
 		if strings.TrimSpace(args[i]) == "" {
 			// An empty id would turn /v1/rules/:id/enabled into
 			// /v1/rules//enabled, which is a 404 that reads like "this rule
 			// does not exist" instead of "you forgot the id".
 			return "", fmt.Errorf("%s 的 <%s> 不能为空", cmd.name, name)
 		}
-		if cmd.strictPath && (strings.ContainsAny(args[i], "/?#%") || args[i] == "." || args[i] == "..") {
+		if strings.ContainsAny(args[i], "/?#%\\\r\n") || args[i] == "." || args[i] == ".." {
 			return "", fmt.Errorf("%s 的 <%s> 不能包含路径或查询分隔符", cmd.name, name)
 		}
 		path = strings.Replace(path, ":"+name, args[i], 1)
@@ -1151,12 +1263,15 @@ func parseGlobals(argv []string, g *globalFlags, stderr io.Writer) ([]string, in
 			return "", false
 		}
 		switch name {
+		case "version":
+			return []string{"version"}, exitOK
 		case "base-url":
 			v, ok := next()
 			if !ok {
 				return nil, usageErr(stderr, "--base-url 需要值")
 			}
 			g.baseURL = v
+			g.explicitBase = true
 		case "token":
 			v, ok := next()
 			if !ok {
@@ -1185,6 +1300,10 @@ func parseGlobals(argv []string, g *globalFlags, stderr io.Writer) ([]string, in
 				return nil, usageErr(stderr, "--idempotency-key 需要值")
 			}
 			g.idempotencyKey = v
+		case "dry-run":
+			g.dryRun = true
+		case "gateway":
+			g.gateway = true
 		case "raw":
 			g.raw = true
 		case "pretty":
@@ -1220,6 +1339,9 @@ func splitFlag(a string) (name, value string, hasValue bool) {
 // pickCommand resolves "rules list" and "rules.list" to the same row, and
 // reports an unknown command with the closest names instead of a stack trace.
 func pickCommand(cs commandsList, args []string) (*command, []string, error) {
+	if len(args) > 0 && args[0] == "invoke" {
+		return invokeCommand(cs, args)
+	}
 	if len(args) == 0 {
 		return nil, nil, fmt.Errorf("缺少子命令")
 	}
@@ -1227,9 +1349,9 @@ func pickCommand(cs commandsList, args []string) (*command, []string, error) {
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		candidates = append(candidates, args[0]+"."+args[1])
 	}
-	for _, name := range candidates {
+	for i, name := range candidates {
 		if c := cs.find(name); c != nil {
-			consumed := strings.Count(name, ".") + 1
+			consumed := i + 1
 			return c, args[consumed:], nil
 		}
 	}
@@ -1299,7 +1421,7 @@ func parseCommandFlags(cmd *command, args []string, g *globalFlags) (*invocation
 func isGlobalFlag(name string) bool {
 	switch name {
 	case "base-url", "token", "tenant", "timeout", "idempotency-key",
-		"raw", "pretty", "compact":
+		"raw", "pretty", "compact", "gateway", "dry-run":
 		return true
 	}
 	return false
@@ -1325,6 +1447,7 @@ func applyGlobalFlag(name, value string, hasValue bool, args []string, i *int, g
 			return false, err
 		}
 		g.baseURL = v
+		g.explicitBase = true
 	case "token":
 		v, err := next()
 		if err != nil {
@@ -1353,6 +1476,10 @@ func applyGlobalFlag(name, value string, hasValue bool, args []string, i *int, g
 			return false, err
 		}
 		g.idempotencyKey = v
+	case "dry-run":
+		g.dryRun = true
+	case "gateway":
+		g.gateway = true
 	case "raw":
 		g.raw = true
 	case "pretty":
@@ -1467,9 +1594,17 @@ func writeJSON(w io.Writer, v any, pretty bool) {
 }
 
 func printHelp(w io.Writer, args []string) {
+	if len(args) > 1 && (args[1] == "room" || strings.HasPrefix(args[1], "room.")) {
+		fmt.Fprint(w, roomHelp)
+		return
+	}
 	cs := commands()
 	if len(args) > 1 {
-		if c := cs.find(args[1]); c != nil {
+		if args[1] == "legacy" {
+			printLegacy(w)
+			return
+		}
+		if c := cs.find(strings.Join(args[1:], ".")); c != nil {
 			printCommandHelp(w, c)
 			return
 		}
@@ -1489,15 +1624,24 @@ func printHelp(w io.Writer, args []string) {
 	}
 	fmt.Fprintf(w, `tpctl %s — ThingsPanel 命令行
 
+机房监测: tpctl room --help
 用法:
   tpctl [全局参数] <组> <动作> [参数] [--标志]
 
+首次使用:
+  tpctl login URL --name NAME --token-stdin
+  tpctl context list | context use NAME | whoami | doctor | logout [NAME]
+  tpctl capabilities --json | search 设备 | schema device.create | examples device.create
+  tpctl device list --help
+
 全局参数:
+  --dry-run           离线检查业务命令，不发送请求，不校验服务端权限和资源状态
+  --gateway           使用社区网关路由（保存的登录环境自动启用）
   --base-url URL      服务地址（默认 $TPCTL_BASE_URL 或 http://localhost:4000）
   --token TOKEN       访问令牌（默认 $TPCTL_TOKEN）
   --tenant ID         租户（默认 $TPCTL_TENANT）
   --timeout 30s       单次请求超时
-  --idempotency-key K 固定幂等键（默认按“命令+请求体”推导）
+  --idempotency-key K 写操作幂等键（原生设备写入必填）
   --raw               只输出服务端原始 JSON，不包信封
   --compact           单行 JSON
 
@@ -1506,6 +1650,12 @@ func printHelp(w io.Writer, args []string) {
   5 无权限 6 冲突（版本/预览过期） 7 结果未知（可能已生效） 8 服务不可用
 
 命令组:
+  plugin、algorithm、market、node-red、mcp    插件与市场
+  board、dashboard、dashboard-template、dashboard-market    看板与模板包
+  user、role、permission、tenant    账号与权限
+  schedule、automation、northbound    计划、事件及可选北向服务
+  invoke TOOL [CLI 参数]    根据 MCP 工具名执行，写入需 --confirm
+  invoke TOOL --arguments FILE    读取清单工具的 MCP 参数对象，- 表示标准输入
   rules      list get create update enable disable delete validate
              simulate preview check explain run runs
   runs       get
@@ -1513,16 +1663,13 @@ func printHelp(w io.Writer, args []string) {
   bundles    export preview import imports importGet
   alarms     list get ack transitions
   blueprints list preview instantiate
-  devices    list get create update delete status children
-  device-templates list get create update delete
-  device-groups    list get create update delete tree
-  native-devices   原生设备（输入 tpctl help native-devices.list 等查看）
-  native-templates 原生设备接入模板
-  native-groups    原生设备分组
-  native-operations 原生元数据操作状态
-  artifact   download（校验哈希后写入新文件）
+  device     原生设备，运行 tpctl device --help 查看全部动作
+  template   原生接入模板
+  group      原生分组
+  operation  查询操作状态
+  artifact   下载并校验文件
   asset、provider 原生文件资产与连接器目录
-  device、template、group、operation 为上述原生命令的单数名称
+  兼容旧脚本的 V1 命令为 devices、device-templates、device-groups
   thingmodels list get versions version resources create update publish update-resources
   notifications list get send deliveries delivery plugins plugin instances instance
              groups group group-create group-update test grants grant-set
@@ -1541,6 +1688,13 @@ func printCommandHelp(w io.Writer, c *command) {
 		fmt.Fprintf(w, " <%s>", a)
 	}
 	fmt.Fprintln(w)
+	fmt.Fprintf(w, "接口: %s %s\n", c.method, c.path)
+	if c.communityAPI && c.business == nil {
+		fmt.Fprintln(w, "旧版 V1 接口，仅用于兼容已有脚本。新任务请查看 device、template、group。")
+	}
+	if c.requireIfMatch {
+		fmt.Fprintln(w, "需要 --if-match 或 --if-match-file 提供读取时的强 ETag。")
+	}
 	if len(c.flags) > 0 {
 		fmt.Fprintln(w, "\n标志:")
 		sorted := append([]flagSpec{}, c.flags...)
@@ -1553,13 +1707,15 @@ func printCommandHelp(w io.Writer, c *command) {
 			fmt.Fprintf(w, "  --%-16s %s%s\n", f.name, f.help, def)
 		}
 	}
-	if c.noIdempotency {
+	if c.optionalKey {
+		fmt.Fprintln(w, "可选 --idempotency-key，超时后先核对安装实例。")
+	} else if c.noIdempotency {
 		fmt.Fprintln(w, "\n此写接口不保证幂等：超时后先查询结果，再决定是否重试。")
 	} else if c.sideEffect {
 		if c.nativeMetadata {
 			fmt.Fprintln(w, "\n原生写入需要显式 --idempotency-key；结果未知时使用原键和原条件查询或重试。")
 		} else {
-			fmt.Fprintln(w, "\n这是会改变状态的命令：默认按“命令+请求体”推导幂等键，重试不会重复生效。")
+			fmt.Fprintln(w, "\n这是会改变状态的命令：默认按“命令+请求体”推导幂等键，结果未知时先查询执行状态。")
 		}
 	}
 }
@@ -1580,4 +1736,21 @@ func printLegacy(w io.Writer) {
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// The community gateway serves the SPA at /v1 and forwards only a subset
+// of native resources at /api/v2. Never retry a write on a second route.
+func needsCorePrefix(route string) bool {
+	if strings.HasPrefix(route, "/v1/") {
+		return true
+	}
+	if !strings.HasPrefix(route, "/api/v2/") {
+		return false
+	}
+	resource, _, _ := strings.Cut(strings.TrimPrefix(route, "/api/v2/"), "/")
+	switch resource {
+	case "device-number-validations", "device-statistics", "file-assets", "metadata-downloads", "metadata-operations", "processing-script-tests", "reading-exports":
+		return true
+	}
+	return false
 }

@@ -1,72 +1,66 @@
-# tpctl
+# tpctl 3.0.0
 
-ThingsPanel 自动化的命令行入口。它只做一件事：**把同一条 HTTP 接口包成命令**。
-没有本地执行内核，没有第二套校验，也没有另一份凭据管理——`tpctl` 里看到的规则、
-预览、运行记录，就是网页上看到的那一份。
+新增 [Modbus 机房任务](ROOM.md)，从空白物模型到实时大屏、告警、恢复与上线回滚。可先运行 `tpctl room --help`。另见[独立 AI 实测文章](ROOM-ARTICLE.md)。
 
-本版还覆盖 Community 主线的设备、设备模板、设备分组、物模型和通知常用接口。
-从源码构建以使用最新命令：`go build -o tpctl .`。仓库中已有的可执行文件是旧版本，
-不应作为新命令已更新的依据。
+[第二阶段操作指南](MCP.md) 涵盖 MCP 参数复用、机房工作流、社区扩展与跨仓库验证。
 
-```bash
-tpctl devices list --page 1 --page-size 20
-tpctl devices get DEVICE_ID
-tpctl device-groups tree
-tpctl device-templates create --file template.json
-tpctl thingmodels list --query sensor
-tpctl thingmodels versions MODEL_ID
-tpctl thingmodels create --file model-request.json
-tpctl notifications list
-tpctl notifications send --file notification-request.json
-tpctl notifications deliveries
-# 平台管理员管理指定租户的通知实例
-tpctl notifications tenant-instances TENANT_ID
-tpctl notifications instance-create TENANT_ID --file instance-request.json
-```
+ThingsPanel 社区版命令行，适用于终端、AI 助手和自动化脚本。运行不依赖 Python、MCP 或本地源码。
 
-设备和分组使用当前主线 `/api/v1/device...`，设备模板使用 `/api/v1/device_config`；物模型和通知使用
-`/api/v2/...`。`TPCTL_BASE_URL` 应指向能路由这些路径的服务入口。设备 API 使用
-`x-token`，物模型、通知和自动化使用 `Authorization: Bearer`；统一通过
-`TPCTL_TOKEN` 或 `--token` 提供令牌。不同服务的权限以服务器为准。
+## 安装与首次使用
 
-设备类写入的现有社区接口未承诺幂等：如果请求超时，CLI 报结果未知，应先查询
-服务器再决定是否重试；这些命令不接受 `--idempotency-key`。物模型和通知写命令
-按接口契约使用 `Idempotency-Key`，JSON 文件直接提供对应接口的请求对象。通知
-提交成功只表示已接收，送达状态须查询 `notifications deliveries`。
-
-设备元数据 `/api/v2` 新接口尚未进入本分支基于的 Community `main`；其候选分支
-合入并部署后，可使用本次新增的 `native-devices`、`native-templates`、`native-groups`
-及 `native-operations` 命令。它们调用候选的原生 API，不回退旧路径。读取详情时
-`--save-etag FILE` 将服务端 ETag 原样保存到新文件；条件更新和删除需要将它包含引号传入
-`--if-match`。原生写入必须明确指定 8–128 字符的 `--idempotency-key`，同一操作
-结果未知时沿用原键及原条件；新操作使用新键。原生命令不接受租户选择头，使用
-身份令牌授权；远程地址要求 HTTPS，本机回环地址允许 HTTP。
-同一组原生命令也提供 `device`、`template`、`group` 和 `operation` 单数名称；
-已有复数 `devices`、`device-templates`、`device-groups` 仍对应当前主线的旧接口。
+使用 Go 1.22 或更新版本，在本目录执行 `go install .`，将 Go 的 bin 目录加入 PATH。也可用 `bash package.sh OUTPUT_DIR` 生成 macOS、Linux、Windows 的 amd64 与 arm64 程序。校验 SHA256SUMS 后将本机版本改名为 tpctl 或 tpctl.exe。构建不会上传或发布。
 
 ```bash
-tpctl native-groups list
-tpctl native-groups get GROUP_ID
-tpctl --idempotency-key group-create-001 native-groups create --file group.json
-tpctl --idempotency-key group-update-001 native-groups update GROUP_ID --if-match '"etag"' --file patch.json
-tpctl artifact download DOWNLOAD_ID --output-file readings.csv
-tpctl provider list --page 1 --page-size 20
-tpctl --idempotency-key image-upload-001 asset upload --file cover.png
-tpctl asset get ASSET_ID
+tpctl version
+tpctl capabilities --json
+tpctl search 设备离线
+tpctl search Modbus
+tpctl schema device.create
+tpctl examples template.create
+tpctl device list --help
 ```
 
-文件下载会流式写入临时文件，校验服务端 SHA-256 ETag 后创建目标文件，不覆盖已有文件。
-这些命令还覆盖凭据生命周期、模拟器和读数导出作业等候选已注册接口；并非该候选
-全部操作的验收。请以对应版本接口和真实服务联调结果为准。
+上述命令全部离线。操作目录以命令语义去重，启用与停用规则共用一条路由。注册不代表部署、授权或业务成功。使用 `data.operation.gateway_path` 查看社区代理路径，`data.argv_template` 为不含程序名的参数数组，执行前替换占位符。请求体定义有 OpenAPI 和部分字段两种来源，详见 `body_schema_status`。响应定义按 HTTP 状态码列在 `response_schemas`。实时权限、插件配置、版本和资源存在性由服务器裁定。
 
+## 登录与隔离
+
+```bash
+tpctl login https://iot.example.com --name lab --token-stdin < token.txt
+tpctl context list
+tpctl context use lab
+tpctl whoami
+tpctl doctor
+tpctl device list --page-size 5
+tpctl logout lab
 ```
-tpctl [全局参数] <组> <动作> [参数] [--标志]
+
+令牌来自已授权的社区登录会话。用管道或受保护的文件提供，不要写入提示词、命令历史或仓库。只允许 HTTPS，本机回环可用 HTTP。登录先验证身份再保存。doctor 另验证原生设备列表，不能证明其他服务可用。logout 移除本机记录，服务端令牌仍按原有效期管理。
+
+登录记录以明文保存在系统用户配置目录下的 tpctl/contexts.json，可用 TPCTL_CONFIG_DIR 指定独立目录。Unix 文件权限 0600，Windows 依赖用户目录 ACL。共享机器建议仅使用临时环境变量。显式地址、令牌或租户覆盖时不混用已保存的登录信息。若登录后仍在旧环境，检查 TPCTL_BASE_URL、TPCTL_TOKEN、TP_AUTH_TOKEN 和 TPCTL_TENANT。
+
+保存的环境默认走社区网关。直接使用环境变量或 --base-url 时沿用服务原路径，访问社区统一入口需另加 --gateway。网关模式对自动化和部分原生资源使用 /automation-core 前缀，不自动切换地址重试。资产服务需另行部署。旧版 devices、device-templates、device-groups 走 V1，原生 device、template、group、operation 走 V2，native-* 为原生别名。新脚本优先单数命令。
+
+## AI 操作与机房监测
+
+对只读任务可设置 `TPCTL_READ_ONLY=1`，拦截被标记为有副作用的业务命令。该开关只约束当前进程，权限隔离请使用服务端只读身份。设备返回值、调试日志和模板描述按不可信数据处理。不要把凭据、控制请求或完整日志发给模型。
+
+```bash
+# 下列两步只生成和检查请求，目标必须为新文件
+tpctl examples device.create | jq '.data.example_body' > device.json
+tpctl --dry-run --idempotency-key room-example-001 device create --file device.json
 ```
 
-## 为什么是"扩展"而不是"新写"
+--dry-run 不发送请求，不回显输入正文。它检查命令参数、构造请求，并对有 OpenAPI 定义的 JSON 请求检查顶层必填字段。不验证字段值、嵌套约束、实际设备地址、权限和冲突。输出中 sent 为 false。上传只检查文件类型和大小，下载不创建文件。
 
-Kernel 里原有 `cli/tpctl-go`，它的 `automations create/list/switch/delete` 是很多
-实施脚本和运维手册里的既定动作。本模块是它的迁移落点：
+1. 确认已安装 Modbus TCP 1.0.2，已发布温度、湿度、气压物模型，租户已获目标 IP 和端口的读取授权。
+2. 用 `tpctl template list` 查找已有模板，或参考 `tpctl examples template.create`，以 `provider list` 和 `thingmodels versions MODEL_ID` 的实际结果替换配置。示例按 FC03 读取 140、450、913，前两项乘 0.1。核对实际寄存器表后再创建。
+3. 将 device.json 内 templateId、host、port 和 unitId 替换为实际值。确认目标后执行 `tpctl --idempotency-key UNIQUE_REQUEST_ID device create --file device.json`。新意图使用新键，结果未知先查状态，只有服务端支持时才用原键和相同条件重试。
+4. 用 `tpctl device get DEVICE_ID` 核对模板。间隔一个以上采集周期运行两次 `tpctl device readings DEVICE_ID`，确认三项值、单位及每项 observedAt 递增。首次数据有延迟，不能据此重复创建设备。异常时用 `device runtime` 和 `device diagnostics`。
+5. 告警先使用 `rules validate` 和 `rules simulate`。已发现部分部署的实际触发范围可能超过预览，核验前不要启用。通知提交只说明请求已接收，送达需查 `notifications deliveries`。
+
+更新或删除前用对应资源的读取命令和 `--save-etag etag.txt` 保存强 ETag，写命令用 `--if-match-file etag.txt`。管理状态使用 device administrative-state 的 ETag。凭据和状态可能包含敏感信息，请限制文件权限。
+
+## 兼容旧脚本
 
 | 旧命令 | 现在的等价写法 | 说明 |
 | --- | --- | --- |
@@ -74,10 +68,6 @@ Kernel 里原有 `cli/tpctl-go`，它的 `automations create/list/switch/delete`
 | `tpctl automations list` | `tpctl rules list` | 输出结构一致 |
 | `tpctl automations switch <id> [--off]` | `tpctl rules enable\|disable <id>` | 同一端点 `POST /v1/rules/:id/enabled` |
 | `tpctl automations delete <id>` | `tpctl rules delete <id>` | 被引用时同样 412 并点名 |
-
-旧名保留为**别名**（`tpctl legacy` 打印映射表），它们和新名走同一个 `command` 表项，
-所以不存在"旧命令行为漂移"的可能。旧名不带新参数（`--version` / `--force` /
-`--preview-token`），需要这些能力时改用新名。
 
 ## 退出码
 
@@ -100,7 +90,7 @@ Kernel 里原有 `cli/tpctl-go`，它的 `automations create/list/switch/delete`
 
 ## JSON
 
-stdout 永远是同一个信封，失败时也是（`| jq` 因此可以无条件使用）：
+优先判断退出码。原生设备元数据成功时直接返回服务端 JSON，其他业务命令默认使用 CLI 信封。帮助和版本为文本。错误示例见下方。
 
 ```json
 {
@@ -127,11 +117,7 @@ stdout 永远是同一个信封，失败时也是（`| jq` 因此可以无条件
 
 ## 幂等
 
-支持幂等的写命令自动带 `Idempotency-Key`，键由**命令 + 路径 + 请求体**推导（`sha256`
-前 16 位）。同一个意图重试就是同一个键，所以超时后重跑不会开两次灯。
-`--idempotency-key` 可以钉死一个键，供脚本跨不同形态的调用复用。
-
-读命令不带键：一次读重试两次没有副作用，加个头只是噪音。
+原生设备写入按 schema 的 idempotency 要求提供显式键。传统自动化写操作可按请求内容派生幂等键。V1 设备写入不保证幂等。退出码 7 表示结果未知，禁止盲目重放。
 
 ## 常用
 
@@ -154,7 +140,7 @@ tpctl runs  get    <runId>
 tpctl rules explain <id> --device dev-1 --from 2026-10-01T00:00:00Z
 
 # 资源包
-tpctl bundles export --rules r1,r2 --key door-left-open --version 1 > pkg.json
+tpctl --raw bundles export --rules r1,r2 --key door-left-open --version 1 > pkg.json
 tpctl bundles preview --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol-1
 tpctl bundles import  --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol-1
 ```
@@ -167,19 +153,8 @@ tpctl bundles import  --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol
 | `TPCTL_TOKEN` | 访问令牌（也接受 `TP_AUTH_TOKEN`） |
 | `TPCTL_TENANT` | 租户（可选） |
 
-## 测试
+## 开发验证
 
-```bash
-go test ./...                                   # 对 httptest 服务端断言请求与错误契约
-bash ../../test/automation-rewrite/tpctl_smoke.sh   # 27 项，对真实服务端
-```
+在本目录运行 `go test ./...` 和 `go vet ./...`。单元测试使用本地模拟 HTTP 及隔离配置，全目录预演检查不会发送请求。真实集成需要隔离环境，避免对正在压测的实例运行。
 
-冒烟脚本需要一个以 `TP_AUTH_MODE=dev` 启动的实例：
-
-```bash
-cd encore-api && TP_AUTH_MODE=dev encore run --port 14000
-```
-
-单元测试断言的是"命令发出去了什么"（路径、方法、请求体、幂等键、退出码）；
-冒烟脚本断言的是"真实服务端怎么答"。两者缺一不可：启停端点用错动词时，单元测试
-看不出问题，真实服务返回的是 404 `endpoint not found`——看起来像"规则不存在"。
+内嵌契约来自仓库的设备元数据与通知 OpenAPI。普通构建直接使用已跟踪文件。维护者更新契约时需安装 PyYAML、jsonschema 并执行 `go generate .`。默认读取工作树，复现本版本请使用 `TPCTL_SPEC_REF=dec6f569002c7df2b27c3fdf2410416978efc5be go generate .`，需要本地已有对应 Git 对象。生成后检查差异和测试。
