@@ -9,6 +9,10 @@ import (
 
 // Discovery is entirely offline. Registration is not proof of deployment or permission.
 type discoveryEntry struct {
+	MCPTools    []string `json:"mcp_tools,omitempty"`
+	Optional    bool     `json:"optional,omitempty"`
+	Confirm     bool     `json:"requires_confirmation,omitempty"`
+	Destructive bool     `json:"destructive,omitempty"`
 	Name        string   `json:"name"`
 	Summary     string   `json:"summary"`
 	Method      string   `json:"method"`
@@ -29,7 +33,24 @@ func discoveryCatalog(cs commandsList) []discoveryEntry {
 			aliases[k] = append(aliases[k], c.name)
 			continue
 		}
-		e := &discoveryEntry{Name: c.name, Summary: c.summary, Method: c.method, Path: c.path, SideEffect: c.sideEffect, Legacy: c.communityAPI}
+		e := &discoveryEntry{Name: c.name, Summary: c.summary, Method: c.method, Path: c.path, SideEffect: c.sideEffect, Legacy: c.communityAPI && c.business == nil, Confirm: c.confirm}
+		if c.business != nil {
+			e.Destructive = c.business.Destructive
+			if c.communityAPI {
+				e.MCPTools = []string{communityTool(c.name)}
+			}
+		}
+		if c.mcp != nil {
+			e.MCPTools = append(e.MCPTools, c.mcp.Tool)
+			e.Optional = !c.mcp.Enabled
+			e.Destructive = c.mcp.Destructive
+		}
+		for tool, target := range focusedTools {
+			if target == c.name {
+				e.MCPTools = append(e.MCPTools, tool)
+			}
+		}
+		sort.Strings(e.MCPTools)
 		switch c.name {
 		case "device.diagnostics", "device.runtime", "device.history":
 			e.Keywords = []string{"设备离线", "故障排查", "offline"}
@@ -58,6 +79,14 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, false
 	}
 	mode := args[0]
+	if mode == "capabilities" && len(args) == 2 && args[1] == "--export-community" {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(exportCommunity(commands())); err != nil {
+			return exitError, true
+		}
+		return exitOK, true
+	}
 	switch mode {
 	case "capabilities", "search", "schema", "examples":
 	default:
@@ -93,7 +122,7 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 			}
 			matches := []discoveryEntry{}
 			for _, e := range rows {
-				s := strings.ToLower(strings.Join([]string{e.Name, e.Summary, e.Path, strings.Join(e.Aliases, " "), strings.Join(e.Keywords, " ")}, " "))
+				s := strings.ToLower(strings.Join([]string{e.Name, e.Summary, e.Path, strings.Join(e.MCPTools, " "), strings.Join(e.Aliases, " "), strings.Join(e.Keywords, " ")}, " "))
 				match := true
 				for _, term := range strings.Fields(strings.ToLower(query)) {
 					if !strings.Contains(s, term) {
@@ -110,14 +139,49 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 		return reply(map[string]any{"scope": "local", "version": version, "count": len(rows), "commands": rows})
 	default:
 		name := strings.Join(words, ".")
+		if name == "encore_rule_enable" {
+			return reply(map[string]any{"mcp": mcpCatalog()[name], "choices": []string{"rules.enable", "rules.disable"}, "usage": "tpctl invoke encore_rule_enable enable|disable RULE_ID --version VERSION --confirm"})
+		}
 		c := cs.find(name)
+		if c == nil {
+			var err error
+			c, err = resolveTool(cs, name)
+			if err != nil {
+				return fail(err.Error())
+			}
+		}
 		if c != nil {
 			if c.legacy {
 				return reply(discoveryDetails(discoveryEntry{Name: c.name, Method: c.method, Path: c.path, GatewayPath: "/automation-core" + c.path, Legacy: true, Summary: c.summary, SideEffect: c.sideEffect}, c, mode))
 			}
 			for _, e := range rows {
 				if e.Name == c.name || (strings.HasPrefix(name, "native-") && e.Method == c.method && e.Path == c.path) {
-					return reply(discoveryDetails(e, cs.find(e.Name), mode))
+					details := discoveryDetails(e, cs.find(e.Name), mode)
+					if name != c.name {
+						invoked, _, err := invokeCommand(cs, []string{"invoke", name})
+						if err != nil {
+							return fail(err.Error())
+						}
+						details = discoveryDetails(e, invoked, mode)
+						argv := details["argv_template"].([]string)
+						for i, word := range argv {
+							if word == strings.Split(e.Name, ".")[0] {
+								argv = append(argv[:i], append([]string{"invoke", name}, argv[i+2:]...)...)
+								break
+							}
+						}
+						if invoked.mcp != nil && invoked.mcp.Key && !invoked.nativeMetadata {
+							argv = append([]string{"--idempotency-key", "REPLACE_WITH_UNIQUE_OPERATION_KEY"}, argv...)
+							details["idempotency"] = "explicit"
+						}
+						details["argv_template"] = argv
+						details["requires_confirmation"] = invoked.confirm
+						if _, focused := focusedTools[name]; !focused {
+							details["arguments_file_usage"] = "tpctl invoke " + name + " --arguments request.json"
+						}
+
+					}
+					return reply(details)
 				}
 			}
 		}
@@ -188,7 +252,7 @@ func discoveryDetails(e discoveryEntry, c *command, mode string) map[string]any 
 		data["flags"] = flags
 		data["idempotency"] = idem
 		data["requires_if_match"] = c.requireIfMatch
-		data["tenant_from_identity_only"] = c.nativeMetadata
+		data["tenant_from_identity_only"] = c.nativeMetadata || c.business != nil || c.invoked
 	}
 	if body, ok := discoveryBodies[e.Name]; ok {
 		data["body_schema_status"] = "partial"
@@ -212,6 +276,26 @@ func discoveryDetails(e discoveryEntry, c *command, mode string) map[string]any 
 	}
 	if e.Name == "rules.enable" || e.Name == "rules.create" {
 		data["warning"] = "旧版服务可能将单设备告警应用到所有同指标设备。仅在已核验执行范围的版本启用，先保存停用规则并绑定。"
+	}
+	businessDetails(c, data, mode)
+	if e.Name == "device.history" {
+		data["notes"] = "社区版仅支持 from，不支持 to。"
+	}
+	if e.Name == "device.diagnostics" {
+		data["notes"] = "from 与 to 须成对提供，时间范围不超过 31 天。recentFailureLimit 为 1 到 100。"
+	}
+	if e.Optional {
+		data["availability"] = "部署北向服务后设置 THINGSPANEL_ENABLE_NORTHBOUND=1"
+	}
+	if c.business != nil && c.communityAPI {
+		data["mcp_availability"] = "独立 MCP 0.2.1rc1 显式启用 THINGSPANEL_ENABLE_COMMUNITY=1，托管模式不注册"
+	}
+
+	for _, q := range requiredQuery(c.name) {
+		argv = append(argv, "--"+q, "{"+q+"}")
+	}
+	if c.mcp != nil && mode == "schema" {
+		data["mcp"] = c.mcp
 	}
 	data["argv_template"] = argv
 	return data

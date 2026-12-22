@@ -28,7 +28,7 @@ func localPreview(in *invocation, body any, stdout, stderr io.Writer) int {
 			return fail("图片须为不超过 10 MiB 的非空普通文件")
 		}
 	}
-	result := map[string]any{"dry_run": true, "sent": false, "method": c.method, "path": c.path, "side_effect": c.sideEffect, "legacy": c.communityAPI || c.legacy, "checks": []string{"arguments", "request_construction"}}
+	result := map[string]any{"dry_run": true, "sent": false, "method": c.method, "path": c.path, "side_effect": c.sideEffect, "requires_confirmation": c.confirm, "legacy": (c.communityAPI && c.business == nil) || c.legacy, "checks": []string{"arguments", "request_construction"}}
 	if g.gateway && needsCorePrefix(c.path) {
 		result["path"] = "/automation-core" + c.path
 	}

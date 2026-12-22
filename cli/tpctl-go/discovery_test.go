@@ -16,7 +16,7 @@ func TestDiscoveryRegistry(t *testing.T) {
 		}
 		seen[k] = true
 		c := cs.find(e.Name)
-		if e.Legacy != c.communityAPI || e.SideEffect != c.sideEffect {
+		if e.Legacy != (c.communityAPI && c.business == nil) || e.SideEffect != c.sideEffect {
 			t.Fatal(e)
 		}
 		d := discoveryDetails(e, c, "schema")

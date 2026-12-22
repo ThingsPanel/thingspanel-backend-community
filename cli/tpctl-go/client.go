@@ -55,12 +55,13 @@ type apiError struct {
 }
 
 type client struct {
-	baseURL      string
-	token        string
-	tenant       string
-	http         *http.Client
-	communityAPI bool
-	ifMatch      string
+	marketToken, visToken, visBearer string
+	baseURL                          string
+	token                            string
+	tenant                           string
+	http                             *http.Client
+	communityAPI                     bool
+	ifMatch                          string
 }
 
 func newClient(baseURL, token, tenant string, timeout time.Duration) *client {
@@ -117,6 +118,15 @@ func (c *client) call(method, path string, query url.Values, body any,
 		if c.communityAPI {
 			req.Header.Set("x-token", c.token)
 		}
+	}
+	if c.marketToken != "" {
+		req.Header.Set("X-Market-Token", c.marketToken)
+	}
+	if c.visBearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.visBearer)
+	}
+	if c.visToken != "" {
+		req.Header.Set("X-ThingsVis-Authorization", "Bearer "+c.visToken)
 	}
 	if c.tenant != "" {
 		req.Header.Set("X-Tenant-ID", c.tenant)

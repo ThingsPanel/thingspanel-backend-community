@@ -208,3 +208,8 @@ R7 已合并推送：安装器 develop `dd9dbbd`、后端 develop `59b67038`、�
 ## 2026-12-22 · TCLI1
 
 Codex 在 .claude/worktrees/TCLI1 使用 wp/TCLI1-ai 负责 CLI 第一阶段和 Modbus 验收，预计合并当日清理。
+
+## 2026-12-22 · TCLI2
+
+Codex 在已登记 .claude/worktrees/TCLI1 继续 wp/TCLI1-ai 第二阶段，只改 CLI 与配套说明，预计合并后清理。
+配套独立 MCP 位于 thingspanel-mcp/.claude/worktrees/TCLI2，分支 codex/tcli2-community，基于 v0.2.0。等待两边审阅后统一处理。

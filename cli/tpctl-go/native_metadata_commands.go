@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
 
 // Native metadata routes are available when the Community metadata candidate
 // is deployed. They are intentionally separate from the current v1 commands.
@@ -129,6 +133,7 @@ func nativeMetadataCommands() commandsList {
 		"native-devices.readings":     {"page", "pageSize", "kind", "identifier", "from", "to", "latestOnly", "aggregation", "window"},
 		"native-devices.debug-logs":   {"page", "pageSize", "from", "to", "direction"},
 		"native-devices.history":      {"page", "pageSize", "from", "connectivity"},
+		"native-devices.diagnostics":  {"from", "to", "recentFailureLimit"},
 		"native-devices.credentials":  {"page", "pageSize"},
 		"native-devices.children":     {"page", "pageSize", "search"},
 		"native-devices.groups":       {"page", "pageSize"},
@@ -148,6 +153,22 @@ func nativeMetadataCommands() commandsList {
 			}
 			cmd.build = func(in *invocation) (any, map[string][]string, error) {
 				q := map[string][]string{}
+				if cmd.name == "native-devices.diagnostics" {
+					from, to := in.last("from"), in.last("to")
+					if from != "" || to != "" {
+						a, e1 := time.Parse(time.RFC3339, from)
+						b, e2 := time.Parse(time.RFC3339, to)
+						if e1 != nil || e2 != nil || !a.Before(b) || b.Sub(a) > 31*24*time.Hour {
+							return nil, nil, fmt.Errorf("from、to 需成对使用 RFC3339 时间，起止递增且不超过 31 天")
+						}
+					}
+					if v := in.last("recentFailureLimit"); v != "" {
+						n, err := strconv.Atoi(v)
+						if err != nil || n < 1 || n > 100 {
+							return nil, nil, fmt.Errorf("recentFailureLimit 须为 1 到 100")
+						}
+					}
+				}
 				// The native readings endpoint requires latestOnly=true for the
 				// default latest-value view. Leave it unset for explicit history
 				// requests, where from/to or aggregation selects a different mode.

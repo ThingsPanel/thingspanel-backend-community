@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "2.1.0-rc.1"
+const version = "2.5.0-rc.1"
 
 // ---------------------------------------------------------------------------
 // Command description
@@ -33,13 +33,16 @@ type flagSpec struct {
 }
 
 type command struct {
-	name   string
-	usage  string
-	method string
-	path   string // ":id" placeholders, filled from positional args
-	args   []string
-	flags  []flagSpec
-	build  func(in *invocation) (any, map[string][]string, error)
+	business                      *businessOp
+	mcp                           *mcpOperation
+	confirm, invoked, optionalKey bool
+	name                          string
+	usage                         string
+	method                        string
+	path                          string // ":id" placeholders, filled from positional args
+	args                          []string
+	flags                         []flagSpec
+	build                         func(in *invocation) (any, map[string][]string, error)
 	// sideEffect marks commands that can change something. They get an
 	// idempotency key automatically; reads do not, because a read that is
 	// retried twice is not a problem worth a header.
@@ -66,6 +69,7 @@ type command struct {
 }
 
 type invocation struct {
+	body   map[string]any
 	cmd    *command
 	args   []string
 	values map[string][]string
@@ -213,11 +217,12 @@ func commands() commandsList {
 				{name: "device-config", kind: "string", help: "按设备模板过滤"},
 				{name: "name", kind: "string", help: "名称包含"},
 				{name: "enabled", kind: "string", help: "true|false"},
+				{name: "has_alarm_step", kind: "bool", help: "仅含告警动作的规则"},
 				{name: "limit", kind: "int", def: "50"},
 				{name: "offset", kind: "int"},
 			},
 			build: func(in *invocation) (any, map[string][]string, error) {
-				q := queryOf(in, "kind", "name", "enabled", "limit", "offset")
+				q := queryOf(in, "kind", "name", "enabled", "has_alarm_step", "limit", "offset")
 				if v := in.last("device"); v != "" {
 					q["device_id"] = []string{v}
 				}
@@ -669,7 +674,7 @@ func commands() commandsList {
 			cmd.flags = append(cmd.flags, flagSpec{name: "if-match-file", kind: "string", help: "读取保存的原样强 ETag"})
 		}
 	}
-	return append(base, added...)
+	return registerBusiness(append(base, added...))
 }
 
 func enabledBody(in *invocation, enabled bool) (any, map[string][]string, error) {
@@ -844,6 +849,10 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	}
 
 	in, perr := parseCommandFlags(cmd, rest, &g)
+	if perr == nil {
+		in.cmd = cmd
+		perr = loadMCPArguments(in, &g)
+	}
 	if perr != nil {
 		writeError(stdout, stderr, g, cmd.name, "", &apiError{
 			Code: "usage", Message: perr.Error(), ExitCode: exitUsage,
@@ -871,6 +880,10 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	}
 	in.cmd = cmd
 	in.global = g
+	if err := validateBusiness(in); err != nil {
+		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: err.Error(), ExitCode: exitUsage})
+		return exitUsage
+	}
 	if cmd.nativeMetadata && g.tenant != "" {
 		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "原生元数据接口由授权身份确定租户，请勿设置 --tenant 或 TPCTL_TENANT", ExitCode: exitUsage})
 		return exitUsage
@@ -921,6 +934,16 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		})
 		return exitUsage
 	}
+	if cmd.invoked && cmd.mcp != nil {
+		if cmd.mcp.Body && body == nil {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "该工具需要请求体", ExitCode: exitUsage})
+			return exitUsage
+		}
+		if fields, ok := body.(map[string]any); cmd.mcp.Location == "body" && ok && fields["request_id"] != nil && fields["request_id"] != g.idempotencyKey {
+			writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: "request_id 与幂等键不一致", ExitCode: exitUsage})
+			return exitUsage
+		}
+	}
 	if g.dryRun {
 		return localPreview(in, body, stdout, stderr)
 	}
@@ -953,7 +976,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	idem := ""
 	if cmd.sideEffect && !cmd.noIdempotency {
 		idem = g.idempotencyKey
-		if idem == "" {
+		if idem == "" && !cmd.optionalKey {
 			keyPath := cmd.path
 			if cmd.headerOnlyKey {
 				keyPath = path + "\n" + ifMatch
@@ -972,9 +995,26 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	c := newClient(g.baseURL, g.token, g.tenant, g.timeout)
 	c.communityAPI = cmd.communityAPI
 	c.ifMatch = ifMatch
+	if err := secondaryToken(c, cmd.name); err != nil {
+		writeError(stdout, stderr, g, cmd.name, "", &apiError{Code: "usage", Message: err.Error(), ExitCode: exitUsage})
+		return exitUsage
+	}
+	if cmd.invoked && cmd.mcp != nil && cmd.mcp.Location == "body" {
+		idem = ""
+	}
 	resp, apiErr := c.call(cmd.method, path, toValues(query), body, idem, requestID)
 	if apiErr != nil {
-		if cmd.noIdempotency && cmd.sideEffect {
+		if cmd.business != nil {
+			apiErr.Message = "请求失败，请核对命令参数、服务状态与身份权限"
+			apiErr.Fields = nil
+		}
+		if (cmd.business != nil || cmd.invoked) && cmd.sideEffect && apiErr.HTTPStatus >= 500 {
+			apiErr.Code = "outcome_unknown"
+			apiErr.ExitCode = exitUnknownOutcome
+			apiErr.Message = "写入结果未知，先核对服务端状态"
+			apiErr.Retryable = false
+		}
+		if (cmd.noIdempotency || cmd.optionalKey) && cmd.sideEffect {
 			apiErr.Retryable = false
 			apiErr.Hint = "此操作不保证幂等，请先查询结果，勿自动重试。"
 		}
@@ -990,8 +1030,23 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	if resp.requestID != "" {
 		requestID = resp.requestID
 	}
+	if cmd.business != nil {
+		secrets := []string{c.token, c.marketToken, c.visBearer, c.visToken}
+		if obj, ok := body.(map[string]any); ok {
+			for _, key := range []string{"marketToken", "market_token", "password"} {
+				if s, ok := obj[key].(string); ok {
+					secrets = append(secrets, s)
+				}
+			}
+		}
+		resp.body = redactBusiness(resp.body, secrets...)
+	}
 	if cmd.verdict != nil {
 		if v := cmd.verdict(resp.body); v != nil {
+			if cmd.business != nil {
+				v.Message = "业务请求被拒绝，请按应用错误码核对参数与权限"
+				resp.body = nil
+			}
 			writeVerdict(stdout, stderr, g, cmd.name, requestID, resp, v)
 			return v.ExitCode
 		}
@@ -1161,13 +1216,19 @@ func fillPath(cmd *command, args []string) (string, error) {
 	}
 	path := cmd.path
 	for i, name := range cmd.args {
+		if cmd.name == "user.get" {
+			switch strings.ToLower(strings.TrimSpace(args[i])) {
+			case "logout", "refresh", "detail", "selector":
+				return "", fmt.Errorf("请提供用户 ID")
+			}
+		}
 		if strings.TrimSpace(args[i]) == "" {
 			// An empty id would turn /v1/rules/:id/enabled into
 			// /v1/rules//enabled, which is a 404 that reads like "this rule
 			// does not exist" instead of "you forgot the id".
 			return "", fmt.Errorf("%s 的 <%s> 不能为空", cmd.name, name)
 		}
-		if strings.ContainsAny(args[i], "/?#%") || args[i] == "." || args[i] == ".." {
+		if strings.ContainsAny(args[i], "/?#%\\\r\n") || args[i] == "." || args[i] == ".." {
 			return "", fmt.Errorf("%s 的 <%s> 不能包含路径或查询分隔符", cmd.name, name)
 		}
 		path = strings.Replace(path, ":"+name, args[i], 1)
@@ -1271,6 +1332,9 @@ func splitFlag(a string) (name, value string, hasValue bool) {
 // pickCommand resolves "rules list" and "rules.list" to the same row, and
 // reports an unknown command with the closest names instead of a stack trace.
 func pickCommand(cs commandsList, args []string) (*command, []string, error) {
+	if len(args) > 0 && args[0] == "invoke" {
+		return invokeCommand(cs, args)
+	}
 	if len(args) == 0 {
 		return nil, nil, fmt.Errorf("缺少子命令")
 	}
@@ -1574,6 +1638,12 @@ func printHelp(w io.Writer, args []string) {
   5 无权限 6 冲突（版本/预览过期） 7 结果未知（可能已生效） 8 服务不可用
 
 命令组:
+  plugin、algorithm、market、node-red、mcp    插件与市场
+  board、dashboard、dashboard-template、dashboard-market    看板与模板包
+  user、role、permission、tenant    账号与权限
+  schedule、automation、northbound    计划、事件及可选北向服务
+  invoke TOOL [CLI 参数]    根据 MCP 工具名执行，写入需 --confirm
+  invoke TOOL --arguments FILE    读取清单工具的 MCP 参数对象，- 表示标准输入
   rules      list get create update enable disable delete validate
              simulate preview check explain run runs
   runs       get
@@ -1607,7 +1677,7 @@ func printCommandHelp(w io.Writer, c *command) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "接口: %s %s\n", c.method, c.path)
-	if c.communityAPI {
+	if c.communityAPI && c.business == nil {
 		fmt.Fprintln(w, "旧版 V1 接口，仅用于兼容已有脚本。新任务请查看 device、template、group。")
 	}
 	if c.requireIfMatch {
@@ -1625,7 +1695,9 @@ func printCommandHelp(w io.Writer, c *command) {
 			fmt.Fprintf(w, "  --%-16s %s%s\n", f.name, f.help, def)
 		}
 	}
-	if c.noIdempotency {
+	if c.optionalKey {
+		fmt.Fprintln(w, "可选 --idempotency-key，超时后先核对安装实例。")
+	} else if c.noIdempotency {
 		fmt.Fprintln(w, "\n此写接口不保证幂等：超时后先查询结果，再决定是否重试。")
 	} else if c.sideEffect {
 		if c.nativeMetadata {
