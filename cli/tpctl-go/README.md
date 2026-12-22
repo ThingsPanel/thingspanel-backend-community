@@ -1,4 +1,4 @@
-# tpctl 3.0.0-rc.2
+# tpctl 3.0.0
 
 新增 [Modbus 机房任务](ROOM.md)，从空白物模型到实时大屏、告警、恢复与上线回滚。可先运行 `tpctl room --help`。另见[独立 AI 实测文章](ROOM-ARTICLE.md)。
 
@@ -157,4 +157,4 @@ tpctl bundles import  --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol
 
 在本目录运行 `go test ./...` 和 `go vet ./...`。单元测试使用本地模拟 HTTP 及隔离配置，全目录预演检查不会发送请求。真实集成需要隔离环境，避免对正在压测的实例运行。
 
-内嵌契约来自仓库的设备元数据与通知 OpenAPI。普通构建直接使用已跟踪文件。维护者更新契约时需安装 PyYAML、jsonschema 并执行 `go generate .`。默认读取工作树，复现本候选版请使用 `TPCTL_SPEC_REF=dec6f569002c7df2b27c3fdf2410416978efc5be go generate .`，需要本地已有对应 Git 对象。生成后检查差异和测试。
+内嵌契约来自仓库的设备元数据与通知 OpenAPI。普通构建直接使用已跟踪文件。维护者更新契约时需安装 PyYAML、jsonschema 并执行 `go generate .`。默认读取工作树，复现本版本请使用 `TPCTL_SPEC_REF=dec6f569002c7df2b27c3fdf2410416978efc5be go generate .`，需要本地已有对应 Git 对象。生成后检查差异和测试。
