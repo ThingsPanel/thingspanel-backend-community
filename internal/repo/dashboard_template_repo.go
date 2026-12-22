@@ -111,16 +111,36 @@ func (r *DashboardTemplateRepo) ListBindings(
 	return bindings, err
 }
 
+// Native Modbus projections have no legacy template ID. Match only a tenant-local
+// direct-device configuration with the same non-empty, ordered register contract.
+func compatibleDashboardDevices(ctx context.Context, tenantID, deviceTemplateID string) *gorm.DB {
+	return global.DB.WithContext(ctx).Table("devices AS d").
+		Joins("JOIN device_configs AS dc ON dc.id = d.device_config_id AND dc.tenant_id = d.tenant_id").
+		Joins("JOIN device_templates AS dt ON dt.id = ? AND dt.tenant_id = d.tenant_id", deviceTemplateID).
+		Where("d.tenant_id = ?", tenantID).
+		Where(`(dc.device_template_id = dt.id OR (
+ dc.device_template_id IS NULL AND dc.device_type = '1' AND dc.protocol_type = 'MODBUS_TCP'
+ AND dc.additional_info::jsonb @> '{"native_modbus_projection":true}'::jsonb
+ AND EXISTS (SELECT 1 FROM market_native_model_imports imp
+ JOIN device_configs imported ON imported.id=imp.local_device_config_id AND imported.tenant_id=imp.tenant_id
+ WHERE imp.tenant_id = dt.tenant_id AND imp.status='COMPLETE' AND imported.name=dt.name
+ AND imp.market_template_id::text = dc.additional_info->>'market_template_id'
+ AND imp.local_model_id::text = dc.additional_info->>'market_model_id')
+ AND jsonb_typeof(dc.protocol_config::jsonb->'CommandRawList') = 'array'
+ AND dc.protocol_config::jsonb->'CommandRawList' <> '[]'::jsonb
+ AND EXISTS (SELECT 1 FROM device_configs expected
+ WHERE expected.tenant_id = dt.tenant_id AND expected.device_template_id = dt.id
+ AND expected.device_type = dc.device_type AND expected.protocol_type = dc.protocol_type
+ AND expected.protocol_config::jsonb->'CommandRawList' = dc.protocol_config::jsonb->'CommandRawList')
+ ))`)
+}
+
 func (r *DashboardTemplateRepo) CountCompatibleDevices(
 	ctx context.Context,
 	tenantID, deviceTemplateID string,
 ) (int64, error) {
 	var count int64
-	err := global.DB.WithContext(ctx).
-		Table("devices AS d").
-		Joins("JOIN device_configs AS dc ON dc.id = d.device_config_id").
-		Where("d.tenant_id = ? AND dc.tenant_id = ? AND dc.device_template_id = ?", tenantID, tenantID, deviceTemplateID).
-		Count(&count).Error
+	err := compatibleDashboardDevices(ctx, tenantID, deviceTemplateID).Count(&count).Error
 	return count, err
 }
 
@@ -150,25 +170,14 @@ func (r *DashboardTemplateRepo) ListCompatibleDevices(
 	}
 
 	var rows []deviceRow
-	err := global.DB.WithContext(ctx).
-		Table("devices AS d").
-		Select(`
+	err := compatibleDashboardDevices(ctx, tenantID, deviceTemplateID).Select(`
 			d.id,
 			d.name,
 			d.device_number,
 			d.is_online,
-			dc.device_template_id,
+			dt.id AS device_template_id,
 			dt.name AS device_template_name
 		`).
-		Joins("JOIN device_configs AS dc ON dc.id = d.device_config_id").
-		Joins("JOIN device_templates AS dt ON dt.id = dc.device_template_id").
-		Where(
-			"d.tenant_id = ? AND dc.tenant_id = ? AND dt.tenant_id = ? AND dc.device_template_id = ?",
-			tenantID,
-			tenantID,
-			tenantID,
-			deviceTemplateID,
-		).
 		Order("d.is_online DESC, d.name ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -198,19 +207,7 @@ func (r *DashboardTemplateRepo) IsCompatibleDevice(
 	tenantID, deviceTemplateID, deviceID string,
 ) (bool, error) {
 	var count int64
-	err := global.DB.WithContext(ctx).
-		Table("devices AS d").
-		Joins("JOIN device_configs AS dc ON dc.id = d.device_config_id").
-		Joins("JOIN device_templates AS dt ON dt.id = dc.device_template_id").
-		Where(
-			"d.id = ? AND d.tenant_id = ? AND dc.tenant_id = ? AND dt.tenant_id = ? AND dc.device_template_id = ?",
-			deviceID,
-			tenantID,
-			tenantID,
-			tenantID,
-			deviceTemplateID,
-		).
-		Count(&count).Error
+	err := compatibleDashboardDevices(ctx, tenantID, deviceTemplateID).Where("d.id = ?", deviceID).Count(&count).Error
 	return count == 1, err
 }
 
