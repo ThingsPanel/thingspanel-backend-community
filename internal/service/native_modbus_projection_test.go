@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -30,5 +31,16 @@ func TestNativeModbusDirectRequiresApprovedTarget(t *testing.T) {
 	base.Parameters = map[string]interface{}{"CommandRawList": []interface{}{}}
 	if err := ProjectNativeModbus(context.Background(), nil, tenant, base); err != ErrNativeRegistrationInvalid {
 		t.Fatal("empty read commands accepted")
+	}
+}
+
+func TestNativeModbusNonLoginVouchersAreUnique(t *testing.T) {
+	a, b := nativeModbusNonLoginVoucher("device-a"), nativeModbusNonLoginVoucher("device-b")
+	if string(a) == string(b) || string(a) == "{}" {
+		t.Fatal("different devices share voucher")
+	}
+	var marker map[string]string
+	if json.Unmarshal(a, &marker) != nil || len(marker) != 1 || marker["native_modbus_device"] != "device-a" {
+		t.Fatal("unexpected login credential")
 	}
 }

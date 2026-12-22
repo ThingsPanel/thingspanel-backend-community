@@ -186,7 +186,7 @@ func ProjectNativeModbus(ctx context.Context, db *gorm.DB, tenant string, in Nat
 		}
 		voucher, _ := json.Marshal(map[string]string{"reg_pkg": in.RegistrationPacket})
 		if in.DeviceKind != "gateway" {
-			voucher = []byte("{}")
+			voucher = nativeModbusNonLoginVoucher(in.DeviceID)
 		}
 		if old.ID == "" {
 			if e := tx.Create(&dal.DeviceIDReservation{ID: in.DeviceID, TenantID: source, State: "active", CreatedAt: now}).Error; e != nil {
@@ -263,4 +263,9 @@ func ModbusDirectRuntimeTargetAllowed(legacyTenant, host string, port int) bool 
 		}
 	}
 	return false
+}
+
+func nativeModbusNonLoginVoucher(deviceID string) []byte {
+	data, _ := json.Marshal(map[string]string{"native_modbus_device": deviceID})
+	return data
 }
