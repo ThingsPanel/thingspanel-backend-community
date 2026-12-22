@@ -147,7 +147,7 @@ func planScene(in *LegacySceneInput, snap *legacySnapshot) *store.MigrationItem 
 	// Validate normalizes in place, so the definition that is hashed here is the
 	// same one CreateRule would have stored. Hashing the un-normalized body would
 	// make every migrated rule look "changed" on the very first verify.
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, nil); err != nil {
 		it.Status = store.MigrationUnsupported
 		it.ReasonCode = "definition_invalid"
 		it.Reason = err.Error()
@@ -190,7 +190,7 @@ func planAutomation(in *LegacyAutomationInput, snap *legacySnapshot) *store.Migr
 	// Validate normalizes in place, so the definition that is hashed here is the
 	// same one CreateRule would store. Hashing the un-normalized body would make
 	// every migrated rule look "changed" on the very first verify.
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, nil); err != nil {
 		it.Status = store.MigrationUnsupported
 		it.ReasonCode = "definition_invalid"
 		it.Reason = err.Error()
@@ -230,7 +230,7 @@ func planAlarmConfig(in *LegacyAlarmConfigInput, req *MigrationCreateRequest) *s
 		return it
 	}
 	def := plan.Definition
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, nil); err != nil {
 		it.Status = store.MigrationUnsupported
 		it.ReasonCode = "definition_invalid"
 		it.Reason = err.Error()

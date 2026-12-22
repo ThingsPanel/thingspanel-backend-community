@@ -146,8 +146,7 @@ func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*Rule
 		return prior, nil
 	}
 	def := req.Definition
-	def.Normalize()
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, nil); err != nil {
 		return nil, invalidDefinition(err)
 	}
 	rule := &store.Rule{
@@ -193,8 +192,7 @@ func (s *Service) UpdateRule(ctx context.Context, id string, req *UpdateRuleRequ
 	}
 	def := req.Definition
 	def.Kind = existing.Kind // the kind is fixed for the lifetime of a rule
-	def.Normalize()
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, &existing.Definition); err != nil {
 		return nil, invalidDefinition(err)
 	}
 	if err := rt.ValidateSceneReferences(ctx, tenantID, id, def); err != nil {
@@ -514,7 +512,7 @@ func (s *Service) ValidateRule(ctx context.Context, req *ValidateRuleRequest) (*
 	def := req.Definition
 	def.Normalize()
 	out := &ValidateRuleResponse{DefinitionHash: domain.DefinitionHash(def)}
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, nil); err != nil {
 		var ve *domain.ValidationError
 		if errors.As(err, &ve) {
 			for _, i := range ve.Issues {

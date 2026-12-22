@@ -146,6 +146,10 @@ func (s *Service) AttachBinding(ctx context.Context, id string, req *AttachBindi
 		return nil, notFoundOr(err, "规则不存在")
 	}
 
+	if rule.Kind == domain.KindAlarm {
+		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "请在自动化中绑定设备或模板，再通过动作引用告警"}
+	}
+
 	b := &store.Binding{
 		ID:       runtime.NewID(),
 		TenantID: tenantID,

@@ -41,8 +41,8 @@ import (
 
 // ExportBundleRequest asks for the automation half of a market bundle.
 type ExportBundleRequest struct {
-	BundleKey string `json:"bundleKey"`
-	Version   string `json:"version"`
+	BundleKey string   `json:"bundleKey"`
+	Version   string   `json:"version"`
 	RuleIDs   []string `json:"ruleIds"`
 
 	// TemplateKeys maps a local device-config id to the business key the market
@@ -74,10 +74,10 @@ type BundleImportRequest struct {
 
 // BundlePlanResponse is what a preview and an import both return.
 type BundlePlanResponse struct {
-	ImportID string       `json:"importId,omitempty"`
-	Status   string       `json:"status,omitempty"`
-	Reused   bool         `json:"reused"`
-	Plan     *bundle.Plan `json:"plan"`
+	ImportID string         `json:"importId,omitempty"`
+	Status   string         `json:"status,omitempty"`
+	Reused   bool           `json:"reused"`
+	Plan     *bundle.Plan   `json:"plan"`
 	Issues   []domain.Issue `json:"issues,omitempty"`
 }
 
@@ -558,6 +558,16 @@ func (s *Service) ImportBundle(ctx context.Context, req *BundleImportRequest) (*
 			if gerr != nil {
 				return s.failBundleImport(ctx, tenantID, stored.ID, createdRules, resp,
 					"update_target_missing", fmt.Sprintf("要更新的规则不见了：%v", gerr))
+			}
+			if existing.Kind != def.Kind {
+				return s.failBundleImport(ctx, tenantID, stored.ID, createdRules, resp,
+					"kind_mismatch", "导入不能改变已有规则类型")
+			}
+			if def.Kind == domain.KindAlarm {
+				if err := domain.ValidateForWrite(&def, &existing.Definition); err != nil {
+					return s.failBundleImport(ctx, tenantID, stored.ID, createdRules, resp,
+						"alarm_behavior_locked", err.Error())
+				}
 			}
 			existing.Definition = def
 			existing.DefinitionHash = domain.DefinitionHash(def)

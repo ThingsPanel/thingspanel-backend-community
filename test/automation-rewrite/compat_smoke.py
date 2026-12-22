@@ -148,16 +148,6 @@ def alarm_definition(executor_id):
         "kind": "alarm_policy",
         "mode": "single",
         "scope": "device",
-        "trigger": {"groups": [{"conditions": [{
-            "source": "self", "signal": "telemetry", "key": "temperature",
-            "operator": ">", "value": "30",
-        }]}]},
-        "recovery": {"groups": [{"conditions": [{
-            "source": "self", "signal": "telemetry", "key": "temperature",
-            "operator": "<", "value": "25",
-        }]}]},
-        "freshness": {"max_age": "10m", "max_gap": "10m"},
-        "targets": {"device_ids": [DEVICE]},
         "steps": [],
         "alarm": {
             "key": POLICY_KEY,

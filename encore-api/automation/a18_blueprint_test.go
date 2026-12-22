@@ -3,7 +3,6 @@ package automation
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"encore.dev/beta/errs"
 
@@ -56,14 +55,11 @@ func (e *testEnv) activeEpisodes(policyKey string) int {
 	return n
 }
 
-func TestTheFourTemplatesAreListedWithTheirParameters(t *testing.T) {
+func TestAutomationTemplatesAreListedWithTheirParameters(t *testing.T) {
 	e := newEnv(t)
 	resp, err := e.svc().ListBlueprints(e.ctx())
 	if err != nil {
 		t.Fatalf("list: %v", err)
-	}
-	if len(resp.Blueprints) < 4 {
-		t.Fatalf("want at least the four built-in templates, got %d", len(resp.Blueprints))
 	}
 	seen := map[string]bool{}
 	for _, bp := range resp.Blueprints {
@@ -83,11 +79,16 @@ func TestTheFourTemplatesAreListedWithTheirParameters(t *testing.T) {
 			}
 		}
 	}
-	for _, key := range []string{
-		"sustained_high_temperature", "door_left_open", "device_offline", "motion_then_light_off",
-	} {
-		if !seen[key] {
-			t.Errorf("template %s is missing from the list", key)
+	if !seen["motion_then_light_off"] {
+		t.Fatal("automation template missing")
+	}
+	for _, key := range []string{"sustained_high_temperature", "door_left_open", "device_offline"} {
+		if seen[key] {
+			t.Errorf("retired alarm template still listed: %s", key)
+		}
+		_, err := e.svc().InstantiateBlueprint(e.ctx(), key, &InstantiateBlueprintRequest{Version: 1})
+		if errs.Code(err) != errs.NotFound {
+			t.Errorf("retired template can still be requested: %s %v", key, err)
 		}
 	}
 }
@@ -96,7 +97,7 @@ func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
 	e := newEnv(t)
 	dev := e.templateDevice("bp-dev-1")
 
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
+	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
 		&InstantiateBlueprintRequest{Version: 1, Values: map[string]string{"device": dev}})
 	if err != nil {
 		t.Fatalf("instantiate: %v", err)
@@ -104,17 +105,14 @@ func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
 	// The rule is not a special kind of object: it is a normal rule with a
 	// definition, a revision and a hash, which is what lets everything else
 	// (validation, simulation, explain, runs) work unchanged.
-	if rule.Kind != string(domain.KindAlarm) {
-		t.Fatalf("want an alarm policy, got %s", rule.Kind)
+	if rule.Kind != string(domain.KindAutomation) {
+		t.Fatalf("want an automation, got %s", rule.Kind)
 	}
 	if rule.Revision != 1 || rule.DefinitionHash == "" {
 		t.Fatalf("want a published revision 1 with a hash, got rev=%d hash=%q", rule.Revision, rule.DefinitionHash)
 	}
-	if len(rule.Definition.Steps) != 0 {
-		t.Fatalf("an alarm policy runs no steps, got %d", len(rule.Definition.Steps))
-	}
-	if rule.Definition.Alarm == nil || rule.Definition.Alarm.Key == "" {
-		t.Fatalf("want a stable alarm business key")
+	if len(rule.Definition.Steps) == 0 || rule.Definition.Alarm != nil {
+		t.Fatal("expected an action flow")
 	}
 
 	got, err := e.svc().GetRuleBlueprint(e.ctx(), rule.ID)
@@ -124,7 +122,7 @@ func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
 	if got.Origin == nil {
 		t.Fatalf("a template instance must remember where it came from: %s", got.Note)
 	}
-	if got.Origin.BlueprintKey != "sustained_high_temperature" || got.Origin.BlueprintVersion != 1 {
+	if got.Origin.BlueprintKey != "motion_then_light_off" || got.Origin.BlueprintVersion != 1 {
 		t.Fatalf("wrong origin %+v", got.Origin)
 	}
 	if got.Origin.BlueprintRevision == "" {
@@ -132,189 +130,34 @@ func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
 	}
 	// 5m is v1's default and the customer did not touch it, so it is not an
 	// override. Recording it as one would block a later upgrade for no reason.
-	if _, ok := got.Origin.Overrides["duration"]; ok {
+	if _, ok := got.Origin.Overrides["hold"]; ok {
 		t.Fatalf("an untouched default must not be recorded as the customer's choice")
 	}
 }
 
-func TestTheRuleFromATemplateActuallyRuns(t *testing.T) {
+func TestHistoricalAlarmTemplateKeepsItsOriginWithoutOfferingAnUpgrade(t *testing.T) {
 	e := newEnv(t)
-	dev := e.templateDevice("bp-dev-2")
-
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
-		&InstantiateBlueprintRequest{
-			Values: map[string]string{
-				"device": dev, "duration": "1s", "threshold": "35",
-				// A one-second recovery window keeps the test fast without
-				// weakening what it proves: the recovery still has to be sustained.
-				"recovery_duration": "1s",
-			},
-		})
-	if err != nil {
-		t.Fatalf("instantiate: %v", err)
+	def := e.alarmDefinition()
+	def.Normalize()
+	rule := &store.Rule{
+		ID: runtime.NewID(), TenantID: serviceTestTenant, Name: "存量告警", Kind: def.Kind,
+		Enabled: true, Definition: def, DefinitionHash: domain.DefinitionHash(def),
 	}
-
-	// A single hot reading must not be enough: the template declares "持续".
-	e.ingestForTenant("ev-bp-hot-1", dev, "temperature", 40.0)
-	if n := e.activeEpisodes(rule.Definition.Alarm.Key); n != 0 {
-		t.Fatalf("one sample raised an alarm that asks for a sustained condition")
+	origin := &store.BlueprintInstance{
+		RuleID: rule.ID, TenantID: rule.TenantID, BlueprintKey: "sustained_high_temperature",
+		BlueprintVersion: 1, BlueprintRevision: "historical-v1", Params: map[string]string{"device": e.dev1},
+		Overrides: map[string]string{}, Capabilities: []string{},
 	}
-
-	// After the declared duration the pending condition fires and the alarm
-	// opens — through the normal detector path, with no template-specific code.
-	e.advance(2 * time.Second)
-	if _, err := e.rt.Tick(e.ctx()); err != nil {
-		t.Fatalf("tick: %v", err)
+	if err := e.st.CreateRuleWithOrigin(e.ctx(), rule, origin); err != nil {
+		t.Fatal(err)
 	}
-	if n := e.activeEpisodes(rule.Definition.Alarm.Key); n != 1 {
-		t.Fatalf("want exactly one active alarm after the sustained condition, got %d", n)
-	}
-
-	// And it recovers on its own, because the template declared a recovery
-	// condition. Without one the alarm would sit there forever.
-	e.ingestForTenant("ev-bp-cool-1", dev, "temperature", 20.0)
-	e.advance(2 * time.Second)
-	if _, err := e.rt.Tick(e.ctx()); err != nil {
-		t.Fatalf("tick after recovery: %v", err)
-	}
-	if n := e.activeEpisodes(rule.Definition.Alarm.Key); n != 0 {
-		t.Fatalf("the alarm did not recover on the declared recovery threshold")
-	}
-}
-
-func TestPublishingANewTemplateVersionDoesNotChangeARunningRule(t *testing.T) {
-	e := newEnv(t)
-	dev := e.templateDevice("bp-dev-3")
-
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
-		&InstantiateBlueprintRequest{Version: 1, Values: map[string]string{"device": dev}})
-	if err != nil {
-		t.Fatalf("instantiate: %v", err)
-	}
-	// v2 changed the default duration to 3m. The instance was created on v1 and
-	// must keep running with 5m until somebody asks for the upgrade.
 	got, err := e.svc().GetRuleBlueprint(e.ctx(), rule.ID)
-	if err != nil {
-		t.Fatalf("origin: %v", err)
+	if err != nil || got.Origin == nil || got.Origin.BlueprintKey != origin.BlueprintKey || got.Origin.UpdateAvailable {
+		t.Fatalf("historical origin changed: %+v %v", got, err)
 	}
-	if !got.Origin.UpdateAvailable || got.Origin.LatestVersion < 2 {
-		t.Fatalf("want a newer version to be offered, got %+v", got.Origin)
-	}
-	if got.Origin.Diff == nil {
-		t.Fatalf("an offered update must come with its diff")
-	}
-	if wait := rule.Definition.Trigger.For.Std(); wait != 5*time.Minute {
-		t.Fatalf("the running rule changed to %s just because v2 was published", wait)
-	}
-	after, err := e.st.GetRule(e.ctx(), serviceTestTenant, rule.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if after.Revision != 1 {
-		t.Fatalf("publishing a template version republished the rule (revision %d)", after.Revision)
-	}
-}
-
-func TestUpgradingAnInstanceRepublishesItAndRepinsTheOrigin(t *testing.T) {
-	e := newEnv(t)
-	dev := e.templateDevice("bp-dev-4")
-
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
-		&InstantiateBlueprintRequest{Version: 1, Values: map[string]string{"device": dev, "threshold": "40"}})
-	if err != nil {
-		t.Fatalf("instantiate: %v", err)
-	}
-	resp, err := e.svc().UpgradeRuleBlueprint(e.ctx(), rule.ID, &UpgradeBlueprintRequest{Version: 2})
-	if err != nil {
-		t.Fatalf("upgrade: %v", err)
-	}
-	if resp.Blocked || !resp.Applied {
-		t.Fatalf("want a clean upgrade, got blocked=%v applied=%v issues=%+v",
-			resp.Blocked, resp.Applied, resp.Issues)
-	}
-	// The customer's own threshold survives; the default they never touched
-	// follows the new version.
-	if v := resp.Rule.Definition.Trigger.Groups[0].Conditions[0].Value; v != "40" {
-		t.Fatalf("the customer's threshold was overwritten with %q", v)
-	}
-	if wait := resp.Rule.Definition.Trigger.For.Std(); wait != 3*time.Minute {
-		t.Fatalf("want the v2 default wait of 3m, got %s", wait)
-	}
-	if resp.Rule.Revision != 2 {
-		t.Fatalf("an upgrade publishes a new revision, got %d", resp.Rule.Revision)
-	}
-	if resp.Origin == nil || resp.Origin.BlueprintVersion != 2 {
-		t.Fatalf("the origin must follow the rule, got %+v", resp.Origin)
-	}
-	if resp.Origin.UpgradedAt == nil {
-		t.Fatalf("an upgraded instance should record when it moved")
-	}
-}
-
-func TestAnUpgradeIsBlockedWhenTheCustomersValueNoLongerFits(t *testing.T) {
-	e := newEnv(t)
-	dev := e.templateDevice("bp-dev-5")
-
-	// 150 °C was allowed in v1 and is outside v2's range. Refusing is the only
-	// honest answer: silently clamping it would change what the customer asked
-	// for, and silently keeping it would produce a rule the template rejects.
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
-		&InstantiateBlueprintRequest{Version: 1, Values: map[string]string{"device": dev, "threshold": "150"}})
-	if err != nil {
-		t.Fatalf("instantiate: %v", err)
-	}
-	resp, err := e.svc().UpgradeRuleBlueprint(e.ctx(), rule.ID, &UpgradeBlueprintRequest{Version: 2})
-	if err != nil {
-		t.Fatalf("upgrade: %v", err)
-	}
-	if !resp.Blocked || resp.Applied {
-		t.Fatalf("want the upgrade blocked, got blocked=%v applied=%v", resp.Blocked, resp.Applied)
-	}
-	if !hasBlueprintCode(resp.Issues, "out_of_range") {
-		t.Fatalf("the reason must name the range, got %+v", resp.Issues)
-	}
-	// And nothing was published.
-	after, err := e.st.GetRule(e.ctx(), serviceTestTenant, rule.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if after.Revision != 1 {
-		t.Fatalf("a blocked upgrade must not publish anything, revision is %d", after.Revision)
-	}
-	if v := after.Definition.Trigger.Groups[0].Conditions[0].Value; v != "150" {
-		t.Fatalf("a blocked upgrade changed the threshold to %q", v)
-	}
-}
-
-func TestADryRunUpgradeReportsWithoutPublishing(t *testing.T) {
-	e := newEnv(t)
-	dev := e.templateDevice("bp-dev-6")
-
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "door_left_open",
-		&InstantiateBlueprintRequest{Version: 1, Values: map[string]string{"device": dev}})
-	if err != nil {
-		t.Fatalf("instantiate: %v", err)
-	}
-	resp, err := e.svc().UpgradeRuleBlueprint(e.ctx(), rule.ID,
-		&UpgradeBlueprintRequest{Version: 2, DryRun: true})
-	if err != nil {
-		t.Fatalf("upgrade: %v", err)
-	}
-	if resp.Applied {
-		t.Fatalf("a dry run must not publish")
-	}
-	if resp.Blocked {
-		t.Fatalf("want a clean dry run, got %+v", resp.Issues)
-	}
-	if resp.Diff == nil || len(resp.Diff.AddedParams) != 1 {
-		t.Fatalf("the dry run must still show what would change, got %+v", resp.Diff)
-	}
-	after, err := e.st.GetRule(e.ctx(), serviceTestTenant, rule.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if after.Revision != 1 {
-		t.Fatalf("a dry run republished the rule (revision %d)", after.Revision)
+	up, err := e.svc().UpgradeRuleBlueprint(e.ctx(), rule.ID, &UpgradeBlueprintRequest{Version: 2})
+	if err != nil || !up.Blocked {
+		t.Fatalf("retired blueprint upgrade should be blocked: %+v %v", up, err)
 	}
 }
 
@@ -369,7 +212,7 @@ func TestAHandWrittenRuleHasNoOriginAndCannotBeUpgraded(t *testing.T) {
 func TestAnUnknownDeviceIsRefusedAtInstantiation(t *testing.T) {
 	e := newEnv(t)
 	before := e.ruleCount()
-	_, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
+	_, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
 		&InstantiateBlueprintRequest{Values: map[string]string{"device": "no-such-device"}})
 	if err == nil {
 		t.Fatalf("want a refusal for a device that is not in the tenant")
@@ -386,15 +229,15 @@ func TestAMissingCapabilityIsRefusedOnlyWhenTheDirectoryKnows(t *testing.T) {
 	e := newEnv(t)
 
 	// The directory knows this device's capabilities and they do not include a
-	// temperature. Creating the rule anyway would produce something that can
+	// motion sensor. Creating the rule anyway would produce something that can
 	// never fire.
 	dev := e.templateDevice("bp-dev-7", "telemetry:power")
-	_, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
+	_, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
 		&InstantiateBlueprintRequest{Values: map[string]string{"device": dev}})
 	if err == nil {
 		t.Fatalf("want a refusal when the device demonstrably lacks the metric")
 	}
-	if !strings.Contains(err.Error(), "temperature") {
+	if !strings.Contains(err.Error(), "motion") {
 		t.Fatalf("the refusal should name the missing field, got %v", err)
 	}
 
@@ -402,7 +245,7 @@ func TestAMissingCapabilityIsRefusedOnlyWhenTheDirectoryKnows(t *testing.T) {
 	// community device list does not expose one, so "empty" is not "missing".
 	// Refusing here would make every template unusable on every real device.
 	unknown := e.templateDevice("bp-dev-8")
-	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "sustained_high_temperature",
+	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
 		&InstantiateBlueprintRequest{Values: map[string]string{"device": unknown}})
 	if err != nil {
 		t.Fatalf("an unverifiable capability must not block creation: %v", err)
@@ -413,7 +256,7 @@ func TestAMissingCapabilityIsRefusedOnlyWhenTheDirectoryKnows(t *testing.T) {
 
 	// ...but the preview must say so, instead of implying it was checked.
 	prev, err := e.svc().PreviewBlueprint(e.ctx(), &BlueprintPreviewRequest{
-		Key: "sustained_high_temperature", Values: map[string]string{"device": unknown},
+		Key: "motion_then_light_off", Values: map[string]string{"device": unknown},
 	})
 	if err != nil {
 		t.Fatalf("preview: %v", err)
@@ -451,8 +294,8 @@ func TestPreviewCreatesNothing(t *testing.T) {
 func TestPreviewReportsEveryFieldProblemAtOnce(t *testing.T) {
 	e := newEnv(t)
 	prev, err := e.svc().PreviewBlueprint(e.ctx(), &BlueprintPreviewRequest{
-		Key:    "sustained_high_temperature",
-		Values: map[string]string{"threshold": "abc", "duration": "soon"},
+		Key:    "motion_then_light_off",
+		Values: map[string]string{"bad_key": "abc", "hold": "soon"},
 	})
 	if err != nil {
 		t.Fatalf("preview: %v", err)
@@ -462,23 +305,10 @@ func TestPreviewReportsEveryFieldProblemAtOnce(t *testing.T) {
 	}
 	// A form that only reports the first problem makes the customer resubmit
 	// once per field.
-	for _, code := range []string{"missing_param", "invalid_number", "invalid_duration"} {
+	for _, code := range []string{"missing_param", "unknown_param", "invalid_duration"} {
 		if !hasBlueprintCode(prev.Issues, code) {
 			t.Fatalf("want %s among the issues, got %+v", code, prev.Issues)
 		}
-	}
-}
-
-// ingestForTenant pushes a sample as the service-level test tenant, which is the
-// tenant the auth layer hands back outside a real request.
-func (e *testEnv) ingestForTenant(eventID, device, key string, value any) {
-	e.t.Helper()
-	if _, err := e.rt.Ingest(e.ctx(), store.IngestEvent{
-		EventID: eventID, TenantID: serviceTestTenant, DeviceID: device,
-		Signal: domain.SignalTelemetry, Key: key, Value: value, Unit: "°C",
-		Quality: domain.QualityGood, ObservedAt: e.now,
-	}); err != nil {
-		e.t.Fatalf("ingest: %v", err)
 	}
 }
 

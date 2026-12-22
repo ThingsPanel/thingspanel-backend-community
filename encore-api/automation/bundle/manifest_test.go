@@ -53,6 +53,36 @@ func oneRule(key string, def domain.Definition) Rule {
 		Definition: def, Hash: Hash(def)}
 }
 
+func TestBundleCannotReintroduceDetectorOrBindAnAlarm(t *testing.T) {
+	d := baseDef()
+	d.Kind, d.Steps = domain.KindAlarm, nil
+	d.Alarm = &domain.AlarmSpec{Sources: []domain.AlarmSource{domain.AlarmSourceDetector}}
+	if !hasCode(Validate(manifestWith(oneRule("alarm", d))), "event_alarm_required") {
+		t.Fatal("import accepted a detector")
+	}
+	event := domain.Definition{Kind: domain.KindAlarm, Alarm: &domain.AlarmSpec{
+		Sources: []domain.AlarmSource{domain.AlarmSourceEvent}, AllowedSources: []string{"automation"},
+	}}
+	rule := oneRule("alarm", event)
+	if issues := Validate(manifestWith(rule)); len(issues) != 0 {
+		t.Fatalf("event-only policy rejected: %+v", issues)
+	}
+	plan := Preview(manifestWith(rule), &Target{Existing: map[string]*Existing{"alarm": {Definition: d}}})
+	if plan.OK || !hasCode(plan.Issues, "alarm_behavior_locked") {
+		t.Fatalf("detector overwritten: %+v", plan)
+	}
+	other := event
+	other.Alarm = &domain.AlarmSpec{Sources: []domain.AlarmSource{domain.AlarmSourceEvent}, AllowedSources: []string{"external"}}
+	plan = Preview(manifestWith(rule), &Target{Existing: map[string]*Existing{"alarm": {Definition: other}}})
+	if plan.OK || !hasCode(plan.Issues, "alarm_behavior_locked") {
+		t.Fatalf("caller permissions overwritten: %+v", plan)
+	}
+	rule.Bindings = []Binding{{ScopeRole: "device"}}
+	if !hasCode(Validate(manifestWith(rule)), "alarm_binding") {
+		t.Fatal("import accepted a device binding on an alarm")
+	}
+}
+
 func hasCode(issues []domain.Issue, code string) bool {
 	for _, i := range issues {
 		if i.Code == code {

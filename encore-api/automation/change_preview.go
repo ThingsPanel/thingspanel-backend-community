@@ -135,7 +135,7 @@ func (s *Service) PreviewRuleChange(ctx context.Context, id string, req *ChangeP
 	}
 	out.RunPolicy = runPolicyOf(def, rt.Now())
 
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, &existing.Definition); err != nil {
 		out.Issues = append(out.Issues, issuesOf(err)...)
 		// No token for a body that cannot be saved: a token is a promise that
 		// the plan is applicable.

@@ -231,32 +231,44 @@ def main() -> int:
           json.dumps(steps, ensure_ascii=False))
 
     print("== 7. alarm lifecycle ==")
-    alarm_def = {
-        "kind": "alarm_policy",
-        "mode": "single",
-        "scope": "device",
-        "trigger": {
-            "groups": [{"conditions": [{
+    def create_linked_alarm(name, recover_below):
+        policy = automation("/v1/rules", "POST", {
+            "name": name, "enabled": True,
+            "definition": {
+                "kind": "alarm_policy", "mode": "single", "scope": "device",
+                "alarm": {"sources": ["event"], "allowed_sources": ["automation"], "level": "H"},
+                "steps": [],
+            },
+        })
+        policy_id = policy.get("id")
+        check("alarm policy created", bool(policy_id), json.dumps(policy, ensure_ascii=False)[:300])
+        if not policy_id:
+            return None
+
+        def threshold(operator, value):
+            return {"groups": [{"conditions": [{
                 "source": "self", "signal": "telemetry", "key": "temperature",
-                "operator": ">", "value": "30", "unit": "℃",
-            }]}],
-            "for": "0s",
-        },
-        "recovery": {
-            "groups": [{"conditions": [{
-                "source": "self", "signal": "telemetry", "key": "temperature",
-                "operator": "<", "value": "25", "unit": "℃",
-            }]}],
-        },
-        "freshness": {"max_age": "10m", "max_gap": "10m"},
-        "targets": {"device_ids": [device_id]},
-        "steps": [{"kind": "notify", "notification_policy_id": "np-e2e", "value": "温度过高"}],
-    }
-    policy = automation("/v1/rules", "POST", {
-        "name": f"ENCORE-E2E-ALARM-{suffix}", "definition": alarm_def, "enabled": True,
-    })
-    policy_id = policy.get("id")
-    check("alarm policy created", bool(policy_id), json.dumps(policy, ensure_ascii=False)[:300])
+                "operator": operator, "value": value, "unit": "℃",
+            }]}], "for": "0s"}
+
+        link = automation("/v1/rules", "POST", {
+            "name": name + "-link", "enabled": True,
+            "definition": {
+                "kind": "automation", "mode": "single", "scope": "device",
+                "trigger_scope": {"device_ids": [device_id]},
+                "trigger": threshold(">", "30"), "recovery": threshold("<", recover_below),
+                "freshness": {"max_age": "10m", "max_gap": "10m"},
+                "targets": {"device_ids": [device_id]},
+                "steps": [{"kind": "alarm", "alarm_policy_id": policy_id,
+                           "device_ref": "target", "value": "qualified"}],
+            },
+        })
+        check("alarm automation created", bool(link.get("id")), json.dumps(link, ensure_ascii=False)[:300])
+        return policy_id if link.get("id") else None
+
+    policy_id = create_linked_alarm(f"ENCORE-E2E-ALARM-{suffix}", "25")
+    if not policy_id:
+        return 1
 
     automation("/v1/ingress/events", "POST", {
         "event_id": f"{ev_id}-alarm", "device_id": device_id, "signal": "telemetry",
@@ -470,24 +482,10 @@ def main() -> int:
 
     print("== 13. duration, hysteresis and no-data (A08) ==")
     # The acceptance fixture: trigger above 30, recover below 28. 29 is neither,
-    # so the alarm must stay open and the episode must record why.
-    band_def = {
-        "kind": "alarm_policy", "mode": "single", "scope": "device",
-        "trigger": {"groups": [{"conditions": [{
-            "source": "self", "signal": "telemetry", "key": "temperature",
-            "operator": ">", "value": "30", "unit": "℃"}]}], "for": "0s"},
-        "recovery": {"groups": [{"conditions": [{
-            "source": "self", "signal": "telemetry", "key": "temperature",
-            "operator": "<", "value": "28", "unit": "℃"}]}]},
-        "freshness": {"max_age": "10m", "max_gap": "10m", "no_data": "5m"},
-        "targets": {"device_ids": [device_id]},
-        "steps": [{"kind": "notify", "notification_policy_id": "np-e2e", "value": "温度过高"}],
-    }
-    band = automation("/v1/rules", "POST", {
-        "name": f"A08-BAND-{suffix}", "definition": band_def, "enabled": True})
-    band_id = band.get("id")
-    check("hysteresis policy created", bool(band_id),
-          json.dumps(band, ensure_ascii=False)[:300])
+    # so the same episode must stay open without another alarm action.
+    band_id = create_linked_alarm(f"A08-BAND-{suffix}", "28")
+    if not band_id:
+        return 1
 
     automation("/v1/ingress/events", "POST", {
         "event_id": f"{ev_id}-band-hot", "device_id": device_id, "signal": "telemetry",
@@ -503,11 +501,11 @@ def main() -> int:
             "key": "temperature", "value": "29", "unit": "℃"})
         still_open = automation(f"/v1/alarms?policy_id={band_id}&state=active").get("alarms") or []
         check("29 degrees is inside the dead band and keeps the alarm",
-              len(still_open) == 1, json.dumps(still_open, ensure_ascii=False)[:200])
+              len(still_open) == 1 and still_open[0]["id"] == band_ep, json.dumps(still_open, ensure_ascii=False)[:200])
         band_trs = automation(f"/v1/alarms/{band_ep}/transitions").get("transitions") or []
         band_kinds = [t.get("kind") for t in band_trs]
-        check("the dead band is recorded as no_transition",
-              "no_transition" in band_kinds, ",".join(band_kinds))
+        check("no duplicate trigger or clear inside the dead band",
+              band_kinds.count("qualified") == 1 and "clear" not in band_kinds, ",".join(band_kinds))
 
         automation("/v1/ingress/events", "POST", {
             "event_id": f"{ev_id}-band-cold", "device_id": device_id, "signal": "telemetry",

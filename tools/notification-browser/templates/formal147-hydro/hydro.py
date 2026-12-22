@@ -94,10 +94,24 @@ def guard():
       WHERE i.tenant_id=:'tenant' AND i.enabled;""")=='t','仅允许本租户启用单个企业微信群模拟账号')
     current=api(AUTO+'rules?limit=100').get('rules') or []
     active=[r for r in current if r['enabled']]
-    require(len(active)==1 and active[0]['tenant_id']==tenant,'应仅有一个启用规则')
-    d=active[0]['definition']
-    require(d['kind']=='alarm_policy' and not d.get('steps') and d.get('recovery') and
-            d['trigger_scope'].get('device_ids')==[values['a']], '仅允许一号站单设备可恢复告警')
+    require(all(r['tenant_id']==tenant for r in active), '存在其他租户规则')
+    policies=[r for r in active if r['definition']['kind']=='alarm_policy']
+    require(len(policies)==1 and not policies[0]['definition'].get('steps'), '应仅有一个无动作的告警配置')
+    policy=policies[0]
+    spec=policy['definition']['alarm']
+    if PROJECT=='tp-generic-upgrade' and spec['sources']==['detector']:
+        require(len(active)==1, '升级前应仅有一个旧告警')
+        d=policy['definition']
+    else:
+        links=[r for r in active if r['definition']['kind']=='automation']
+        require(len(active)==2 and len(links)==1 and spec['sources']==['event'] and
+                spec['allowed_sources']==['automation'], '应仅有一个告警及关联自动化')
+        d=links[0]['definition']
+        steps=d['steps']
+        require(len(steps)==1 and steps[0]['kind']=='alarm' and steps[0]['alarm_policy_id']==policy['id']
+                and steps[0]['device_ref']=='target' and steps[0]['value']=='qualified', '只允许触发本次告警')
+    require(d.get('recovery') and d['trigger_scope'].get('device_ids')==[values['a']] and
+            d['targets'].get('device_ids')==[values['a']], '仅允许一号站单设备可恢复告警')
     print('模拟环境、单个账号及告警确认', active[0]['name'], flush=True)
 
 

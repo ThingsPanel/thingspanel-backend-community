@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -30,8 +31,49 @@ func (e *ValidationError) Error() string {
 	return "规则校验失败: " + strings.Join(parts, "; ")
 }
 
-// Validate checks a definition before it may be stored as a revision. It is the
-// single gate used by every entry point (A04).
+// ValidateForWrite checks every user-authored definition, including previews
+// and imports. Stored detectors must keep their original scope and lifecycle:
+// converting them to event policies would silently stop existing alarms.
+func ValidateForWrite(d, previous *Definition) error {
+	d.Normalize()
+	if d.Kind == KindAlarm {
+		refuse := func(field, code, message string) error {
+			return &ValidationError{Issues: []Issue{{Field: field, Code: code, Message: message}}}
+		}
+		if previous != nil && previous.Kind == KindAlarm {
+			before := *previous
+			before.Normalize()
+			if !reflect.DeepEqual(alarmBehavior(before), alarmBehavior(*d)) {
+				return refuse("alarm", "alarm_behavior_locked", "告警仅可修改基本信息、级别和通知。设备和判断条件请在自动化中配置")
+			}
+		} else if !eventOnlyAlarm(d) || hasAlarmConditions(d) {
+			return refuse("alarm", "event_alarm_required", "告警只能接收事件。请在自动化中选择设备、配置条件并添加触发告警动作")
+		}
+	}
+	return Validate(d)
+}
+
+// Strip only fields owned by the alarm dialog. Copy the spec before changing
+// it so validation never changes the caller's rule or the stored snapshot.
+func alarmBehavior(d Definition) Definition {
+	d.Description = ""
+	a := *d.Alarm
+	a.Level, a.NotifyPolicyID, a.NotifyAliasID, a.NotifyUseDefault = "", "", "", false
+	d.Alarm = &a
+	return d
+}
+
+func hasAlarmConditions(d *Definition) bool {
+	t := d.Targets
+	return len(d.Trigger.Groups) != 0 || d.Trigger.For != 0 || d.TriggerScope != nil ||
+		d.Recovery != nil || len(d.Steps) != 0 || len(d.Params) != 0 ||
+		d.Freshness.NoData != 0 || d.Freshness.Heartbeat != 0 ||
+		len(t.DeviceIDs)+len(t.DeviceConfigIDs)+len(t.AreaIDs)+len(t.Labels)+len(t.DeviceTypes) != 0 ||
+		t.RequiredCapability != "" || t.IncludeSubAreas || t.LabelMatch != ""
+}
+
+// Validate checks the structure of a definition, including historical revisions.
+// Use ValidateForWrite at authoring boundaries.
 func Validate(d *Definition) error {
 	d.Normalize()
 	var issues []Issue

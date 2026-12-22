@@ -128,24 +128,8 @@ def alarm_policy_definition():
         "kind": "alarm_policy",
         "mode": "single",
         "scope": "device",
-        "trigger": {
-            "groups": [
-                {
-                    "conditions": [
-                        {
-                            "source": "self",
-                            "signal": "telemetry",
-                            "key": "temperature",
-                            "operator": ">",
-                            "value": "30",
-                            "unit": "℃",
-                        }
-                    ]
-                }
-            ]
-        },
-        "targets": {"device_ids": [DEVICE]},
-        "alarm": {"key": "policy.a31." + RUN, "level": "H", "sources": ["detector"]},
+        "alarm": {"key": "policy.a31." + RUN, "level": "H", "sources": ["event"],
+                  "allowed_sources": ["automation"]},
     }
 
 

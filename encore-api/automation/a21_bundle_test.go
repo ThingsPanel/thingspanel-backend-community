@@ -317,20 +317,11 @@ func TestAnOptionalSlotLeftUnansweredMeansNoNotification(t *testing.T) {
 		Kind:  domain.KindAlarm,
 		Mode:  domain.ModeSingle,
 		Scope: domain.ScopeDevice,
-		Trigger: domain.Trigger{Groups: []domain.Group{{Conditions: []domain.Condition{{
-			Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
-			Operator: domain.OpGt, Value: "30", Unit: "℃",
-		}}}}},
-		Recovery: &domain.Trigger{Groups: []domain.Group{{Conditions: []domain.Condition{{
-			Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
-			Operator: domain.OpLt, Value: "25", Unit: "℃",
-		}}}}},
 		Freshness: domain.Freshness{
 			MaxAge: domain.Duration(10 * time.Minute), MaxGap: domain.Duration(10 * time.Minute),
 		},
-		Targets: domain.TargetSpec{DeviceIDs: []string{dev}},
 		Alarm: &domain.AlarmSpec{
-			Key: "policy.a21." + dev, Sources: []domain.AlarmSource{domain.AlarmSourceDetector},
+			Key: "policy.a21." + dev, Sources: []domain.AlarmSource{domain.AlarmSourceEvent}, AllowedSources: []string{"automation"},
 			Level: "H", NotifyPolicyID: "pol-alarm-a21",
 		},
 	})
@@ -345,12 +336,8 @@ func TestAnOptionalSlotLeftUnansweredMeansNoNotification(t *testing.T) {
 		t.Fatalf("delete original: %v", err)
 	}
 
-	// The alarm still names a device, so that role has to be filled; what is
-	// deliberately left out is the notification choice.
-	roleKey := man.Dependencies.Roles[0].Key
-	resp, err := e.svc().ImportBundle(e.ctx(), &BundleImportRequest{
-		Manifest: man, RoleMapping: map[string][]string{roleKey: {dev}},
-	})
+	// The device comes from the action that raises this alarm.
+	resp, err := e.svc().ImportBundle(e.ctx(), &BundleImportRequest{Manifest: man})
 	if err != nil {
 		t.Fatalf("import without choosing a notification: %v", err)
 	}

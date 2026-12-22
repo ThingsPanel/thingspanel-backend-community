@@ -277,7 +277,7 @@ func Instantiate(key string, version int, in Values) (*Instance, []Issue) {
 		return nil, issues
 	}
 	def.Normalize()
-	if err := domain.Validate(def); err != nil {
+	if err := domain.ValidateForWrite(def, nil); err != nil {
 		// A template that produces an invalid definition is our bug, not the
 		// customer's. Reporting it as a field error keeps the failure in the same
 		// shape as everything else instead of turning into a 500.

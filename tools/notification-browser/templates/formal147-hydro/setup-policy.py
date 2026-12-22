@@ -89,13 +89,17 @@ def main():
 
     path = '/api/v2/notification-policy-publications'
     publication = dict(operation='publish', nativeGroupId=group_id, groupRevision=revision, expectedRouteVersion=0)
-    alarm = dict(key='wecom-water-level-high', sources=['detector'], notify_policy_id=group_id)
+    previous = os.environ.get('TP_QA_SEED_PREVIOUS') == '1'
+    alarm = dict(key='wecom-water-level-high', sources=['event'], allowed_sources=['automation'],
+                 notify_policy_id=group_id)
     # Only the previous image seeds a pinned revision. Never retry a failed v2 request on v1.
-    if os.environ.get('TP_QA_SEED_PREVIOUS') == '1':
+    if previous:
         require(PROJECT == 'tp-generic-upgrade' and instance_view['config'].get('mock_mode') is True,
                 'previous policy fixture requires the upgrade mock account')
         path = '/api/v1/notification_group/native-publish'
         publication['name'] = '一号站企业微信群告警'
+        alarm['sources'] = ['detector']
+        del alarm['allowed_sources']
         alarm['notify_revision'] = revision
     published = api(path, token, tenant, publication, stable(tenant, 'wecom-water-publish'))
     require(published.get('published') is True and published.get('nativeGroupId') == group_id,
@@ -122,28 +126,37 @@ def main():
         }],
         'for': '0s',
     }
+    conditions = {
+        'trigger': {'groups': [{'conditions': [condition]}], 'for': '0s'},
+        'trigger_scope': {'device_ids': [device_id]},
+        'recovery': recovery,
+        'freshness': {'mode': 'periodic', 'max_age': '2m', 'max_gap': '2m'},
+        'targets': {'device_ids': [device_id], 'max_targets': 1},
+    }
+    definition = {'kind': 'alarm_policy', 'mode': 'single', 'scope': 'device',
+                  'steps': [], 'alarm': alarm}
+    if previous:
+        definition.update(conditions)
     rule = api('/automation-core/v1/rules', token, tenant, {
         'name': '一号站水位高于5米告警',
         'enabled': True,
         'request_id': rule_key,
-        'definition': {
-            'kind': 'alarm_policy',
-            'mode': 'single',
-            'scope': 'device',
-            'trigger': {
-                'groups': [{'conditions': [condition]}],
-                'for': '0s',
-            },
-            'trigger_scope': {'device_ids': [device_id]},
-            'recovery': recovery,
-            'freshness': {'mode': 'periodic', 'max_age': '2m', 'max_gap': '2m'},
-            'targets': {'device_ids': [device_id], 'max_targets': 1},
-            'steps': [],
-            'alarm': alarm,
-        },
+        'definition': definition,
     })
     rule_id = rule.get('id')
     require(isinstance(rule_id, str) and rule_id, 'alarm rule was not created')
+    if not previous:
+        link = api('/automation-core/v1/rules', token, tenant, {
+            'name': '一号站水位监测',
+            'enabled': True,
+            'request_id': stable(tenant, 'wecom-water-automation'),
+            'definition': {
+                'kind': 'automation', 'mode': 'single', 'scope': 'device', **conditions,
+                'steps': [{'kind': 'alarm', 'alarm_policy_id': rule_id,
+                           'device_ref': 'target', 'value': 'qualified'}],
+            },
+        })
+        require(bool(link.get('id')), 'alarm automation was not created')
     print(json.dumps({'notification_policy_id': group_id, 'published_revision': revision,
                       'rule_id': rule_id, 'device_id': device_id}, ensure_ascii=False))
 

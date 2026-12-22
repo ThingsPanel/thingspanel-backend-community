@@ -24,6 +24,85 @@ func validDefinition() Definition {
 	return d
 }
 
+func TestAlarmAuthoringRequiresEventOnly(t *testing.T) {
+	event := func() Definition {
+		return Definition{Kind: KindAlarm, Alarm: &AlarmSpec{
+			Key: "water", Sources: []AlarmSource{AlarmSourceEvent}, AllowedSources: []string{"automation"},
+		}}
+	}
+	d := event()
+	if err := ValidateForWrite(&d, nil); err != nil {
+		t.Fatalf("an event policy needs no conditions or targets: %v", err)
+	}
+	for name, change := range map[string]func(*Definition){
+		"default detector": func(d *Definition) { d.Alarm = nil },
+		"mixed":            func(d *Definition) { d.Alarm.Sources = append(d.Alarm.Sources, AlarmSourceDetector) },
+		"untrusted":        func(d *Definition) { d.Alarm.AllowedSources = nil },
+		"condition":        func(d *Definition) { d.Trigger = validDefinition().Trigger },
+		"timer":            func(d *Definition) { d.Trigger.For = Duration(time.Minute) },
+		"no data":          func(d *Definition) { d.Freshness.NoData = Duration(time.Minute) },
+		"heartbeat":        func(d *Definition) { d.Freshness.Heartbeat = Duration(time.Minute) },
+		"recovery":         func(d *Definition) { trigger := validDefinition().Trigger; d.Recovery = &trigger },
+		"device":           func(d *Definition) { d.Targets = validDefinition().Targets },
+		"template":         func(d *Definition) { d.TriggerScope = &TriggerScope{DeviceConfigIDs: []string{"template"}} },
+		"branch":           func(d *Definition) { d.Steps = validDefinition().Steps },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := event()
+			change(&next)
+			if ValidateForWrite(&next, nil) == nil || ValidateForWrite(&next, &d) == nil {
+				t.Fatal("unexpectedly accepted alarm automation fields")
+			}
+		})
+	}
+	link := validDefinition()
+	link.Steps = []Step{{Kind: StepAlarm, AlarmPolicyID: "water", Value: "qualified"}}
+	recovery := validDefinition().Trigger
+	recovery.Groups[0].Conditions[0].Operator = OpLt
+	link.Recovery = &recovery
+	if err := ValidateForWrite(&link, nil); err != nil {
+		t.Fatalf("automation must retain trigger, recovery and alarm action: %v", err)
+	}
+}
+
+func TestExistingAlarmDetectorIsFrozen(t *testing.T) {
+	old := validDefinition()
+	old.Kind, old.Steps = KindAlarm, nil
+	old.Alarm = &AlarmSpec{Key: "existing", Level: "H", Sources: []AlarmSource{AlarmSourceDetector}}
+	recovery := validDefinition().Trigger
+	recovery.Groups[0].Conditions[0].Operator = OpLt
+	old.Recovery = &recovery
+	if ValidateForWrite(&old, nil) == nil {
+		t.Fatal("copying an existing detector created a new one")
+	}
+	updated, spec := old, *old.Alarm
+	spec.Level, spec.NotifyPolicyID = "M", "alerts"
+	updated.Description, updated.Alarm = "new description", &spec
+	if err := ValidateForWrite(&updated, &old); err != nil {
+		t.Fatalf("metadata edit rejected: %v", err)
+	}
+	if old.Alarm.Level != "H" || updated.Alarm.NotifyPolicyID != "alerts" {
+		t.Fatal("validation mutated one of the alarm specs")
+	}
+	for _, change := range []func(*Definition){
+		func(d *Definition) { d.Recovery = nil },
+		func(d *Definition) { d.Trigger.For = Duration(time.Minute) },
+		func(d *Definition) { d.Targets.DeviceIDs = []string{"other"} },
+		func(d *Definition) { d.Alarm.Key = "other" },
+		func(d *Definition) {
+			d.Alarm.Sources = []AlarmSource{AlarmSourceEvent}
+			d.Alarm.AllowedSources = []string{"automation"}
+		},
+	} {
+		next, alarm := updated, spec
+		next.Alarm = &alarm
+		change(&next)
+		if ValidateForWrite(&next, &old) == nil {
+			t.Fatal("historical detector behaviour changed")
+		}
+	}
+}
+
 func TestTriggerScopeValidationRejectsAmbiguousRestrictions(t *testing.T) {
 	for _, tc := range []struct {
 		scope *TriggerScope

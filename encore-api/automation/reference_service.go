@@ -356,7 +356,7 @@ func (s *Service) CheckRuleRevision(ctx context.Context, id string, req *Revisio
 	def.Kind = existing.Kind
 	def.Normalize()
 	out := &RevisionCheckResponse{}
-	if err := domain.Validate(&def); err != nil {
+	if err := domain.ValidateForWrite(&def, &existing.Definition); err != nil {
 		out.Issues = append(out.Issues, issuesOf(err)...)
 		return out, nil
 	}

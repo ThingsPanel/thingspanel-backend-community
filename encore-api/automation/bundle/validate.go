@@ -60,13 +60,19 @@ func Validate(m *Manifest) []domain.Issue {
 		if !validKind(r.Kind) {
 			add(field+".kind", "invalid_kind", "未知的规则类型："+string(r.Kind))
 		}
+		if r.Kind != r.Definition.Kind {
+			add(field+".kind", "kind_mismatch", "规则类型与定义不一致")
+		}
+		if r.Kind == domain.KindAlarm && len(r.Bindings) > 0 {
+			add(field+".bindings", "alarm_binding", "告警不能直接绑定设备或模板，请在自动化中配置")
+		}
 		if r.Hash != "" && r.Hash != Hash(r.Definition) {
 			add(field+".hash", "hash_mismatch",
 				"规则正文与包内记录的 hash 不一致，包可能被改过")
 		}
 		// A package is not a place to smuggle an invalid rule in. If the body
 		// would not publish locally, it does not import either.
-		if verr := domain.Validate(&r.Definition); verr != nil {
+		if verr := domain.ValidateForWrite(&r.Definition, nil); verr != nil {
 			var ve *domain.ValidationError
 			if errors.As(verr, &ve) {
 				for _, i := range ve.Issues {
@@ -449,6 +455,15 @@ func Preview(m *Manifest, t *Target) *Plan {
 	for _, r := range m.Resources.Rules {
 		row := ResourcePlan{ResourceKey: r.ResourceKey, Name: r.Name, Kind: string(r.Kind)}
 		existing := t.Existing[r.ResourceKey]
+		if existing != nil && existing.Definition.Kind != "" {
+			if existing.Definition.Kind != r.Kind {
+				p.Issues = append(p.Issues, domain.Issue{Field: r.ResourceKey, Code: "kind_mismatch", Message: "导入不能改变已有规则类型"})
+			} else if r.Kind == domain.KindAlarm {
+				if err := domain.ValidateForWrite(&r.Definition, &existing.Definition); err != nil {
+					p.Issues = append(p.Issues, domain.Issue{Field: r.ResourceKey, Code: "alarm_behavior_locked", Message: err.Error()})
+				}
+			}
+		}
 		switch {
 		case existing == nil:
 			row.Action = ActionCreate

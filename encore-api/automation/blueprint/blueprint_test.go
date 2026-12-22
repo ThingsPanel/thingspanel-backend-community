@@ -8,31 +8,44 @@ import (
 	"encore.app/automation/domain"
 )
 
-// shipped lists the four templates this release actually delivers. Everything
-// else in the registry during a test run is a synthetic version registered by a
-// test, so assertions about "the product's templates" use this list rather than
-// "whatever is in the registry".
-func shipped() []string {
-	return []string{
-		keyHighTemperature,
-		keyDoorLeftOpen,
-		keyDeviceOffline,
-		keyMotionLightOff,
+// Synthetic versions keep upgrade and parameter validation covered without
+// publishing templates that select devices inside an alarm policy.
+const keyHighTemperature = "test_temperature_automation"
+
+func init() {
+	for _, v := range []struct {
+		version int
+		max     float64
+		wait    string
+	}{{1, 200, "5m"}, {2, 120, "3m"}} {
+		register(&Blueprint{
+			Key: keyHighTemperature, Version: v.version, Name: "测试温度联动",
+			Params: []Param{
+				{Key: "device", Type: ParamDevice, Required: true},
+				{Key: "metric", Type: ParamText, Default: "temperature", Capability: &Capability{Kind: "telemetry"}},
+				{Key: "threshold", Type: ParamNumber, HasMin: true, Min: -50, HasMax: true, Max: v.max, Default: "35"},
+				{Key: "duration", Type: ParamDuration, Default: v.wait},
+			},
+			build: func(values Values) (*domain.Definition, []Issue) {
+				wait := durOf(values["duration"])
+				return &domain.Definition{
+					Kind: domain.KindAutomation,
+					Trigger: domain.Trigger{For: domain.Duration(wait), Groups: []domain.Group{{Conditions: []domain.Condition{{
+						Source: "self", Signal: domain.SignalTelemetry, Key: values["metric"], Operator: domain.OpGt, Value: values["threshold"],
+					}}}}},
+					Targets:   domain.TargetSpec{DeviceIDs: []string{values["device"]}},
+					Freshness: freshnessFor(wait),
+					Steps:     []domain.Step{{Kind: domain.StepAlarm, AlarmPolicyID: "test-policy", Value: "qualified"}},
+				}, nil
+			},
+		})
 	}
 }
 
-// minimal returns the smallest set of values a customer must supply: a device
-// and nothing else that has no default.
-func minimal(key string) Values {
-	switch key {
-	case keyMotionLightOff:
-		return Values{"device": "dev-1"}
-	default:
-		return Values{"device": "dev-1"}
-	}
-}
+func shipped() []string       { return []string{keyMotionLightOff} }
+func minimal(_ string) Values { return Values{"device": "dev-1"} }
 
-func TestTheFourTemplatesOnlyNeedADeviceAndParameters(t *testing.T) {
+func TestTemplatesOnlyNeedADeviceAndParameters(t *testing.T) {
 	for _, key := range shipped() {
 		bp := Latest(key)
 		if bp == nil {
@@ -81,20 +94,10 @@ func TestATemplateNeverShipsWithARealDeviceOrGroup(t *testing.T) {
 	}
 }
 
-func TestTheAlarmTemplatesCarryNoSteps(t *testing.T) {
-	for _, key := range []string{keyHighTemperature, keyDoorLeftOpen, keyDeviceOffline} {
-		inst, issues := Instantiate(key, 0, minimal(key))
-		if inst == nil {
-			t.Fatalf("%s: %+v", key, issues)
-		}
-		if inst.Definition.Kind != domain.KindAlarm {
-			t.Fatalf("%s: want an alarm policy, got %s", key, inst.Definition.Kind)
-		}
-		if len(inst.Definition.Steps) != 0 {
-			t.Fatalf("%s: an alarm policy has no actions to run, got %d steps", key, len(inst.Definition.Steps))
-		}
-		if inst.Definition.Alarm == nil || len(inst.Definition.Alarm.Sources) == 0 {
-			t.Fatalf("%s: alarm policy must declare its intake channel", key)
+func TestDetectorTemplatesCannotBeInstantiated(t *testing.T) {
+	for _, key := range []string{"sustained_high_temperature", "door_left_open", "device_offline"} {
+		if Latest(key) != nil || len(Versions(key)) > 0 {
+			t.Fatalf("obsolete alarm template still available: %s", key)
 		}
 	}
 }
@@ -222,17 +225,10 @@ func TestTheDiffShowsWhatActuallyChanged(t *testing.T) {
 		t.Fatalf("the produced definition did change; saying otherwise would hide a behaviour change")
 	}
 
-	// The door template gained an optional parameter whose default is "no
-	// change", so the diff must say exactly that: a new parameter, same body.
-	dd, issues := DiffVersions(keyDoorLeftOpen, 1, 2)
-	if dd == nil {
-		t.Fatalf("%+v", issues)
-	}
-	if len(dd.AddedParams) != 1 || dd.AddedParams[0] != "recovery_grace" {
-		t.Fatalf("want the added recovery_grace parameter, got %+v", dd.AddedParams)
-	}
-	if dd.DefinitionChanged {
-		t.Fatalf("with the default empty grace the produced definition is unchanged")
+	// The synthetic second version removes a parameter without changing behaviour.
+	dd, issues := DiffVersions(keyEphemeral, 1, 2)
+	if dd == nil || len(dd.RemovedParams) != 1 || dd.RemovedParams[0] != "legacy_knob" || dd.DefinitionChanged {
+		t.Fatalf("want removal without a behaviour change, got %+v (%+v)", dd, issues)
 	}
 }
 
@@ -395,15 +391,4 @@ func containsChange(changes []ParamChange, param, from, to string) bool {
 		}
 	}
 	return false
-}
-
-func TestAlarmTemplatesReferenceNativePolicy(t *testing.T) {
-	for _, key := range []string{keyHighTemperature, keyDoorLeftOpen, keyDeviceOffline} {
-		values := minimal(key)
-		values["notify_policy"] = "published-policy"
-		inst, issues := Instantiate(key, 0, values)
-		if inst == nil || inst.Definition.Alarm == nil || inst.Definition.Alarm.NotifyPolicyID != "published-policy" || inst.Definition.Alarm.NotifyUseDefault || inst.Definition.NeedsNotificationSelection() {
-			t.Fatalf("%s invalid selection: %v", key, issues)
-		}
-	}
 }
