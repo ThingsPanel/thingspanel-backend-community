@@ -529,45 +529,6 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/ota/package": {
-            "get": {
-                "responses": {}
-            },
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/ota/package/": {
-            "put": {
-                "responses": {}
-            }
-        },
-        "/api/v1/ota/package/{id}": {
-            "delete": {
-                "responses": {}
-            }
-        },
-        "/api/v1/ota/task": {
-            "get": {
-                "responses": {}
-            },
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/ota/task/detail": {
-            "get": {
-                "responses": {}
-            },
-            "put": {
-                "responses": {}
-            }
-        },
-        "/api/v1/ota/task/{id}": {
-            "delete": {
-                "responses": {}
-            }
-        },
         "/api/v1/protocol_plugin": {
             "get": {
                 "responses": {}

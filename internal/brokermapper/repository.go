@@ -108,7 +108,7 @@ func (r *Repository) compileDeviceConfig(ctx context.Context, tenantID, deviceCo
 	if len(rules) == 0 {
 		return Standard(), nil
 	}
-	snapshot, err := Compile(rules)
+	snapshot, err := compileRules(rules, true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnsupportedMapping, err)
 	}
@@ -142,7 +142,7 @@ func (r *Repository) Load(ctx context.Context, version string) (*Snapshot, error
 	if err := json.Unmarshal(row.Rules, &rules); err != nil {
 		return nil, fmt.Errorf("broker mapper: invalid stored snapshot: %w", err)
 	}
-	snapshot, err := Compile(rules)
+	snapshot, err := compileRules(rules, true)
 	if err != nil || snapshot.Version != version {
 		return nil, errors.New("broker mapper: stored snapshot version mismatch")
 	}

@@ -12,7 +12,6 @@ type ServiceGroup struct {
 	Role
 	Dict
 	Product
-	OTA
 	ProtocolPlugin
 	Device
 	DeviceDebug

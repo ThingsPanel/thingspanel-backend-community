@@ -16,7 +16,6 @@ var (
 	REDIS           *redis.Client
 	STATUS_REDIS    *redis.Client
 	CasbinEnforcer  *casbin.Enforcer
-	OtaAddress      string
 	TPSSEManager    *SSEManager
 	ResponseHandler *response.Handler
 )

@@ -15,7 +15,6 @@ type Controller struct {
 	UserApi                 // 用户管理
 	DictApi                 // 字典管理
 	ProductApi              // 产品管理
-	OTAApi                  // ota管理
 	UpLoadApi               // 上传
 	ProtocolPluginApi       // 协议插件
 	DeviceApi               // 设备

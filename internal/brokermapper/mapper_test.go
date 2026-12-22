@@ -94,3 +94,25 @@ func TestLiteralTopicCharactersAndVersion(t *testing.T) {
 		t.Fatal("mapping mutation reused version")
 	}
 }
+
+func TestRetiredFirmwareMappingPreservesOtherStoredRules(t *testing.T) {
+	rules := []Rule{
+		{ID: 1, Direction: "down", SourceTopic: "legacy/{device_number}/fw", TargetTopic: "ota/devices/inform/{device_number}"},
+		{ID: 2, Direction: "up", SourceTopic: "legacy/{device_number}/data", TargetTopic: "devices/telemetry"},
+	}
+	if _, err := Compile(rules); err == nil {
+		t.Fatal("new firmware mapping accepted")
+	}
+	saved, err := compileRules(rules, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := saved.Up("legacy/d/data", "d"); err != nil || got != "devices/telemetry" {
+		t.Fatalf("telemetry lost: %s %v", got, err)
+	}
+	for _, s := range []*Snapshot{Standard(), saved} {
+		if _, _, err := s.Down("ota/devices/inform/d", "d", nil); err != ErrUnmapped {
+			t.Fatalf("firmware downlink: %v", err)
+		}
+	}
+}

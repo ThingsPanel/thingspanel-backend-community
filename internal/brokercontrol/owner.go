@@ -192,9 +192,6 @@ func servicePublishNumberIndex(filter string) (int, bool) {
 	if len(p) == 5 && (p[0] == "devices" || p[0] == "gateway") && (p[1] == "attributes" || p[1] == "event") && p[2] == "response" && validDeviceNumberFilter(p[3]) && p[4] == "+" {
 		return 3, true
 	}
-	if len(p) == 4 && p[0] == "ota" && p[1] == "devices" && p[2] == "inform" && validDeviceNumberFilter(p[3]) {
-		return 3, true
-	}
 	return 0, false
 }
 

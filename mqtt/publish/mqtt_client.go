@@ -69,19 +69,6 @@ func CreateMqttClient() {
 	}
 }
 
-// PublishOtaAdress 发送ota版本包消息给直连设备
-// 保留此函数用于 OTA 功能（企业版兼容性）
-func PublishOtaAdress(deviceNumber string, payload []byte) error {
-	topic := config.MqttConfig.OTA.PublishTopic + deviceNumber
-	qos := byte(config.MqttConfig.OTA.QoS)
-	// 发布消息
-	token := mqttClient.Publish(topic, qos, false, payload)
-	if token.Wait() && token.Error() != nil {
-		logrus.Error(token.Error())
-	}
-	return token.Error()
-}
-
 // PublishOnlineMessage 发送在线离线消息
 // 保留此函数用于模拟设备功能
 func PublishOnlineMessage(deviceID string, payload []byte) error {

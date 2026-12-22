@@ -8,7 +8,6 @@ import (
 
 	"github.com/casbin/casbin/v2"
 	gormadapter "github.com/casbin/gorm-adapter/v3"
-	"github.com/spf13/viper"
 )
 
 func CasbinInit() error {
@@ -31,6 +30,5 @@ func CasbinInit() error {
 	global.CasbinEnforcer = e
 	log.Println("casbin启动完成")
 
-	global.OtaAddress = viper.GetString("ota.download_address")
 	return nil
 }

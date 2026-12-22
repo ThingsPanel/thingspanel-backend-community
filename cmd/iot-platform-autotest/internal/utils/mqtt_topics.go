@@ -60,10 +60,6 @@ func (t *MQTTTopics) AttributeSetResponse(messageID string) string {
 	return fmt.Sprintf("devices/attributes/set/response/%s", messageID)
 }
 
-func (t *MQTTTopics) OTAProgress() string {
-	return "ota/devices/progress"
-}
-
 // 设备订阅主题
 func (t *MQTTTopics) TelemetryControl() string {
 	if t.isGateway {
@@ -105,8 +101,4 @@ func (t *MQTTTopics) EventResponse() string {
 		return fmt.Sprintf("gateway/event/response/%s/+", t.deviceNumber)
 	}
 	return fmt.Sprintf("devices/event/response/%s/+", t.deviceNumber)
-}
-
-func (t *MQTTTopics) OTAInform() string {
-	return fmt.Sprintf("ota/devices/inform/%s", t.deviceNumber)
 }

@@ -101,7 +101,6 @@ For system requirements, alternative installation methods, and troubleshooting, 
 - **Device Map**: Filter devices by project and group, filter by device type.
 - **Visualization**: Basic visualization editing, open architecture, pre-bound data charts, add your own graphics, loosely coupled with the system, supports SCADA, large screens, 3D, Three.js.
 - **Product Management**: Create products, bulk management, QR code data, manual activation, pre-registration management.
-- **Firmware Upgrade**: Add firmware to products, create upgrade tasks, firmware upgrade reports.
 - **Automation**: Scene linkage, scene logs, timer triggers, device triggers, various triggers.
 - **Alarm Information**: Show alarms by project and group, filter by time period.
 - **Notification Features**: SMS, email, phone, webhook notifications.
