@@ -582,11 +582,15 @@ func (s *DashboardTemplateService) CreateInstance(
 		return nil, errcode.WithData(errcode.CodeSystemError, "resolve dashboard device bindings: "+err.Error())
 	}
 
+	resolvedNodes, err := resolveHistoryChartBindings(snapshot.Nodes, resolved)
+	if err != nil {
+		return nil, errcode.WithData(errcode.CodeParamError, "invalid chart binding: "+err.Error())
+	}
 	importResult, err := s.thingsVis.CreateDashboardFromSnapshot(ctx, authorization, req.Name, ThingsVisMarketSnapshot{
 		Name:          req.Name,
 		SchemaVersion: snapshot.SchemaVersion,
 		CanvasConfig:  snapshot.CanvasConfig,
-		Nodes:         snapshot.Nodes,
+		Nodes:         resolvedNodes,
 		DataSources:   resolvedDataSources,
 		Variables:     snapshot.Variables,
 	})
@@ -720,4 +724,39 @@ func dbError(operation string, err error) error {
 	return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 		"error": operation + ": " + err.Error(),
 	})
+}
+
+// History curves store the device under props.config.data rather than a data source.
+func resolveHistoryChartBindings(raw json.RawMessage, resolved map[string]string) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	var nodes []map[string]interface{}
+	if err := json.Unmarshal(raw, &nodes); err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, node := range nodes {
+		if node["type"] != "chart/realtime-history-curve" {
+			continue
+		}
+		props, _ := node["props"].(map[string]interface{})
+		config, _ := props["config"].(map[string]interface{})
+		data, _ := config["data"].(map[string]interface{})
+		marker, ok := data["deviceBinding"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		key, _ := marker["$deviceBinding"].(string)
+		if key == "" || resolved[key] == "" {
+			return nil, fmt.Errorf("missing history curve device binding %q", key)
+		}
+		data["deviceId"] = resolved[key]
+		delete(data, "deviceBinding")
+		changed = true
+	}
+	if !changed {
+		return raw, nil
+	}
+	return json.Marshal(nodes)
 }

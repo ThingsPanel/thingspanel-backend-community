@@ -26,6 +26,8 @@ type NativeModbusProjection struct {
 	Port               int                    `json:"port"`
 	UnitID             int                    `json:"unitId"`
 	DeviceID           string                 `json:"deviceId"`
+	MarketTemplateID   string                 `json:"marketTemplateId,omitempty"`
+	MarketModelID      string                 `json:"marketModelId,omitempty"`
 	TemplateID         string                 `json:"templateId"`
 	Name               string                 `json:"name"`
 	DeviceNumber       string                 `json:"deviceNumber"`
@@ -180,7 +182,13 @@ func ProjectNativeModbus(ctx context.Context, db *gorm.DB, tenant string, in Nat
 		} else if e == nil && prior.TenantID != source {
 			return ErrNativeRegistrationConflict
 		}
-		dc := model.DeviceConfig{AdditionalInfo: stringPtrModbus(`{"native_modbus_projection":true}`), OtherConfig: &other, ID: in.TemplateID, Name: in.Name, DeviceType: kind, ProtocolType: &protocol, ProtocolConfig: &configString, TenantID: source, CreatedAt: now, UpdatedAt: now}
+		marker := map[string]interface{}{"native_modbus_projection": true}
+		if valid(in.MarketTemplateID) && valid(in.MarketModelID) {
+			marker["market_template_id"] = in.MarketTemplateID
+			marker["market_model_id"] = in.MarketModelID
+		}
+		markerJSON, _ := json.Marshal(marker)
+		dc := model.DeviceConfig{AdditionalInfo: stringPtrModbus(string(markerJSON)), OtherConfig: &other, ID: in.TemplateID, Name: in.Name, DeviceType: kind, ProtocolType: &protocol, ProtocolConfig: &configString, TenantID: source, CreatedAt: now, UpdatedAt: now}
 		if e := tx.Save(&dc).Error; e != nil {
 			return e
 		}

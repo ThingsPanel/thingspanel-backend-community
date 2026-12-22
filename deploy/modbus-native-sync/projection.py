@@ -11,13 +11,13 @@ confirmed={}
 while True:
  try:
   with psycopg.connect(ENV['MODBUS_METADATA_DATABASE_URL'],autocommit=True) as db:
-   devices=db.execute("""SELECT d.id::text,d.tenant_id::text,d.name,d.device_number,d.device_kind,t.id::text,t.configuration,b.device_parameters,gm.gateway_device_id::text,gm.subdevice_address,(d.deleted_at IS NULL AND d.administrative_state='enabled' AND t.deleted_at IS NULL AND t.administrative_state='enabled')
+   devices=db.execute("""SELECT d.id::text,d.tenant_id::text,d.name,d.device_number,d.device_kind,t.id::text,t.tags,t.configuration,b.device_parameters,gm.gateway_device_id::text,gm.subdevice_address,(d.deleted_at IS NULL AND d.administrative_state='enabled' AND t.deleted_at IS NULL AND t.administrative_state='enabled')
     FROM devices d JOIN device_access_bindings b ON b.device_id=d.id AND b.tenant_id=d.tenant_id
     JOIN device_access_templates t ON t.id=b.template_id AND t.tenant_id=b.tenant_id
     LEFT JOIN gateway_memberships gm ON gm.child_device_id=d.id AND gm.tenant_id=d.tenant_id
     WHERE t.configuration->'access'->>'providerId'=ANY(%s)
     ORDER BY CASE WHEN d.device_kind='gateway' THEN 0 ELSE 1 END""",(PROVIDERS,)).fetchall()
-   for did,tenant,name,number,kind,tid,cfg,params,gid,subaddr,enabled in devices:
+   for did,tenant,name,number,kind,tid,tags,cfg,params,gid,subaddr,enabled in devices:
     try:
      headers={'Authorization':'Bearer '+ENV['TP_AUTOMATION_TOKEN'],'X-Automation-Deployment':ENV.get('TP_DEPLOYMENT_ID','community'),'X-Automation-Tenant':tenant}
      if not enabled:
@@ -30,6 +30,12 @@ while True:
       print(json.dumps({'deviceId':did,'projection':'disabled'}),flush=True)
       continue
      body=dict(deviceId=did,templateId=tid,name=name,deviceNumber=number,deviceKind=kind,gatewayId=gid or '',subdeviceAddress=subaddr or '',registrationPacket=params.get('reg_pkg',''),parameters=cfg['access']['parameters'],onlinePolicy=cfg['access'].get('onlinePolicy'),host=params.get('host',''),port=params.get('port',0),unitId=params.get('unitId',0))
+     for tag in tags or []:
+      if isinstance(tag,str) and tag.startswith('market:'):
+       try:body['marketTemplateId']=str(uuid.UUID(tag[7:]))
+       except ValueError:continue
+       body['marketModelId']=(cfg.get('model') or {}).get('modelId','')
+       break
      fingerprint=json.dumps(body,sort_keys=True)
      if confirmed.get(did)==fingerprint: continue
      headers={'Authorization':'Bearer '+ENV['TP_AUTOMATION_TOKEN'],'X-Automation-Deployment':ENV.get('TP_DEPLOYMENT_ID','community'),'X-Automation-Tenant':tenant}
