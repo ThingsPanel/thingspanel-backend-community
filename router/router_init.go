@@ -168,7 +168,6 @@ func RouterInit() *gin.Engine {
 			v1.GET("device/online/status/ws/batch", controllers.TelemetryDataApi.ServeDeviceOnlineStatusWS)
 			// 设备遥测keys（ws）
 			v1.GET("telemetry/datas/current/keys/ws", controllers.TelemetryDataApi.ServeCurrentDataByKey)
-			v1.GET("ota/download/files/upgradePackage/:path/:file", controllers.OTAApi.DownloadOTAUpgradePackage)
 			// 获取系统时间
 			v1.GET("systime", controllers.SystemApi.HandleSystime)
 			// 查询系统功能设置
@@ -228,7 +227,6 @@ func RouterInit() *gin.Engine {
 
 			apps.Model.Dict.InitDict(v1) // 字典模块
 
-			apps.Model.OTA.InitOTA(v1) // OTA模块
 
 			apps.Model.UpLoad.Init(v1) // 文件上传
 

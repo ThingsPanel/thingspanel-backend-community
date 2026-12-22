@@ -47,9 +47,6 @@ var (
 	NotificationServicesConfig *notificationServicesConfig
 	OneTimeTask                *oneTimeTask
 	OperationLog               *operationLog
-	OtaUpgradePackage          *otaUpgradePackage
-	OtaUpgradeTask             *otaUpgradeTask
-	OtaUpgradeTaskDetail       *otaUpgradeTaskDetail
 	PeriodicTask               *periodicTask
 	Product                    *product
 	RGroupDevice               *rGroupDevice
@@ -118,9 +115,6 @@ func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	NotificationServicesConfig = &Q.NotificationServicesConfig
 	OneTimeTask = &Q.OneTimeTask
 	OperationLog = &Q.OperationLog
-	OtaUpgradePackage = &Q.OtaUpgradePackage
-	OtaUpgradeTask = &Q.OtaUpgradeTask
-	OtaUpgradeTaskDetail = &Q.OtaUpgradeTaskDetail
 	PeriodicTask = &Q.PeriodicTask
 	Product = &Q.Product
 	RGroupDevice = &Q.RGroupDevice
@@ -190,9 +184,6 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		NotificationServicesConfig: newNotificationServicesConfig(db, opts...),
 		OneTimeTask:                newOneTimeTask(db, opts...),
 		OperationLog:               newOperationLog(db, opts...),
-		OtaUpgradePackage:          newOtaUpgradePackage(db, opts...),
-		OtaUpgradeTask:             newOtaUpgradeTask(db, opts...),
-		OtaUpgradeTaskDetail:       newOtaUpgradeTaskDetail(db, opts...),
 		PeriodicTask:               newPeriodicTask(db, opts...),
 		Product:                    newProduct(db, opts...),
 		RGroupDevice:               newRGroupDevice(db, opts...),
@@ -263,9 +254,6 @@ type Query struct {
 	NotificationServicesConfig notificationServicesConfig
 	OneTimeTask                oneTimeTask
 	OperationLog               operationLog
-	OtaUpgradePackage          otaUpgradePackage
-	OtaUpgradeTask             otaUpgradeTask
-	OtaUpgradeTaskDetail       otaUpgradeTaskDetail
 	PeriodicTask               periodicTask
 	Product                    product
 	RGroupDevice               rGroupDevice
@@ -337,9 +325,6 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		NotificationServicesConfig: q.NotificationServicesConfig.clone(db),
 		OneTimeTask:                q.OneTimeTask.clone(db),
 		OperationLog:               q.OperationLog.clone(db),
-		OtaUpgradePackage:          q.OtaUpgradePackage.clone(db),
-		OtaUpgradeTask:             q.OtaUpgradeTask.clone(db),
-		OtaUpgradeTaskDetail:       q.OtaUpgradeTaskDetail.clone(db),
 		PeriodicTask:               q.PeriodicTask.clone(db),
 		Product:                    q.Product.clone(db),
 		RGroupDevice:               q.RGroupDevice.clone(db),
@@ -418,9 +403,6 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		NotificationServicesConfig: q.NotificationServicesConfig.replaceDB(db),
 		OneTimeTask:                q.OneTimeTask.replaceDB(db),
 		OperationLog:               q.OperationLog.replaceDB(db),
-		OtaUpgradePackage:          q.OtaUpgradePackage.replaceDB(db),
-		OtaUpgradeTask:             q.OtaUpgradeTask.replaceDB(db),
-		OtaUpgradeTaskDetail:       q.OtaUpgradeTaskDetail.replaceDB(db),
 		PeriodicTask:               q.PeriodicTask.replaceDB(db),
 		Product:                    q.Product.replaceDB(db),
 		RGroupDevice:               q.RGroupDevice.replaceDB(db),
@@ -489,9 +471,6 @@ type queryCtx struct {
 	NotificationServicesConfig INotificationServicesConfigDo
 	OneTimeTask                IOneTimeTaskDo
 	OperationLog               IOperationLogDo
-	OtaUpgradePackage          IOtaUpgradePackageDo
-	OtaUpgradeTask             IOtaUpgradeTaskDo
-	OtaUpgradeTaskDetail       IOtaUpgradeTaskDetailDo
 	PeriodicTask               IPeriodicTaskDo
 	Product                    IProductDo
 	RGroupDevice               IRGroupDeviceDo
@@ -560,9 +539,6 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		NotificationServicesConfig: q.NotificationServicesConfig.WithContext(ctx),
 		OneTimeTask:                q.OneTimeTask.WithContext(ctx),
 		OperationLog:               q.OperationLog.WithContext(ctx),
-		OtaUpgradePackage:          q.OtaUpgradePackage.WithContext(ctx),
-		OtaUpgradeTask:             q.OtaUpgradeTask.WithContext(ctx),
-		OtaUpgradeTaskDetail:       q.OtaUpgradeTaskDetail.WithContext(ctx),
 		PeriodicTask:               q.PeriodicTask.WithContext(ctx),
 		Product:                    q.Product.WithContext(ctx),
 		RGroupDevice:               q.RGroupDevice.WithContext(ctx),

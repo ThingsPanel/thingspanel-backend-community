@@ -10,7 +10,6 @@ type Config struct {
 	Attributes        AttributeConfig `json:"attributes"`
 	Commands          TopicConfig     `json:"commands"`
 	Events            TopicConfig     `json:"events"`
-	OTA               OTATopicConfig  `json:"ota"`
 }
 
 type Telemetry struct {
@@ -43,10 +42,4 @@ type AttributeConfig struct {
 	PublishGetTopic               string `json:"publish_get_topic"`
 	GatewayPublishGetTopic        string `json:"gateway_publish_get_topic"`
 	QoS                           int    `json:"qos"`
-}
-
-type OTATopicConfig struct {
-	PublishTopic   string `json:"publish_topic"`
-	SubscribeTopic string `json:"subscribe_topic"`
-	QoS            int    `json:"qos"`
 }

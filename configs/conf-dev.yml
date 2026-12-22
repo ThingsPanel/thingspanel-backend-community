@@ -131,13 +131,6 @@ mqtt:
     gateway_publish_topic: gateway/event/response/%s/%s
 
     qos: 1
-  ota:
-    # ota升级包消息推送：ota/devices/infrom/{device_number}
-    publish_topic: ota/devices/infrom/
-    subscribe_topic: ota/devices/progress
-    qos: 1
-
-
 
 mqtts:
   broker: 127.0.0.1:8883
@@ -150,10 +143,6 @@ mqtts:
 automation_task_confg:
   once_task_limit: 100
   periodic_task_limit: 100
-
-ota:
- # 推送设备端的ota升级包下载地址
-  download_address: http://demo.thingspanel.cn
 
 classified-protect:
   # 连续登录失败次数则锁定，-1表示不受限制，可以一直尝试登录

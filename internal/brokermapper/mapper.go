@@ -34,6 +34,13 @@ func Standard() *Snapshot { return &Snapshot{Version: "standard-v1", rules: []Ru
 // Compile freezes deterministic ordering and rejects expressions that the finite
 // mapper cannot represent. No regexp supplied by a device is ever evaluated.
 func Compile(rules []Rule) (*Snapshot, error) {
+	return compileRules(rules, false)
+}
+
+// Keep persisted rule bytes in the snapshot version. Retired targets never route.
+const retiredFirmwareTarget = "ota/devices/inform/{device_number}"
+
+func compileRules(rules []Rule, stored bool) (*Snapshot, error) {
 	copyRules := append([]Rule(nil), rules...)
 	sort.Slice(copyRules, func(i, j int) bool {
 		if copyRules[i].Priority == copyRules[j].Priority {
@@ -62,7 +69,7 @@ func Compile(rules []Rule) (*Snapshot, error) {
 		if r.Direction == "up" && !approvedUplink(r.TargetTopic) {
 			return nil, errors.New("mapping target is not an approved uplink family")
 		}
-		if r.Direction == "down" && !approvedDownlink(r.TargetTopic) {
+		if r.Direction == "down" && !approvedDownlink(r.TargetTopic) && !(stored && r.TargetTopic == retiredFirmwareTarget) {
 			return nil, errors.New("mapping target is not an approved downlink family")
 		}
 	}
@@ -109,7 +116,7 @@ func approvedDownlink(t string) bool {
 			}
 		}
 	}
-	return t == "ota/devices/inform/{device_number}"
+	return false
 }
 func match(pattern, actual, device string) (map[string]string, bool) {
 	return matchForDevice(pattern, actual, device, "")
@@ -254,7 +261,7 @@ func (s *Snapshot) DownForDevice(canonical, deviceID, deviceNumber string, paylo
 	canonicalMatched := false
 	for i := range s.rules {
 		r := &s.rules[i]
-		if r.Direction != "down" {
+		if r.Direction != "down" || r.TargetTopic == retiredFirmwareTarget {
 			continue
 		}
 		vars, ok := matchForDevice(r.TargetTopic, canonical, deviceNumber, deviceID)
@@ -297,7 +304,7 @@ func (s *Snapshot) DownForDevice(canonical, deviceID, deviceNumber string, paylo
 		return "", nil, bc.ErrInvalidTopic
 	}
 	// Verify that the canonical downlink actually addresses this device.
-	patterns := []string{"devices/telemetry/control/{device_number}", "devices/attributes/get/{device_number}", "devices/attributes/set/{device_number}/+", "devices/command/{device_number}/+", "devices/attributes/response/{device_number}/+", "devices/event/response/{device_number}/+", "gateway/telemetry/control/{device_number}", "gateway/attributes/get/{device_number}", "gateway/attributes/set/{device_number}/+", "gateway/command/{device_number}/+", "gateway/attributes/response/{device_number}/+", "gateway/event/response/{device_number}/+", "ota/devices/inform/{device_number}"}
+	patterns := []string{"devices/telemetry/control/{device_number}", "devices/attributes/get/{device_number}", "devices/attributes/set/{device_number}/+", "devices/command/{device_number}/+", "devices/attributes/response/{device_number}/+", "devices/event/response/{device_number}/+", "gateway/telemetry/control/{device_number}", "gateway/attributes/get/{device_number}", "gateway/attributes/set/{device_number}/+", "gateway/command/{device_number}/+", "gateway/attributes/response/{device_number}/+", "gateway/event/response/{device_number}/+"}
 	for _, p := range patterns {
 		if _, ok := match(p, canonical, deviceNumber); ok {
 			return canonical, payload, nil

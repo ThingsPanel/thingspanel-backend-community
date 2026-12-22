@@ -67,7 +67,6 @@
 | `devices/event/{message_id}` | 上报事件 | 见 4.1.3 |
 | `devices/command/response/{message_id}` | 上报命令响应 | 见 5.1 |
 | `devices/attributes/set/response/{message_id}` | 上报属性设置响应 | 见 5.1 |
-| `ota/devices/progress` | 上报OTA升级进度 | 见 4.1.4 |
 
 #### 4.1.1 遥测上报报文
 
@@ -100,35 +99,6 @@
 }
 ```
 
-#### 4.1.4 OTA升级进度上报
-
-**成功进度**:
-```json
-{
-  "step": "100",
-  "desc": "升级进度100%",
-  "module": "MCU"
-}
-```
-
-**失败示例**:
-```json
-{
-  "step": "-1",
-  "desc": "OTA升级失败,请求不到升级包信息。",
-  "module": "MCU"
-}
-```
-
-**步骤说明**:
-- `1~100`: 升级进度百分比
-- `-1`: 升级失败
-- `-2`: 下载失败
-- `-3`: 校验失败
-- `-4`: 烧写失败
-
----
-
 ### 4.2 设备订阅主题
 
 > 注意: `+` 表示 message_id 通配符
@@ -141,7 +111,6 @@
 | `devices/command/{device_number}/+` | 接收平台下发的命令 | 见 4.2.4 |
 | `devices/attributes/response/{device_number}/+` | 接收平台对属性上报的响应 | 见 5.1 |
 | `devices/event/response/{device_number}/+` | 接收平台对事件上报的响应 | 见 5.1 |
-| `ota/devices/inform/{device_number}` | 接收OTA升级任务 | 见 4.2.5 |
 
 #### 4.2.1 接收控制指令
 
@@ -190,44 +159,6 @@
   }
 }
 ```
-
-#### 4.2.5 接收OTA升级任务
-
-**参数说明**:
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| id | Long | 消息ID号,在当前设备中唯一 |
-| code | String | 状态码 |
-| version | String | 升级包版本信息 |
-| size | Long | 升级包文件大小(字节) |
-| url | String | 升级包OSS存储地址 |
-| sign | String | 升级包文件签名 |
-| signMethod | String | 签名方法: SHA256 或 MD5 |
-| module | String | 升级包所属模块名 |
-| extData | Object | 升级批次标签和自定义信息 |
-
-**示例报文**:
-```json
-{
-  "id": "123",
-  "code": 200,
-  "params": {
-    "version": "1.1",
-    "size": 432945,
-    "url": "http://dev.thingspane.cn/files/ota/s121jg3245gg.zip",
-    "signMethod": "Md5",
-    "sign": "a243fgh4b9v",
-    "module": "MCU",
-    "extData": {
-      "key1": "value1",
-      "key2": "value2"
-    }
-  }
-}
-```
-
----
 
 ## 5. 响应规范
 

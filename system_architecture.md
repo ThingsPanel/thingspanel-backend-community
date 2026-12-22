@@ -41,7 +41,6 @@ graph TB
         DataVisualization[数据可视化]
         Alarm[告警管理]
         SceneAutomation[场景联动]
-        OTA[OTA升级]
         ServicePlugin[服务插件]
     end
     

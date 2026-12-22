@@ -379,6 +379,14 @@ func TestServicePublishRequiresTenantScopedTargetsAndCompilesOnlyThoseDevices(t 
 	})
 }
 
+func TestCommunityServiceCannotPublishFirmware(t *testing.T) {
+	for _, topic := range []string{"ota/devices/inform/+", "ota/devices/inform/device-1"} {
+		if _, ok := servicePublishNumberIndex(topic); ok {
+			t.Fatalf("unexpected community service topic: %s", topic)
+		}
+	}
+}
+
 // The authenticated grant response ceiling is MaxGrantResponseBytes (1 MiB),
 // sized to carry the bounded 256-target scope and to match the driver decoder.
 // The former 64 KiB rejection boundary is obsolete, so this test now pins the
@@ -389,7 +397,7 @@ func TestServiceGrantResponseSizeBoundaryAllows64KiBTo1MiBAndRejectsOver1MiB(t *
 	publishFamilies := []string{
 		"devices/command/+/+", "gateway/command/+/+", "devices/telemetry/control/+", "gateway/telemetry/control/+",
 		"devices/attributes/get/+", "gateway/attributes/get/+", "devices/attributes/set/+/+", "gateway/attributes/set/+/+",
-		"devices/attributes/response/+/+", "gateway/attributes/response/+/+", "devices/event/response/+/+", "gateway/event/response/+/+", "ota/devices/inform/+",
+		"devices/attributes/response/+/+", "gateway/attributes/response/+/+", "devices/event/response/+/+", "gateway/event/response/+/+",
 	}
 	fixture := func(numberSuffix string) (ServiceCredential, *fakeRepository) {
 		s := serviceFixture()

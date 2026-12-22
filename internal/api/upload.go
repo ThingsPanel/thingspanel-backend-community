@@ -23,7 +23,6 @@ type UpLoadApi struct{}
 // 定义文件上传配置
 const (
 	BaseUploadDir = "./files/"
-	OtaPath       = "./api/v1/ota/download/files/"
 	MaxFileSize   = 500 << 20 // 200MB
 )
 
@@ -78,7 +77,7 @@ func (*UpLoadApi) UpFile(c *gin.Context) {
 	}
 
 	// 保存文件
-	filePath, err := saveFile(c, file, uploadDir, fileName, fileType)
+	filePath, err := saveFile(c, file, uploadDir, fileName)
 	if err != nil {
 		c.Error(errcode.WithVars(errcode.CodeFileSaveError, map[string]interface{}{
 			"error":      err.Error(),
@@ -149,16 +148,11 @@ func generateFilePath(fileType, filename string) (string, string, error) {
 }
 
 // saveFile 保存文件并返回路径
-func saveFile(c *gin.Context, file *multipart.FileHeader, uploadDir, fileName, fileType string) (string, error) {
+func saveFile(c *gin.Context, file *multipart.FileHeader, uploadDir, fileName string) (string, error) {
 	fullPath := filepath.Join(uploadDir, fileName)
 
 	if err := c.SaveUploadedFile(file, fullPath); err != nil {
 		return "", fmt.Errorf("保存文件失败: %v", err)
-	}
-
-	// 特殊处理升级包路径
-	if fileType == "upgradePackage" {
-		return "./" + filepath.Join(OtaPath, fileType, time.Now().Format("2006-01-02"), fileName), nil
 	}
 
 	return "./" + fullPath, nil
