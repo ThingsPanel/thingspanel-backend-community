@@ -1,7 +1,9 @@
 package service
 
 import (
+	"errors"
 	"project/internal/dal"
+	"project/internal/functiondisplay"
 	model "project/internal/model"
 	"project/pkg/errcode"
 	"project/pkg/global"
@@ -9,42 +11,41 @@ import (
 
 type SysFunction struct{}
 
-func (*SysFunction) GetSysFuncion(lang string) ([]*model.SysFunction, error) {
-	data, err := dal.GetAllSysFunction()
-	// 多语言处理
-	for _, v := range data {
-		description := global.ResponseHandler.ErrManager.GetMessageStr(*v.Description, lang)
-		v.Description = &description
-	}
-	return data, err
+type FunctionOption struct {
+	*model.SysFunction
+	Display *functiondisplay.Display `json:"display,omitempty"`
 }
 
-func (*SysFunction) UpdateSysFuncion(function_id string) error {
-	old, err := dal.GetSysFunctionById(function_id)
+func (*SysFunction) GetSysFuncion(lang string, withDisplay bool) ([]FunctionOption, error) {
+	data, err := dal.GetAllSysFunction()
 	if err != nil {
-		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
+		return nil, err
 	}
-	if old.ID == "" {
-		return errcode.WithData(errcode.CodeSystemError, map[string]interface{}{
-			"msg": "id is nil",
-		})
+	var displays map[string]*functiondisplay.Display
+	if withDisplay {
+		displays, err = functiondisplay.Load(global.DB)
+		if err != nil {
+			return nil, err
+		}
 	}
-
-	var upTarget string
-
-	if old.EnableFlag == "enable" {
-		upTarget = "disable"
-	} else {
-		upTarget = "enable"
+	out := make([]FunctionOption, 0, len(data))
+	for _, v := range data {
+		if v.Description != nil {
+			description := global.ResponseHandler.ErrManager.GetMessageStr(*v.Description, lang)
+			v.Description = &description
+		}
+		out = append(out, FunctionOption{v, displays[v.Name]})
 	}
+	return out, nil
+}
 
-	err = dal.UpdateSysFunction(function_id, upTarget)
+func (*SysFunction) UpdateSysFuncion(id string) error {
+	err := functiondisplay.Toggle(global.DB, id)
+	if errors.Is(err, functiondisplay.ErrReadOnly) {
+		return errcode.WithData(errcode.CodeParamError, map[string]interface{}{"msg": "function is read-only"})
+	}
 	if err != nil {
-		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
+		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{"msg": "failed to update function"})
 	}
-	return err
+	return nil
 }

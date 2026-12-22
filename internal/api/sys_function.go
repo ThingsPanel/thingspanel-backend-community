@@ -14,7 +14,7 @@ type SysFunctionApi struct{}
 // /api/v1/sys_function GET
 func (*SysFunctionApi) HandleSysFcuntion(c *gin.Context) {
 	lang := c.GetHeader("Accept-Language")
-	date, err := service.GroupApp.SysFunction.GetSysFuncion(lang)
+	date, err := service.GroupApp.SysFunction.GetSysFuncion(lang, c.Query("display") == "authentication")
 	if err != nil {
 		c.Error(err)
 		return

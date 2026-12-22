@@ -9,6 +9,7 @@
 
 | 路径 | 分支 | 任务 | 负责人 | 状态 / 处置 |
 |---|---|---|---|---|
+| tp-settings-api-1222 | codex/dynamic-auth-settings | 登录与认证动态配置 | Codex | 上线验收后归档 |
 | `.claude/worktrees/wp-T7-nr014` | `wp/T7-nr014-main` | 受管安装和通知策略 | Codex | 2026-12-21，删除需确认 |
 | `.claude/worktrees/wp-T7-nr-notify` | `wp/T7-nr-notify` | Node-RED 复用自动化通知通道 | Codex | 2026-12-21 登记，删除需确认 |
 | `.claude/worktrees/phase1-progress-handoff` | `wp/phase1-progress-handoff` | PHASE1 产品进度交接文档 | Codex | 2026-11-05 登记；待审查，删除需用户确认，2026-11-12 后再评估 |
