@@ -49,5 +49,5 @@ jobs:
           remote=root@47.92.253.145
           dst=/opt/tp-community-actions/incoming
           ssh "${args[@]}" "$remote" "test -f /opt/tp-community-actions/backend-releases/$REV/result.json && test -s $dst/encore-$REV.tar.gz"
-          scp -q "${args[@]}" deploy/community-test/{deploy_encore,deploy_backend,broker_upgrade,notification_cutover,notification_identity,deployment_guard}.py "$remote:$dst/"
+          scp -q "${args[@]}" deploy/community-test/notification_addons.{py,json} deploy/community-test/{deploy_encore,deploy_backend,broker_upgrade,notification_cutover,notification_identity,deployment_guard}.py "$remote:$dst/"
           ssh "${args[@]}" "$remote" "python3 $dst/deploy_encore.py $REV --with-backend"

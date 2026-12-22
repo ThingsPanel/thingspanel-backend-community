@@ -16,6 +16,7 @@ from encore_migrations import source_migrations, pending_migrations
 from deployment_guard import restore_services_on_failure
 from encore_artifacts import validate_prebuilt_image, artifact_sha256, prepare_import_capacity
 from notification_identity import prepare_notification_identity, retire_notification_renewal
+from notification_addons import prepare_addons, configure_core
 from notification_cutover import NotificationCutover
 
 ROOT = pathlib.Path('/opt/tp-community-actions')
@@ -233,11 +234,13 @@ platform = relational['postgres']['platform']['database']
 cutover = NotificationCutover(RUNTIME, release, manifest, config['services'], runtime['sql_servers'][0],
                               platform, coordinated)
 normal_rollout = cutover.phase == 'completed'
+addons = prepare_addons(RUNTIME, run)
 with restore_services_on_failure(compose, services, run,
                                  allow_restore=lambda: normal_rollout or cutover.phase == 'initial'):
     cutover.upgrade(run, stop_native, migrate, deploy_backend)
     config = json.loads(compose.read_text())
     cutover.configure_email(config['services'])
+    configure_core(config['services']['notification-core'], RUNTIME / 'notify-kit', addons)
     for name in services:
         config['services'][name]['image'] = image
     temp = compose.with_name('compose.encore.next.private.json')

@@ -162,3 +162,7 @@
 ## 2026-12-21 · Node-RED 社区主分支整合
 
 后端、前端分别使用各自的 .claude/worktrees/wp-T7-nr-main，分支 wp/T7-nr-main。Codex 负责，合并后保留，清理前确认。
+
+## 2026-12-22 · 社区通知部署
+
+Codex 在 /tmp/tp-fix1222/backend 使用 codex/notify-runtime-1222，负责通知插件服务部署与复测。

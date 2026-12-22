@@ -1,0 +1,165 @@
+{
+  "services": {
+    "notification-manager": {
+      "image": "registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go:v1.4.8",
+      "container_name": "tp-c-notification-manager",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "if [ ! -x /usr/local/bin/notification-gateway ]; then\n  rm -f /runtime/gateway\n  echo 'Generic notification runtime unavailable in this backend image; legacy plugins continue.'\n  exec sleep infinity\nfi\ncp /usr/local/bin/notification-gateway /runtime/gateway.next\nchmod 755 /runtime/gateway.next\nmv /runtime/gateway.next /runtime/gateway\nexec /usr/local/bin/notification-gateway manager\n"
+      ],
+      "restart": "unless-stopped",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "networks": {
+        "private": {
+          "ipv4_address": "172.29.253.2"
+        }
+      },
+      "environment": {
+        "TP_GATEWAY_STATE": "/state",
+        "TP_INSTALL_SOCKET_DIR": "/ipc",
+        "TP_CATALOG_URL": "https://r.thingspanel.cn/downloads/notification/catalog/",
+        "TP_CATALOG_PUBLIC_KEY": "/etc/thingspanel/catalog-root.pub",
+        "TP_GATEWAY_CONTAINER": "tp-c-notification-gateway",
+        "TP_MANAGER_CONTAINER": "tp-c-notification-manager",
+        "TP_PLUGIN_IMAGE": "alpine:3.21"
+      },
+      "volumes": [
+        "/var/run/docker.sock:/var/run/docker.sock",
+        "notification_generic_state:/state",
+        "notification_generic_runtime:/runtime",
+        "./ipc:/ipc"
+      ]
+    },
+    "notification-gateway": {
+      "image": "alpine:3.21",
+      "container_name": "tp-c-notification-gateway",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "while [ ! -x /runtime/gateway ]; do sleep 5; done\nexec /runtime/gateway serve\n"
+      ],
+      "restart": "unless-stopped",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "networks": {
+        "private": {
+          "ipv4_address": "172.29.253.3"
+        }
+      },
+      "environment": {
+        "TP_GATEWAY_STATE": "/state"
+      },
+      "volumes": [
+        "notification_generic_state:/state:ro",
+        "notification_generic_runtime:/runtime:ro",
+        "./notification-gateway.pem:/run/identity.pem:ro"
+      ],
+      "depends_on": {
+        "notification-manager": {
+          "condition": "service_started"
+        }
+      }
+    },
+    "notification-wecom": {
+      "image": "registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go:v1.4.8",
+      "entrypoint": [
+        "/usr/local/bin/notification-installer",
+        "serve",
+        "/usr/local/share/notification-publisher.pub",
+        "/catalog",
+        "/state"
+      ],
+      "restart": "unless-stopped",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "networks": {
+        "private": {
+          "ipv4_address": "172.29.253.4"
+        }
+      },
+      "volumes": [
+        "./notification-wecom.pem:/run/identity.pem:ro",
+        "notification_wecom_installer:/state",
+        "./wecom-publisher.pub:/usr/local/share/notification-publisher.pub:ro",
+        "./ipc:/ipc"
+      ],
+      "environment": {
+        "TP_INSTALL_PLUGIN": "wecom",
+        "TP_INSTALL_SOCKET_DIR": "/ipc"
+      },
+      "container_name": "tp-c-notification-wecom"
+    },
+    "notification-aliyunvoice": {
+      "image": "registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go:v1.4.8",
+      "entrypoint": [
+        "/usr/local/bin/notification-installer",
+        "serve",
+        "/usr/local/share/notification-publisher.pub",
+        "/catalog",
+        "/state"
+      ],
+      "restart": "unless-stopped",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "networks": {
+        "private": {
+          "ipv4_address": "172.29.253.5"
+        }
+      },
+      "volumes": [
+        "./notification-aliyunvoice.pem:/run/identity.pem:ro",
+        "notification_voice_installer:/state",
+        "./aliyunvoice-publisher.pub:/usr/local/share/notification-publisher.pub:ro",
+        "./ipc:/ipc"
+      ],
+      "environment": {
+        "TP_INSTALL_PLUGIN": "aliyunvoice",
+        "TP_INSTALL_SOCKET_DIR": "/ipc"
+      },
+      "container_name": "tp-c-notification-aliyunvoice"
+    }
+  },
+  "networks": {
+    "private": {
+      "ipam": {
+        "config": [
+          {
+            "subnet": "172.29.253.0/28"
+          }
+        ]
+      }
+    }
+  },
+  "volumes": {
+    "notification_generic_state": {},
+    "notification_generic_runtime": {},
+    "notification_wecom_installer": {},
+    "notification_voice_installer": {}
+  }
+}
