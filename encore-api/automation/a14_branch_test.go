@@ -27,8 +27,8 @@ func (e *testEnv) branchDefinition() domain.Definition {
 			Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
 			Operator: domain.OpGt, Value: "50",
 		}}},
-		Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "1"}},
-		Else: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "0"}},
+		Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "1"}},
+		Else: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "0"}},
 	}}
 	return def
 }
@@ -63,8 +63,8 @@ func TestAnUndeterminedBranchDoesNotFallIntoElse(t *testing.T) {
 			Source: "device", DeviceID: e.dev2, Signal: domain.SignalTelemetry,
 			Key: "temperature", Operator: domain.OpGt, Value: "50",
 		}}},
-		Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "1"}},
-		Else: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "0"}},
+		Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "1"}},
+		Else: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "0"}},
 	}}
 	rule := e.createRule(def)
 
@@ -91,7 +91,7 @@ func TestGuardBlocksTheActionWhenItsConditionIsNotTrue(t *testing.T) {
 	e := newEnv(t)
 	def := e.baseDefinition()
 	def.Steps = []domain.Step{{
-		Kind: domain.StepAction, Action: "telemetry", Identifier: "arm", Value: "1",
+		Kind: domain.StepAction, Action: "attribute", Identifier: "arm", Value: "1",
 		ContinueOnFailure: true,
 		Guard: &domain.Group{Conditions: []domain.Condition{{
 			// The window contact must be closed (value 1) before arming.
@@ -129,7 +129,7 @@ func TestGuardLetsTheActionThroughWhenSatisfied(t *testing.T) {
 	e := newEnv(t)
 	def := e.baseDefinition()
 	def.Steps = []domain.Step{{
-		Kind: domain.StepAction, Action: "telemetry", Identifier: "arm", Value: "1",
+		Kind: domain.StepAction, Action: "attribute", Identifier: "arm", Value: "1",
 		Guard: &domain.Group{Conditions: []domain.Condition{{
 			Source: "self", Signal: domain.SignalTelemetry, Key: "window_closed",
 			Operator: domain.OpEq, Value: "1",
@@ -157,7 +157,7 @@ func TestGuardLetsTheActionThroughWhenSatisfied(t *testing.T) {
 // Deep nesting is rejected at publish time, not at run time.
 func TestTooDeepNestingIsRejectedAtPublish(t *testing.T) {
 	e := newEnv(t)
-	leaf := []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "x", Value: "1"}}
+	leaf := []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "x", Value: "1"}}
 	branch := func(inner []domain.Step) domain.Step {
 		return domain.Step{
 			Kind: domain.StepBranch,

@@ -36,7 +36,7 @@ func SubmitNativeAutomationCommand(ctx context.Context, req NativeCommand) (stri
 	if _, _, err := expectedDownlinkType(req.Kind); err != nil {
 		return "", err
 	}
-	if req.Kind != "telemetry" && req.Kind != "attribute" && req.Kind != "command" {
+	if req.Kind != "attribute" && req.Kind != "command" {
 		return "", brokercommands.ErrRejected
 	}
 	scope := nativeAutomationScope(req.DeploymentID, req.TenantID, req.Scope)
@@ -76,8 +76,6 @@ func SubmitNativeAutomationCommand(ctx context.Context, req NativeCommand) (stri
 		}
 		op, status, data := "2", "0", string(prepared.Message.Data)
 		switch req.Kind {
-		case "telemetry":
-			return tx.Create(&model.TelemetrySetLog{ID: row.ID, DeviceID: row.DeviceID, OperationType: &op, Datum: &data, Status: &status, CreatedAt: row.CreatedAt}).Error
 		case "attribute":
 			return tx.Create(&model.AttributeSetLog{ID: row.ID, DeviceID: row.DeviceID, OperationType: &op, MessageID: &row.ID, Datum: &data, Status: &status, CreatedAt: row.CreatedAt}).Error
 		default:
@@ -91,6 +89,9 @@ func SubmitNativeAutomationCommand(ctx context.Context, req NativeCommand) (stri
 func ValidateNativeAutomationCommand(ctx context.Context, tx *gorm.DB, row brokercommands.Row) error {
 	if !automationbridge.NativeEnabled() {
 		return brokercommands.ErrFenced
+	}
+	if row.Intent != nativeAutomationPrefix+"attribute" && row.Intent != nativeAutomationPrefix+"command" {
+		return brokercommands.ErrRejected
 	}
 	var prepared brokercommands.PreparedCommand
 	if json.Unmarshal(row.Payload, &prepared) != nil {

@@ -150,7 +150,7 @@ func (h *HTTPCommandOwner) Dispatch(ctx context.Context, req CommandRequest) (Co
 	body := map[string]any{"device_id": req.DeviceID, "value": req.Value}
 	switch req.Kind {
 	case CommandTelemetry:
-		path = "/api/v1/telemetry/datas/pub"
+		return CommandResult{State: "failed", Message: "遥测只读"}, nil
 	case CommandAttribute:
 		path = "/api/v1/attribute/datas/pub"
 	case CommandCommand:

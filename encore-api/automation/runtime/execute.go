@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,8 +164,8 @@ func (r *Runtime) resolveTargets(ctx context.Context, rule *store.Rule, triggerD
 		return out, nil
 	}
 
-	if len(spec.DeviceIDs) > 0 {
-		found, err := r.dir.ByIDs(ctx, rule.TenantID, spec.DeviceIDs)
+	for ids := range slices.Chunk(spec.DeviceIDs, targetBatchSize(spec)) {
+		found, err := r.dir.ByIDs(ctx, rule.TenantID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +173,7 @@ func (r *Runtime) resolveTargets(ctx context.Context, rule *store.Rule, triggerD
 		for _, d := range found {
 			byID[d.ID] = d
 		}
-		for _, id := range spec.DeviceIDs {
+		for _, id := range ids {
 			if d, ok := byID[id]; ok {
 				add(d, "selected", "", "")
 			} else {
@@ -186,8 +187,8 @@ func (r *Runtime) resolveTargets(ctx context.Context, rule *store.Rule, triggerD
 			}
 		}
 	}
-	if len(spec.DeviceConfigIDs) > 0 {
-		found, err := r.dir.ByDeviceConfig(ctx, rule.TenantID, spec.DeviceConfigIDs)
+	for ids := range slices.Chunk(spec.DeviceConfigIDs, 1000) {
+		found, err := r.dir.ByDeviceConfig(ctx, rule.TenantID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -264,21 +265,15 @@ func (r *Runtime) resolveTargets(ctx context.Context, rule *store.Rule, triggerD
 		out = filtered
 	}
 
-	// Budget cap.
-	if spec.MaxTargets > 0 {
-		selected := 0
-		for i := range out {
-			if out[i].Status == "selected" {
-				selected++
-				if selected > spec.MaxTargets {
-					out[i].Status = "excluded"
-					out[i].ReasonCode = "target_budget_exceeded"
-					out[i].Reason = fmt.Sprintf("超过单次目标上限 %d", spec.MaxTargets)
-				}
-			}
-		}
-	}
 	return out, nil
+}
+
+// Older stored definitions may not have an explicit batch size.
+func targetBatchSize(spec domain.TargetSpec) int {
+	if spec.MaxTargets <= 0 || spec.MaxTargets > 1000 {
+		return 200
+	}
+	return spec.MaxTargets
 }
 
 // targetProblem explains why a frozen target can no longer be acted on.
@@ -729,6 +724,9 @@ func (r *Runtime) performStep(ctx context.Context, run *store.Run, rule *store.R
 }
 
 func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store.Rule, stepID string, step domain.Step, pc int) (stepOutcome, error) {
+	if step.Action != "attribute" && step.Action != "command" {
+		return stepFailed, r.store.UpdateStepStatus(ctx, stepID, "failed", `{"reason":"unsupported_action","message":"仅允许写属性或下发命令，遥测只读"}`)
+	}
 	targets, err := r.store.ListTargets(ctx, run.ID)
 	if err != nil {
 		return stepFailed, err
@@ -790,17 +788,6 @@ func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store
 	// Ownership and capability are re-checked at execution time, not only when
 	// the targets were frozen: a device may have been deleted, moved to another
 	// tenant, or lost the capability while the run waited in a queue.
-	unavailable := r.recheckTargets(ctx, run, rule, deviceIDs)
-	if len(unavailable) == len(deviceIDs) {
-		detail, _ := json.Marshal(map[string]any{
-			"reason": "all_targets_unavailable", "targets": len(deviceIDs),
-		})
-		if err := r.store.UpdateStepStatus(ctx, stepID, "failed", string(detail)); err != nil {
-			return stepFailed, err
-		}
-		return stepFailed, nil
-	}
-
 	anyFail, anyUnknown, anySuperseded := false, false, false
 	// Targets already excluded when the snapshot was frozen (a device that no
 	// longer exists, a capability the device does not have) are counted so the
@@ -811,50 +798,70 @@ func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store
 			excludedAtAdmission++
 		}
 	}
-	if len(unavailable) > 0 {
-		anyFail = true
-	}
-	for _, deviceID := range deviceIDs {
-		if reason, gone := unavailable[deviceID]; gone {
-			_ = r.store.UpdateTargetStatus(ctx, run.ID, deviceID, "excluded", reason.code, reason.text)
-			continue
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"kind": step.Action, "device_id": deviceID,
-			"identifier": step.Identifier, "value": step.Value,
-		})
-		commandScope := run.ScopeKey
-		if rule.Definition.Mode == domain.ModeParallel {
-			// Parallel admissions coexist: a later run must not fence an earlier
-			// command still waiting in the owner's durable queue. The frozen run
-			// identity also keeps transport retries in the same command scope.
-			commandScope += ":run:" + run.ID
-		}
-		item := &store.OutboxItem{
-			ID: NewID(), TenantID: run.TenantID, RunID: run.ID, StepID: stepID,
-			Kind: "command", ScopeKey: commandScope, Generation: run.Generation,
-			IdempotencyKey: fmt.Sprintf("%s:cmd:%s", r.stepKey(run, pc), deviceID),
-			Payload:        payload,
-		}
-		accepted, state, _, msg, err := r.enqueueAndDispatch(ctx, item)
-		if err != nil {
+	batchSize := targetBatchSize(rule.Definition.Targets)
+	unavailableCount := 0
+	renewAt := r.Now().Add(store.RunLeaseDuration / 2)
+	for batch := range slices.Chunk(deviceIDs, batchSize) {
+		if err := ctx.Err(); err != nil {
 			return stepFailed, err
 		}
-		_ = r.store.UpdateTargetStatus(ctx, run.ID, deviceID, state, "", msg)
-		switch {
-		case accepted:
-			// Nothing to record here: the target row already carries "accepted".
-		case state == "superseded":
-			anySuperseded = true
-		case state == "unknown", state == "in_flight":
-			// in_flight is not a decision: an identical attempt is still being
-			// processed, so the honest step state is "not confirmed yet". The
-			// outbox row stays retryable and will complete the step later.
-			anyUnknown = true
-		default:
-			// failed or cancelled — either way the device did not take it.
+		unavailable := r.recheckTargets(ctx, run, rule, batch)
+		unavailableCount += len(unavailable)
+		if len(unavailable) > 0 {
 			anyFail = true
 		}
+		for _, deviceID := range batch {
+			if now := r.Now(); !now.Before(renewAt) {
+				if err := r.store.RenewRunLease(ctx, run.ID, r.workerID, now); err != nil {
+					return stepFailed, err
+				}
+				renewAt = now.Add(store.RunLeaseDuration / 2)
+			}
+			if reason, gone := unavailable[deviceID]; gone {
+				_ = r.store.UpdateTargetStatus(ctx, run.ID, deviceID, "excluded", reason.code, reason.text)
+				continue
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"kind": step.Action, "device_id": deviceID,
+				"identifier": step.Identifier, "value": step.Value,
+			})
+			commandScope := run.ScopeKey
+			if rule.Definition.Mode == domain.ModeParallel {
+				// Parallel admissions coexist: a later run must not fence an earlier
+				// command still waiting in the owner's durable queue. The frozen run
+				// identity also keeps transport retries in the same command scope.
+				commandScope += ":run:" + run.ID
+			}
+			item := &store.OutboxItem{
+				ID: NewID(), TenantID: run.TenantID, RunID: run.ID, StepID: stepID,
+				Kind: "command", ScopeKey: commandScope, Generation: run.Generation,
+				IdempotencyKey: fmt.Sprintf("%s:cmd:%s", r.stepKey(run, pc), deviceID),
+				Payload:        payload,
+			}
+			accepted, state, _, msg, err := r.enqueueAndDispatch(ctx, item)
+			if err != nil {
+				return stepFailed, err
+			}
+			_ = r.store.UpdateTargetStatus(ctx, run.ID, deviceID, state, "", msg)
+			switch {
+			case accepted:
+				// Nothing to record here: the target row already carries "accepted".
+			case state == "superseded":
+				anySuperseded = true
+			case state == "unknown", state == "in_flight":
+				// in_flight is not a decision: an identical attempt is still being
+				// processed, so the honest step state is "not confirmed yet". The
+				// outbox row stays retryable and will complete the step later.
+				anyUnknown = true
+			default:
+				// failed or cancelled — either way the device did not take it.
+				anyFail = true
+			}
+		}
+	}
+	if unavailableCount == len(deviceIDs) {
+		detail, _ := json.Marshal(map[string]any{"reason": "all_targets_unavailable", "targets": len(deviceIDs)})
+		return stepFailed, r.store.UpdateStepStatus(ctx, stepID, "failed", string(detail))
 	}
 	switch {
 	case anySuperseded:
@@ -878,7 +885,7 @@ func (r *Runtime) performAction(ctx context.Context, run *store.Run, rule *store
 	default:
 		detail, _ := json.Marshal(map[string]any{
 			"reason":           "accepted_by_command_owner",
-			"targets_accepted": len(deviceIDs) - len(unavailable),
+			"targets_accepted": len(deviceIDs) - unavailableCount,
 			"targets_excluded": excludedAtAdmission,
 		})
 		if err := r.store.UpdateStepStatus(ctx, stepID, "accepted", string(detail)); err != nil {

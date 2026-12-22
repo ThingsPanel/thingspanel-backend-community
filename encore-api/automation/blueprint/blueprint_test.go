@@ -304,7 +304,7 @@ func init() {
 					}}}}},
 					Targets: domain.TargetSpec{DeviceIDs: []string{v["device"]}},
 					Steps: []domain.Step{{Kind: domain.StepAction, DeviceRef: "target",
-						Action: "telemetry", Identifier: "x", Value: "1"}},
+						Action: "attribute", Identifier: "x", Value: "1"}},
 				}, nil
 			},
 		}

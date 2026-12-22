@@ -50,7 +50,7 @@ func thresholdRule(deviceID, defaultValue string, forDur time.Duration) domain.D
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{deviceID}},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 }

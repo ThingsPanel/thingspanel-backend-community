@@ -31,7 +31,7 @@ func baseDef() domain.Definition {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{"dev:role-a"}},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 	d.Normalize()
@@ -210,7 +210,7 @@ func TestARequiredSlotBlocksAndAnOptionalOneDoesNot(t *testing.T) {
 func TestDecliningANotifySlotRemovesTheStep(t *testing.T) {
 	def := baseDef()
 	def.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 		{Kind: domain.StepNotify, NotificationPolicyID: SlotValue("oncall"), Value: "高温"},
 	}
 	out := RewriteSlots(def, func(v string) string { return "" })

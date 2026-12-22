@@ -129,7 +129,7 @@ func TestADeviceRemovedBeforeExecutionIsExcludedWithAReason(t *testing.T) {
 	def := e.withTargets(domain.TargetSpec{DeviceIDs: []string{e.dev1, e.dev2}})
 	def.Steps = []domain.Step{
 		{Kind: domain.StepWait, Wait: domain.Duration(time.Minute)},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 	}
 	rule := e.createRule(def)
 
@@ -173,7 +173,7 @@ func TestOneBadTargetInABatchIsVisible(t *testing.T) {
 		ids = append(ids, id)
 	}
 	ids = append(ids, "ghost-batch")
-	rule := e.createRule(e.withTargets(domain.TargetSpec{DeviceIDs: ids, MaxTargets: 50}))
+	rule := e.createRule(e.withTargets(domain.TargetSpec{DeviceIDs: ids, MaxTargets: 7}))
 
 	e.ingest("ev-a12-batch-1", e.dev1, "temperature", 35.0, "")
 	runID := e.runs(rule.ID)[0].ID
@@ -288,4 +288,20 @@ func keys(m map[string]*store.Target) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestBatchesRenewLeaseDuringSlowDispatch(t *testing.T) {
+	e := newEnv(t)
+	rule := e.createRule(e.withTargets(domain.TargetSpec{DeviceConfigIDs: []string{"cfg-1"}, MaxTargets: 1}))
+	e.dir.observeIDs = func(n int) {
+		if n != 1 {
+			t.Fatalf("expected one device per batch, got %d", n)
+		}
+		e.now = e.now.Add(70 * time.Second)
+	}
+	e.ingest("slow-batches", e.dev1, "temperature", 35.0, "")
+	runs := e.runs(rule.ID)
+	if len(runs) != 1 || e.cmds.count() != 2 || runs[0].Status != runtime.StatusSucceeded {
+		t.Fatalf("runs=%+v commands=%d", runs, e.cmds.count())
+	}
 }

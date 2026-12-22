@@ -117,8 +117,8 @@ func (e *testEnv) resumable(runID string) bool {
 func (e *testEnv) twoActionDefinition() domain.Definition {
 	def := e.baseDefinition()
 	def.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "0"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "0"},
 	}
 	return def
 }
@@ -303,9 +303,9 @@ func TestWaitResumesAfterTheWaitWithoutReplayingEarlierSteps(t *testing.T) {
 	e := newEnv(t)
 	def := e.baseDefinition()
 	def.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 		{Kind: domain.StepWait, Wait: domain.Duration(time.Minute)},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "0"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "0"},
 	}
 	rule := e.createRule(def)
 
@@ -538,13 +538,13 @@ func TestEveryDeclaredStepKindHasARealImplementation(t *testing.T) {
 
 	cases := map[domain.StepKind]func() []domain.Step{
 		domain.StepAction: func() []domain.Step {
-			return []domain.Step{{Kind: domain.StepAction, Action: "telemetry",
+			return []domain.Step{{Kind: domain.StepAction, Action: "attribute",
 				Identifier: "switch", Value: "1"}}
 		},
 		domain.StepWait: func() []domain.Step {
 			return []domain.Step{
 				{Kind: domain.StepWait, Wait: domain.Duration(time.Second)},
-				{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+				{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 			}
 		},
 		domain.StepBranch: func() []domain.Step {
@@ -554,7 +554,7 @@ func TestEveryDeclaredStepKindHasARealImplementation(t *testing.T) {
 					Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
 					Operator: domain.OpGt, Value: "0",
 				}}},
-				Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry",
+				Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute",
 					Identifier: "switch", Value: "1"}},
 			}}
 		},

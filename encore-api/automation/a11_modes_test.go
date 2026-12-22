@@ -317,7 +317,7 @@ func TestCancellingARunDoesNotWithdrawAnAcceptedAction(t *testing.T) {
 	// cancel undo the action?" can be asked.
 	def := e.withMode(domain.ModeSingle, func(d *domain.Definition) {
 		d.Steps = []domain.Step{
-			{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+			{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 			{Kind: domain.StepWait, Wait: domain.Duration(5 * time.Minute)},
 		}
 	})

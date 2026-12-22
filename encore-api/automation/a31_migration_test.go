@@ -22,13 +22,13 @@ import (
 //     where applied+failed == total cannot hide it;
 //   - a rollback refuses to delete the only record that a command was sent.
 
-// legacySceneWriting is one old scene: a single telemetry write on one device.
+// legacySceneWriting is one old scene: a single attribute write on one device.
 func legacySceneWriting(id, device, param, value string) LegacySceneInput {
 	return LegacySceneInput{
 		ID: id, Name: "旧场景 " + id,
 		Actions: []LegacyActionInput{{
 			ID: id + "-a1", Target: device, Type: "10",
-			ParamType: "TEL", Param: param, Value: value,
+			ParamType: "ATTR", Param: param, Value: value,
 		}},
 	}
 }
@@ -39,7 +39,7 @@ func legacySceneWithService(id, device string) LegacySceneInput {
 	return LegacySceneInput{
 		ID: id, Name: "调外部服务的场景 " + id,
 		Actions: []LegacyActionInput{
-			{ID: id + "-a1", Target: device, Type: "10", ParamType: "TEL", Param: "switch", Value: "1"},
+			{ID: id + "-a1", Target: device, Type: "10", ParamType: "ATTR", Param: "switch", Value: "1"},
 			{ID: id + "-a2", Target: "https://example.invalid/hook", Type: "40"},
 		},
 	}

@@ -205,3 +205,20 @@ func (s *Store) expireOverdueRunsMySQL(ctx context.Context, now time.Time, limit
 	}
 	return out, nil
 }
+
+// RenewRunLease keeps a long fan-out exclusive without incrementing resume_count.
+func (s *Store) RenewRunLease(ctx context.Context, id, owner string, now time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE auto_runs SET lease_until=$3
+ WHERE id=$1 AND lease_owner=$2 AND status='running' AND lease_until >= $4`, id, owner, now.Add(RunLeaseDuration), now)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("run %s no longer owns dispatch lease", id)
+	}
+	return nil
+}

@@ -173,7 +173,7 @@ func TestAHandWrittenRuleHasNoOriginAndCannotBeUpgraded(t *testing.T) {
 		}}}}},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{{Kind: domain.StepAction, DeviceRef: "target",
-			Action: "telemetry", Identifier: "x", Value: "1"}},
+			Action: "attribute", Identifier: "x", Value: "1"}},
 	}
 	// The service-level endpoints run under the fixed tenant authn returns
 	// outside a real request, so the hand-written rule has to live there too.

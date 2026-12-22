@@ -45,7 +45,7 @@ func paramRule(e *testEnv, defaultValue string) domain.Definition {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 }

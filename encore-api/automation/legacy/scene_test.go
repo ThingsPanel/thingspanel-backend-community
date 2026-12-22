@@ -54,7 +54,7 @@ func TestOneDeviceStateWriteIsAStateScene(t *testing.T) {
 	r.devices["dev-1"] = true
 	scene := &Scene{ID: "scene-1", Name: "开灯", Actions: []Action{{
 		ID: "a1", Target: "dev-1", Type: TypeSingleDevice,
-		ParamType: ParamTelemetry, Param: "switch", Value: "1",
+		ParamType: ParamAttribute, Param: "switch", Value: "1",
 	}}}
 
 	p := Build(scene, r)
@@ -68,7 +68,7 @@ func TestOneDeviceStateWriteIsAStateScene(t *testing.T) {
 		t.Fatalf("want one step, got %d", len(p.Definition.Steps))
 	}
 	step := p.Definition.Steps[0]
-	if step.Kind != domain.StepAction || step.Action != "telemetry" ||
+	if step.Kind != domain.StepAction || step.Action != "attribute" ||
 		step.Identifier != "switch" || step.Value != "1" || step.DeviceRef != "dev-1" {
 		t.Fatalf("wrong step: %+v", step)
 	}
@@ -87,8 +87,8 @@ func TestOrderedActionsBecomeASequenceInTheOriginalOrder(t *testing.T) {
 	r.devices["dev-1"] = true
 	r.devices["dev-2"] = true
 	scene := &Scene{ID: "scene-2", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "valve", Value: "1"},
-		{ID: "a2", Target: "dev-2", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "pump", Value: "1"},
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute, Param: "valve", Value: "1"},
+		{ID: "a2", Target: "dev-2", Type: TypeSingleDevice, ParamType: ParamAttribute, Param: "pump", Value: "1"},
 	}}
 
 	p := Build(scene, r)
@@ -135,7 +135,7 @@ func TestADeviceConfigActionTargetsTheExpandedSet(t *testing.T) {
 	r.configs["cfg-1"] = true
 	scene := &Scene{ID: "s", Actions: []Action{{
 		ID: "a1", Target: "cfg-1", Type: TypeDeviceConfig,
-		ParamType: ParamTelemetry, Param: "switch", Value: "0",
+		ParamType: ParamAttribute, Param: "switch", Value: "0",
 	}}}
 	p := Build(scene, r)
 	if !p.OK() {
@@ -159,7 +159,7 @@ func TestAnAlarmActionMustResolveToAnExistingPolicy(t *testing.T) {
 	r.devices["dev-1"] = true
 
 	scene := &Scene{ID: "s", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "switch", Value: "1"},
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "a2", Target: "alarm-legacy-1", Type: TypeRaiseAlarm},
 	}}
 
@@ -196,7 +196,7 @@ func TestAServiceActionFailsExplicitly(t *testing.T) {
 	r := newStub()
 	r.devices["dev-1"] = true
 	scene := &Scene{ID: "s", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "switch", Value: "1"},
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "a2", Target: "http://hook", Type: TypeService},
 	}}
 	p := Build(scene, r)
@@ -221,9 +221,9 @@ func TestContinueOnFailureIsCarriedAndReported(t *testing.T) {
 	r.devices["dev-1"] = true
 	r.devices["dev-2"] = true
 	scene := &Scene{ID: "s", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry,
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute,
 			Param: "switch", Value: "1", ContinueOnFailure: true},
-		{ID: "a2", Target: "dev-2", Type: TypeSingleDevice, ParamType: ParamTelemetry,
+		{ID: "a2", Target: "dev-2", Type: TypeSingleDevice, ParamType: ParamAttribute,
 			Param: "switch", Value: "1"},
 	}}
 	p := Build(scene, r)
@@ -247,7 +247,7 @@ func TestAMissingDeviceIsAnIssueNotAnEmptyTarget(t *testing.T) {
 	r := newStub() // no devices at all
 	scene := &Scene{ID: "s", Actions: []Action{{
 		ID: "a1", Target: "dev-gone", Type: TypeSingleDevice,
-		ParamType: ParamTelemetry, Param: "switch", Value: "1",
+		ParamType: ParamAttribute, Param: "switch", Value: "1",
 	}}}
 	p := Build(scene, r)
 	if p.OK() {
@@ -264,7 +264,7 @@ func TestASceneActivatingItselfIsACycle(t *testing.T) {
 	r := newStub()
 	r.devices["dev-1"] = true
 	self := &Scene{ID: "s1", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "switch", Value: "1"},
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "a2", Target: "s1", Type: TypeActivateScene},
 	}}
 	r.scenes["s1"] = true
@@ -342,13 +342,13 @@ func TestSummarizeCountsShapesAndIssues(t *testing.T) {
 	r := newStub()
 	r.devices["dev-1"] = true
 	state := Build(&Scene{ID: "s1", Actions: []Action{{
-		ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry,
+		ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute,
 		Param: "switch", Value: "1", ContinueOnFailure: true,
 	}}}, r)
 	broken := Build(&Scene{ID: "s2", Actions: []Action{
-		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry,
+		{ID: "a1", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamAttribute,
 			Param: "switch", Value: "1"},
-		{ID: "a2", Target: "gone", Type: TypeSingleDevice, ParamType: ParamTelemetry,
+		{ID: "a2", Target: "gone", Type: TypeSingleDevice, ParamType: ParamAttribute,
 			Param: "switch", Value: "1"},
 	}}, r)
 
@@ -373,4 +373,13 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(buf[i:])
+}
+
+func TestTelemetrySceneRequiresManualReplacement(t *testing.T) {
+	r := newStub()
+	r.devices["dev-1"] = true
+	scene := &Scene{ID: "read-only", Actions: []Action{{ID: "a", Target: "dev-1", Type: TypeSingleDevice, ParamType: ParamTelemetry, Param: "temperature", Value: "1"}}}
+	if Build(scene, r).OK() {
+		t.Fatal("telemetry must not be silently migrated")
+	}
 }

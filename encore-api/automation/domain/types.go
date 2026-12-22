@@ -339,7 +339,8 @@ type TargetSpec struct {
 	LabelMatch         string   `json:"label_match,omitempty"` // and | or
 	DeviceTypes        []string `json:"device_types,omitempty"`
 	RequiredCapability string   `json:"required_capability,omitempty"`
-	MaxTargets         int      `json:"max_targets,omitempty"`
+	// MaxTargets retains the wire name for the per-batch device count.
+	MaxTargets int `json:"max_targets,omitempty"`
 }
 
 // Step is one finite action in a run.

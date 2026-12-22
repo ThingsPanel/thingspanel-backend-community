@@ -35,7 +35,7 @@ func (e *testEnv) ruleWithLegacy(name, legacyID string, kind domain.RuleKind) *s
 			DeviceIDs: []string{e.dev1},
 		},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 	if kind == domain.KindAutomation {
