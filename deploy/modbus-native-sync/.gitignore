@@ -1,0 +1,5 @@
+/sync-linux
+/__pycache__/
+/password
+/status/
+.env

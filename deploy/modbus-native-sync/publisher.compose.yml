@@ -1,0 +1,24 @@
+services:
+  modbus-catalog-sync:
+    image: alpine:3.21
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    command: [/app/sync]
+    environment:
+      MODBUS_INSTALLED_VERSION: ${MODBUS_INSTALLED_VERSION:?pin installed version}
+      MODBUS_INSTALLED_ARTIFACT_DIGEST: ${MODBUS_INSTALLED_ARTIFACT_DIGEST:?pin trusted artifact digest}
+      MODBUS_PUBLISHER_DB_OPTIONS: ${MODBUS_PUBLISHER_DB_OPTIONS:?restricted publisher database connection options}
+      MODBUS_PUBLISHER_HEALTH_URL: http://tp-plugin-modbus:1503/health
+    volumes:
+      - ./sync-linux:/app/sync:ro
+      - ./password:/run/publisher-password:ro
+      - ./manifests/gateway.json:/app/gateway.json:ro
+      - ./manifests/subdevice.json:/app/subdevice.json:ro
+      - ./manifests/standalone.json:/app/standalone.json:ro
+      - ./status:/status
+    networks: [platform]
+networks:
+  platform:
+    external: true
+    name: ${THINGS_PANEL_NETWORK:?deployment network}

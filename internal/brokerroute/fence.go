@@ -61,7 +61,7 @@ func check(tx *gorm.DB, s Snapshot, admission, locked bool) error {
 			RouteEpoch uint64
 			Phase      string
 		}
-		query := tx.Table("broker_transport_bindings")
+		query := tx.Session(&gorm.Session{NewDB: true}).Table("broker_transport_bindings")
 		if locked {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}

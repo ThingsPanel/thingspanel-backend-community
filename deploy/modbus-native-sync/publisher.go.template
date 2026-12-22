@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"encore.app/l3-core/connectorcatalog/providercatalog"
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+var digest = os.Getenv("MODBUS_INSTALLED_ARTIFACT_DIGEST")
+var version = os.Getenv("MODBUS_INSTALLED_VERSION")
+
+func pool(db string) *pgxpool.Pool {
+	pw, e := os.ReadFile("/run/publisher-password")
+	if e != nil {
+		panic("missing publisher key")
+	}
+	cfg, e := pgxpool.ParseConfig(os.Getenv("MODBUS_PUBLISHER_DB_OPTIONS")+" dbname=" + db)
+	if e != nil {
+		panic("db config")
+	}
+	cfg.ConnConfig.Password = string(pw)
+	cfg.MaxConns = 2
+	p, e := pgxpool.NewWithConfig(context.Background(), cfg)
+	if e != nil {
+		panic("pool")
+	}
+	return p
+}
+func main() {
+if digest==""||(version!="1.0.1"&&version!="1.0.2"){panic("pinned supported artifact and version required")}
+	owner := pool("ThingsPanel")
+	providerCatalogDB = pool("connector_runtime")
+	var last int64
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		var generation int64
+		err := owner.QueryRow(ctx, `select generation from plugin_installations where tenant_id='' and plugin_id='modbus' and state='enabled' and desired='enabled' and catalog_version=$1 and health='ok'`,version).Scan(&generation)
+		if err != nil {
+			generation = 0
+		}
+		if generation != 0 {
+			req, _ := http.NewRequestWithContext(ctx, "GET", os.Getenv("MODBUS_PUBLISHER_HEALTH_URL"), nil)
+			client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			res, e := client.Do(req)
+			if e != nil {
+				generation = 0
+			} else {
+				payload, readErr := io.ReadAll(io.LimitReader(res.Body, 128))
+				res.Body.Close()
+				if readErr != nil || res.StatusCode != 200 || strings.TrimSpace(string(payload)) != "ok" {
+					generation = 0
+				}
+			}
+		}
+		if generation != 0 && generation != last {
+			kinds:=[]string{"gateway","subdevice"};if version=="1.0.2"{kinds=append(kinds,"standalone")}
+for _, kind := range kinds {
+				raw, e := os.ReadFile("/app/" + kind + ".json")
+				if e != nil {
+					panic("missing manifest")
+				}
+				m, e := providercatalog.ValidateManifest(raw)
+				if e != nil || m.ArtifactDigest() != digest || m.Version() != version {
+					panic("invalid manifest")
+				}
+				if _, e = publishProviderRelease(ctx, m, "service:managed-modbus-installer", uuid.NewString()); e != nil {
+					fmt.Println("registration failed", kind)
+					generation = 0
+					break
+				}
+			}
+		}
+		cancel()
+		if generation != last {
+			fmt.Println("verified installation generation", generation)
+		}
+		last = generation
+		kinds:=[]string{"gateway","subdevice"};if version=="1.0.2"{kinds=append(kinds,"standalone")}
+ raw, _ := json.Marshal(map[string]any{"enabled":generation>0,"checkedAt":time.Now().Unix(),"version":version,"capabilities":kinds,"providerIds":map[string]string{"gateway":"3f41bb79-ca23-52ac-85e7-45c5f0ec3f7c","subdevice":"d992483c-0bdd-5425-ba0e-c33014c4d3c7","standalone":"cbe20c74-ef5e-5245-81cd-409ad2832c91"}})
+		if os.WriteFile("/status/tmp", raw, 0644) == nil {
+			os.Rename("/status/tmp", "/status/modbus.json")
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
