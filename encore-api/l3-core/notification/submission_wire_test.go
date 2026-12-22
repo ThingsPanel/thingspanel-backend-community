@@ -2,6 +2,7 @@ package notification
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,6 +23,34 @@ func TestEmbeddedNotificationWireMatchesFrozenSources(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Fatalf("embedded wire schema drift: %s", entry[0])
 		}
+	}
+}
+
+func TestDeliveryAndSummaryResponseSchemas(t *testing.T) {
+	view := contract.DeliveryView{
+		DeliverySummary: contract.DeliverySummary{
+			DeliveryID: "d", DispatchStatus: contract.DispatchAccepted, DeliveryStatus: contract.DeliveryUnsupported, AttemptCount: 1,
+		},
+		NotificationID: "n", InstanceID: "channel", ConfigVersion: 1,
+		Recipient: contract.DeliveryRecipient{Kind: "email", Display: "pond@example.test"},
+		Source:    contract.SourceRef{Type: "test", ID: "channel"}, CreatedAt: "2026-12-22T10:36:03Z",
+	}
+	body, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DecodeNotificationBody(body, "Delivery", &contract.DeliveryView{}); err != nil {
+		t.Fatalf("delivery response: %v", err)
+	}
+	if err := DecodeNotificationBody(body, "DeliverySummary", &contract.DeliveryView{}); err == nil {
+		t.Fatal("summary must not contain a recipient")
+	}
+	summary, err := json.Marshal(view.DeliverySummary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DecodeNotificationBody(summary, "DeliverySummary", &contract.DeliverySummary{}); err != nil {
+		t.Fatalf("summary response: %v", err)
 	}
 }
 

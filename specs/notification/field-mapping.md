@@ -23,7 +23,7 @@ one another.
 | `Recipient`, `Content`, `Source` | `Recipient`, tagged `Content`, `SourceRef` | Content is a strict tagged union. Never accept a caller-supplied tenant in explicit submit. |
 | `NotificationSubmit`, `Accepted`, `Notification` | `SubmitRequest`, `AcceptedResponse`, `NotificationView` | Hash canonical intent/source/expiry; stable IDs are generated server-side; 202 follows durable commit. |
 | `GroupBinding`, `GroupCreate`, `GroupUpdate`, `Group` | `GroupBinding`, `GroupCreate`, `GroupUpdate`, `GroupView` | Publishing selects an immutable revision in the authenticated tenant. Member IDs are distinct from provider user and chat IDs. |
-| `Delivery`, `DeliverySummary`, statuses | `DeliveryView`, `DeliveryStatus` | Dispatch and delivery status are separate typed enums; config version and masked recipient are visible, with redacted errors only. |
+| `Delivery`, `DeliverySummary`, statuses | `DeliveryView`, `DeliveryStatus` | Both include dispatch status, receipt status and the simulation flag. Only the delivery view includes a destination. Tenant readers can see the original email. Phone numbers additionally require notification management access. Other destinations or unavailable snapshots retain the stored mask. |
 | `SourceEvent` schema | `SourceEventV1` | Validate source deployment/tenant binding against the relay principal; never trust body tenant alone. |
 | plugin `Manifest`, `ValidateRequest`, `SendRequest`, `SendResult`, `Receipt` | `PluginManifestV1`, `PluginValidateRequestV1`, `PluginSendRequestV1`, `PluginSendResultV1`, `PluginReceiptV1` | Preserve snake_case and plugin-owned semantics; serialize using explicit wire structs. |
 

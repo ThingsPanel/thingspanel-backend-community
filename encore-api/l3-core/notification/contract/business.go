@@ -253,6 +253,7 @@ type NotificationView struct {
 }
 
 type DeliverySummary struct {
+	Simulated         bool           `json:"simulated"`
 	Error             *RedactedError `json:"error,omitempty"`
 	DeliveryID        string         `json:"deliveryId"`
 	DispatchStatus    DispatchStatus `json:"dispatchStatus"`
@@ -262,17 +263,17 @@ type DeliverySummary struct {
 }
 
 type DeliveryView struct {
-	Simulated bool `json:"simulated"`
 	DeliverySummary
 	NotificationID string            `json:"notificationId"`
 	InstanceID     string            `json:"instanceId"`
 	ConfigVersion  int64             `json:"configVersion"`
-	Recipient      RedactedRecipient `json:"recipient"`
+	Recipient      DeliveryRecipient `json:"recipient"`
 	Source         SourceRef         `json:"source"`
 	CreatedAt      string            `json:"createdAt"`
 }
 
-type RedactedRecipient struct {
+// DeliveryRecipient displays email to tenant readers and phone numbers to notification managers.
+type DeliveryRecipient struct {
 	Kind    string `json:"kind"`
 	Display string `json:"display"`
 }

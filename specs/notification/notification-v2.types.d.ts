@@ -238,6 +238,8 @@ export interface ValidationResult {
 }
 
 export interface DeliverySummary {
+  simulated: boolean;
+  error?: { code: string; message: string; reason?: string };
   deliveryId: string;
   dispatchStatus: DispatchStatus;
   deliveryStatus: DeliveryStatus;
@@ -252,7 +254,6 @@ export interface DeliveryView extends DeliverySummary {
   recipient: { kind: Recipient["kind"]; display: string };
   source: SourceRef;
   createdAt: string;
-  error?: { code: string; message: string; reason?: string };
 }
 
 export interface NotificationView {

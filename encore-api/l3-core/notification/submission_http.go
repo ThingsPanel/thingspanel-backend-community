@@ -219,7 +219,7 @@ func (h *NotificationHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			writeNotificationFailure(w, r, coreFailure(404, "not_found"))
 			return
 		}
-		view, err := h.Store.GetDelivery(r.Context(), principal.TenantID, id)
+		view, err := h.Store.getDelivery(r.Context(), deliveryAccessFor(principal), id)
 		if err != nil {
 			writeNotificationFailure(w, r, err)
 			return
@@ -233,7 +233,7 @@ func (h *NotificationHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			writeNotificationFailure(w, r, err)
 			return
 		}
-		page, err := h.Store.ListDeliveries(r.Context(), principal.TenantID, filter)
+		page, err := h.Store.listDeliveries(r.Context(), deliveryAccessFor(principal), filter)
 		if err != nil {
 			writeNotificationFailure(w, r, err)
 			return

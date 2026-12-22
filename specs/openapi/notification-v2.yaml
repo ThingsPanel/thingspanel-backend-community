@@ -2,7 +2,7 @@ openapi: 3.1.0
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: ThingsPanel Notification Business API
-  version: 2.0.2
+  version: 2.0.3
   description: |
     Frozen business contract for the community notification service hosted by
     the existing Encore Go notification service. Business fields use camelCase.
@@ -1415,12 +1415,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/EnvelopeNotificationList'}
     DeliveryList:
-      description: Tenant-authorized, paginated delivery records with redacted content and recipients.
+      description: Tenant-scoped records. Readers see email destinations. Managers also see phone numbers.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/EnvelopeDeliveryList'}
     DeliveryDetail:
-      description: Delivery record with redacted diagnostic details.
+      description: Delivery with the same recipient visibility as the list and redacted diagnostic details.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/EnvelopeDelivery'}
@@ -2071,10 +2071,14 @@ components:
         createdAt: {type: string, format: date-time}
         deliveries: {type: array, items: {$ref: '#/components/schemas/DeliverySummary'}}
     DeliverySummary:
+      allOf:
+        - {$ref: '#/components/schemas/DeliveryFields'}
+      unevaluatedProperties: false
+    DeliveryFields:
       type: object
-      additionalProperties: false
-      required: [deliveryId, dispatchStatus, deliveryStatus, attemptCount]
+      required: [deliveryId, dispatchStatus, deliveryStatus, attemptCount, simulated]
       properties:
+        simulated: {type: boolean, description: Immutable simulation marker captured from the signed capability and delivery config version}
         deliveryId: {$ref: '#/components/schemas/NonEmptyString'}
         dispatchStatus: {$ref: '#/components/schemas/DispatchStatus'}
         deliveryStatus: {$ref: '#/components/schemas/DeliveryStatus'}
@@ -2082,26 +2086,30 @@ components:
         providerMessageId: {type: string}
         error: {$ref: '#/components/schemas/RedactedError'}
     Delivery:
+      unevaluatedProperties: false
       allOf:
-        - {$ref: '#/components/schemas/DeliverySummary'}
+        - {$ref: '#/components/schemas/DeliveryFields'}
         - type: object
-          required: [notificationId, instanceId, configVersion, recipient, source, createdAt, simulated]
+          required: [notificationId, instanceId, configVersion, recipient, source, createdAt]
           properties:
-            simulated: {type: boolean, description: Immutable simulation marker captured from the signed capability and delivery config version}
             notificationId: {$ref: '#/components/schemas/NonEmptyString'}
             instanceId: {$ref: '#/components/schemas/NonEmptyString'}
             configVersion: {type: integer, minimum: 1}
-            recipient: {$ref: '#/components/schemas/RedactedRecipient'}
+            recipient: {$ref: '#/components/schemas/DeliveryRecipient'}
             source: {$ref: '#/components/schemas/Source'}
             createdAt: {type: string, format: date-time}
-            error: {$ref: '#/components/schemas/RedactedError'}
-    RedactedRecipient:
+    DeliveryRecipient:
       type: object
       additionalProperties: false
       required: [kind, display]
       properties:
         kind: {type: string, enum: [email, phone, chat_id, user_id, webhook]}
-        display: {type: string, description: Masked address or safe target label; never the complete private address.}
+        display:
+          type: string
+          description: |
+            The original email is visible to users with notification:read in this tenant.
+            Phone numbers also require notification:manage. All other cases retain
+            the stored masked display, including unavailable snapshots and device tokens.
     RedactedError:
       type: object
       additionalProperties: false

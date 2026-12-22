@@ -102,6 +102,15 @@ func TestConcurrentIdempotentSubmissionTenantIsolationAndSingleInstanceClaim(t *
 	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Recipient.Display == "recipient-secret@example.test" {
 		t.Fatalf("tenant-scoped delivery query=(%+v,%v)", page, err)
 	}
+	manager := deliveryAccessFor(UserPrincipal{TenantID: "tenant-concurrent", UserID: "manager", Scopes: []string{"notification:read", "notification:manage"}})
+	history, err := store.listDeliveries(ctx, manager, DeliveryFilter{Page: 1, PageSize: 10, SourceID: "fixture-source"})
+	if err != nil || len(history.Items) != 1 || history.Items[0].Recipient.Display != "recipient-secret@example.test" {
+		t.Fatalf("manager delivery list missing original email: %v", err)
+	}
+	detail, err := store.getDelivery(ctx, manager, results[0].DeliveryIDs[0])
+	if err != nil || detail.Recipient.Display != history.Items[0].Recipient.Display {
+		t.Fatalf("manager delivery detail differs from list: %v", err)
+	}
 	otherPage, err := store.ListDeliveries(ctx, "tenant-other", DeliveryFilter{Page: 1, PageSize: 10})
 	if err != nil || otherPage.Total != 0 || len(otherPage.Items) != 0 {
 		t.Fatalf("cross-tenant delivery query=(%+v,%v)", otherPage, err)
