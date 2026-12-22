@@ -2,8 +2,8 @@
   "formatVersion": 1,
   "providerId": "cbe20c74-ef5e-5245-81cd-409ad2832c91",
   "name": "Modbus TCP（直连设备）",
-  "version": "1.0.2",
-  "artifactDigest": "sha256:c93bb88eeded90417e926c52d04bfcd04ee1dbc7000ed98cc52b704987cf96db",
+  "version": "${PROVIDER_VERSION}",
+  "artifactDigest": "${ARTIFACT_DIGEST}",
   "protocols": [
     "MODBUS_TCP"
   ],
