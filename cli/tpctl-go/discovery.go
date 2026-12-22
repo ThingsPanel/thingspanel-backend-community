@@ -112,9 +112,11 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 	cs := commands()
 	rows := discoveryCatalog(cs)
 	workflows := []discoveryEntry{}
-	for _, step := range []string{"init", "plan", "apply", "verify"} {
+	for _, step := range []string{"init", "plan", "apply", "verify", "arm", "rollback", "events"} {
 		name := "room." + step
-		entry := discoveryEntry{Name: name, Summary: "Modbus 机房环境监测 " + step, Method: "WORKFLOW", SideEffect: step == "apply", Confirm: step == "apply"}
+		write := step == "apply" || step == "arm" || step == "rollback"
+		note := map[string]string{"arm": " 预览或启用单设备告警", "rollback": " 预览或回滚本项目启用的告警", "events": " 核对告警触发和恢复事件"}[step]
+		entry := discoveryEntry{Name: name, Summary: "Modbus 机房环境监测 " + step + note, Method: "WORKFLOW", SideEffect: write, Confirm: write}
 		workflows = append(workflows, entry)
 		if (mode == "schema" || mode == "examples") && strings.Join(words, ".") == name {
 			return reply(map[string]any{"operation": entry, "example_body": roomExample, "usage": roomHelp})

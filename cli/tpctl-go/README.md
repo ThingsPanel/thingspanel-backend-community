@@ -1,6 +1,6 @@
-# tpctl 3.0.0-rc.1
+# tpctl 3.0.0-rc.2
 
-新增 [Modbus 机房任务](ROOM.md)，从空白物模型到实时大屏。可先运行 `tpctl room --help`。另见[独立 AI 实测文章](ROOM-ARTICLE.md)。
+新增 [Modbus 机房任务](ROOM.md)，从空白物模型到实时大屏、告警、恢复与上线回滚。可先运行 `tpctl room --help`。另见[独立 AI 实测文章](ROOM-ARTICLE.md)。
 
 [第二阶段操作指南](MCP.md) 涵盖 MCP 参数复用、机房工作流、社区扩展与跨仓库验证。
 

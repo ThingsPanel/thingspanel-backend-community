@@ -217,3 +217,7 @@ Codex 在已登记 .claude/worktrees/TCLI1 继续 wp/TCLI1-ai 第二阶段，只
 ## 2026-12-22 · TCLI3
 
 延续 wp/TCLI1-ai 的 .claude/worktrees/TCLI1 和独立 MCP codex/tcli2-community，负责机房任务、独立验收与教程，审阅后统一清理。
+
+## 2026-12-22 · TCLI4
+
+延续 wp/TCLI1-ai 工作区，隔离验收机房告警、恢复、通知、回滚及跨助手盲测。

@@ -15,35 +15,43 @@ import (
 )
 
 type roomSpec struct {
-	Project   string  `json:"project"`
-	Name      string  `json:"name"`
-	Host      string  `json:"host"`
-	Port      int     `json:"port"`
-	Unit      int     `json:"unitId"`
-	Threshold float64 `json:"highTemperature"`
+	NotifyPolicyID string  `json:"notifyPolicyId,omitempty"`
+	NotifyRevision int     `json:"notifyRevision,omitempty"`
+	Project        string  `json:"project"`
+	Name           string  `json:"name"`
+	Host           string  `json:"host"`
+	Port           int     `json:"port"`
+	Unit           int     `json:"unitId"`
+	Threshold      float64 `json:"highTemperature"`
 }
 
-var roomExample = roomSpec{"room-a", "A 区机房", "192.168.1.10", 502, 1, 30}
+var roomExample = roomSpec{Project: "room-a", Name: "A 区机房", Host: "192.168.1.10", Port: 502, Unit: 1, Threshold: 30}
 
 type roomState struct {
-	Digest    string `json:"digest"`
-	Model     string `json:"modelId,omitempty"`
-	Revision  int    `json:"revision,omitempty"`
-	Template  string `json:"templateId,omitempty"`
-	Device    string `json:"deviceId,omitempty"`
-	Alarm     string `json:"alarmId,omitempty"`
-	Dashboard string `json:"dashboardId,omitempty"`
-	Pending   string `json:"pending,omitempty"`
+	EnabledVersion int    `json:"enabledVersion,omitempty"`
+	NotifyPolicyID string `json:"notifyPolicyId,omitempty"`
+	NotifyRevision int    `json:"notifyRevision,omitempty"`
+	Digest         string `json:"digest"`
+	Model          string `json:"modelId,omitempty"`
+	Revision       int    `json:"revision,omitempty"`
+	Template       string `json:"templateId,omitempty"`
+	Device         string `json:"deviceId,omitempty"`
+	Alarm          string `json:"alarmId,omitempty"`
+	Dashboard      string `json:"dashboardId,omitempty"`
+	Pending        string `json:"pending,omitempty"`
 }
 type roomJob struct {
-	spec    roomSpec
-	state   roomState
-	path    string
-	c       *client
-	apply   bool
-	stage   string
-	samples []map[string]roomReading
-	changes []string
+	mode, episode string
+	confirm       bool
+	events        []roomNotificationEvent
+	spec          roomSpec
+	state         roomState
+	path          string
+	c             *client
+	apply         bool
+	stage         string
+	samples       []map[string]roomReading
+	changes       []string
 }
 
 func roomFail(msg string) *apiError {
@@ -53,8 +61,8 @@ func roomHash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", 
 func parseRoom(raw []byte) (roomSpec, error) {
 	var s roomSpec
 	var obj map[string]json.RawMessage
-	if len(raw) > 65536 || validateUniqueJSON(json.NewDecoder(bytes.NewReader(raw))) != nil || json.Unmarshal(raw, &obj) != nil || len(obj) != 6 {
-		return s, fmt.Errorf("项目需要六个不重复的字段，见 tpctl room init")
+	if len(raw) > 65536 || validateUniqueJSON(json.NewDecoder(bytes.NewReader(raw))) != nil || json.Unmarshal(raw, &obj) != nil || (len(obj) != 6 && (len(obj) != 8 || obj["notifyPolicyId"] == nil || obj["notifyRevision"] == nil)) {
+		return s, fmt.Errorf("项目需要六个基础字段，可附带通知组和修订，见 tpctl room init")
 	}
 	for _, name := range []string{"project", "name", "host", "port", "unitId", "highTemperature"} {
 		if obj[name] == nil {
@@ -66,6 +74,9 @@ func parseRoom(raw []byte) (roomSpec, error) {
 	if dec.Decode(&s) != nil || dec.Decode(new(any)) != io.EOF {
 		return s, fmt.Errorf("需要单个 room JSON 对象，见 tpctl examples room.apply")
 	}
+	if len(obj) == 8 && (!roomID.MatchString(s.NotifyPolicyID) || s.NotifyRevision < 1) {
+		return s, fmt.Errorf("通知组需有效 notifyPolicyId 和正整数 notifyRevision")
+	}
 	ip, err := netip.ParseAddr(s.Host)
 	if err != nil || !ip.Is4() || !ip.IsPrivate() || !regexp.MustCompile("^[a-z][a-z0-9-]{2,31}$").MatchString(s.Project) || strings.TrimSpace(s.Name) == "" || len([]rune(s.Name)) > 40 || strings.ContainsAny(s.Name, "\r\n\t") || s.Port < 1 || s.Port > 65535 || s.Unit < 1 || s.Unit > 247 || s.Threshold <= 0 || s.Threshold > 100 {
 		return s, fmt.Errorf("检查 project（小写字母开头，3–32 位字母数字或连字符）、名称、授权私网 IPv4、端口、站号 1–247 和高温阈值 (0,100]")
@@ -73,7 +84,7 @@ func parseRoom(raw []byte) (roomSpec, error) {
 	return s, nil
 }
 
-const roomHelp = "tpctl room plan|apply|verify --file room.json [--confirm]\n使用社区统一入口，首次用 tpctl room init > room.json，替换示例地址。plan 离线，apply 需要 --confirm，verify 只读。保留同目录 .state.json 用于恢复。\n"
+const roomHelp = "tpctl room plan|apply|verify|arm|rollback|events --file room.json [--confirm] [--episode ID]\n使用社区统一入口，首次用 tpctl room init > room.json，替换示例地址。plan 离线，apply 需要 --confirm，verify 只读。保留同目录 .state.json 用于恢复。arm 启用单设备告警，rollback 停用本项目启用的规则，两者默认联网预览，写入须 --confirm。events --episode ID 核对触发与恢复。\n"
 
 func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 	enc := json.NewEncoder(out)
@@ -88,8 +99,18 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 	}
 	j := roomJob{stage: "input", changes: []string{}}
 	mode := args[1]
+	j.mode = mode
 	finish := func(e *apiError) int {
 		result := map[string]any{"ok": e == nil, "command": "room." + mode, "stage": j.stage, "resources": j.state, "changes": j.changes, "samples": j.samples}
+		if mode == "arm" || mode == "rollback" {
+			result["notificationConfigured"] = j.state.NotifyPolicyID != ""
+			if j.state.Alarm != "" {
+				result["alarm"] = roomObject{"name": j.spec.Name + " 高温", "deviceId": j.state.Device, "condition": "temperature > threshold", "recovery": "temperature <= threshold", "threshold": j.spec.Threshold, "unit": "℃", "notifyPolicyId": j.state.NotifyPolicyID, "notifyRevision": j.state.NotifyRevision}
+			}
+		}
+		if j.events != nil {
+			result["events"] = j.events
+		}
 		if e != nil {
 			result["error"] = e
 		}
@@ -109,6 +130,12 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 			}
 			i++
 			file = args[i]
+		case "--episode":
+			if mode != "events" || i+1 >= len(args) || j.episode != "" {
+				return usageErr(errOut, roomHelp)
+			}
+			i++
+			j.episode = args[i]
 		case "--confirm":
 			confirm = true
 		case "--dry-run":
@@ -117,7 +144,10 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 			return usageErr(errOut, roomHelp)
 		}
 	}
-	if file == "" || (mode != "plan" && mode != "apply" && mode != "verify") {
+	if file == "" || (mode != "plan" && mode != "apply" && mode != "verify" && mode != "arm" && mode != "rollback" && mode != "events") {
+		return usageErr(errOut, roomHelp)
+	}
+	if mode == "events" && !roomID.MatchString(j.episode) {
 		return usageErr(errOut, roomHelp)
 	}
 	raw, err := os.ReadFile(file)
@@ -130,6 +160,11 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 	}
 	j.spec = s
 	j.path = file + ".state.json"
+	if g.dryRun && (mode == "rollback" || mode == "arm" || mode == "events") {
+		enc.Encode(roomObject{"ok": true, "offline": true, "operation": mode, "requires_confirmation": mode != "events"})
+		return 0
+	}
+
 	if mode == "plan" || g.dryRun {
 		enc.Encode(map[string]any{"ok": true, "offline": true, "project": s, "steps": []string{"tenant", "Modbus TCP 1.0.2", "model.create", "model.publish", "template.create", "device.create", "readings × 2", "alarm.disabled", "dashboard.bind"}, "fc03": []int{140, 450, 913}, "state": j.path, "requires_confirmation": true})
 		return 0
@@ -138,20 +173,22 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 		return code
 	}
 	j.apply = mode == "apply"
+	j.confirm = confirm
+	writing := j.apply || ((mode == "arm" || mode == "rollback") && confirm)
 	if !validNativeBaseURL(g.baseURL) || g.token == "" || g.tenant != "" {
 		return finish(roomFail("请用租户身份登录社区统一入口，禁止指定 tenant"))
 	}
-	if j.apply {
+	if writing {
 		v := os.Getenv("TPCTL_READ_ONLY")
 		if !confirm || (v != "" && v != "0" && v != "false") {
 			return finish(&apiError{Code: "approval_required", ExitCode: exitDenied, Message: "检查计划后传 --confirm，且须允许写入"})
 		}
 	}
-	if os.Getenv("TPCTL_AUX_BASE_URL") != strings.TrimRight(g.baseURL, "/") || os.Getenv("TPCTL_THINGSVIS_TOKEN") == "" {
+	if mode != "rollback" && mode != "events" && (os.Getenv("TPCTL_AUX_BASE_URL") != strings.TrimRight(g.baseURL, "/") || os.Getenv("TPCTL_THINGSVIS_TOKEN") == "") {
 		return finish(roomFail("请为同一入口配置 TPCTL_AUX_BASE_URL 和 TPCTL_THINGSVIS_TOKEN"))
 	}
 	j.c = newClient(g.baseURL, g.token, "", g.timeout)
-	if j.apply {
+	if writing {
 		lock := j.path + ".lock"
 		f, e := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {
@@ -229,11 +266,12 @@ func (j *roomJob) execute() *apiError {
 				return &apiError{Code: "project_exists", ExitCode: exitConflict, Message: "同名物模型已存在，请恢复原项目及状态文件，或使用新的项目名称"}
 			}
 		}
+		st.NotifyPolicyID, st.NotifyRevision = s.NotifyPolicyID, s.NotifyRevision
 		st.Digest = digest
 		if e = j.save(); e != nil {
 			return e
 		}
-	} else if err != nil || json.Unmarshal(raw, st) != nil || st.Digest != digest {
+	} else if err != nil || json.Unmarshal(raw, st) != nil || st.Digest != digest || st.NotifyPolicyID != s.NotifyPolicyID || st.NotifyRevision != s.NotifyRevision || st.EnabledVersion < 0 {
 		*st = roomState{}
 		return roomFail("未找到相符状态或项目、入口、租户已变更，禁止覆盖")
 	}
@@ -245,11 +283,32 @@ func (j *roomJob) execute() *apiError {
 	if (st.Model == "" && st.Revision != 0) || (st.Template != "" && st.Revision != 1) || (st.Device != "" && st.Template == "") || (st.Alarm != "" && st.Device == "") || (st.Dashboard != "" && st.Alarm == "") {
 		return roomFail("状态文件不完整，请从可信备份恢复")
 	}
+	if j.mode == "rollback" {
+		return j.rollback(j.confirm)
+	}
+	if j.mode == "events" {
+		j.stage = "events"
+		core := *j.c
+		core.baseURL += "/automation-core"
+		j.events, e = roomNotificationEvents(&core, st.Alarm, st.Device, j.episode)
+		if e != nil {
+			return e
+		}
+		for i := range j.events {
+			if err := j.events[i].resolveReceipt(j.c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if st.Pending != "" {
 		return roomFail("上次大屏创建结果未知，先核查大屏，禁止重复创建")
 	}
 	if !j.apply && (st.Model == "" || st.Revision == 0 || st.Template == "" || st.Device == "" || st.Alarm == "" || st.Dashboard == "") {
 		return roomFail("项目尚未完成，请核查后用原文件继续 apply")
+	}
+	if e = j.checkGroup(); e != nil {
+		return e
 	}
 	if e = j.resources(); e != nil {
 		return e
@@ -261,15 +320,21 @@ func (j *roomJob) execute() *apiError {
 	j.stage = "alarm"
 	core := *j.c
 	core.baseURL += "/automation-core"
-	alarm, ae := roomAlarmEnsure(&core, s.Name+" 高温", st.Device, s.Threshold, j.key("alarm"), st.Alarm)
-	if st.Alarm == "" && alarm != "" {
-		st.Alarm = alarm
-		if e = j.commit("alarm"); e != nil {
+	if st.EnabledVersion > 0 {
+		if e = j.activeRule(&core); e != nil {
 			return e
 		}
-	}
-	if ae != nil {
-		return ae
+	} else {
+		alarm, ae := roomAlarmEnsureWithNotify(&core, s.Name+" 高温", st.Device, s.Threshold, j.key("alarm"), st.Alarm, st.NotifyPolicyID, st.NotifyRevision)
+		if st.Alarm == "" && alarm != "" {
+			st.Alarm = alarm
+			if e = j.commit("alarm"); e != nil {
+				return e
+			}
+		}
+		if ae != nil {
+			return ae
+		}
 	}
 	j.stage = "dashboard"
 	if st.Dashboard == "" {
@@ -299,6 +364,9 @@ func (j *roomJob) execute() *apiError {
 	}
 	if e = roomDashboardVerify(j.c, st.Dashboard, st.Device); e != nil {
 		return e
+	}
+	if j.mode == "arm" {
+		return j.arm(&core)
 	}
 	j.stage = "verified"
 	return nil
