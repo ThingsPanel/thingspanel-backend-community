@@ -100,11 +100,11 @@ func authenticate(ctx context.Context, token string) (auth.UID, *Data, error) {
 			}
 			return "", nil, &errs.Error{Code: code, Message: "session unavailable"}
 		}
-		role, e := authcore.Role(u.Authority)
+		roles, e := verifiedNativeRoles(u.Authority)
 		if e != nil {
 			return "", nil, &errs.Error{Code: errs.Unauthenticated, Message: "invalid role"}
 		}
-		return auth.UID(u.ID), &Data{UserID: u.ID, TenantID: u.TenantID, Roles: []string{role}, Scopes: []string{"*"}}, nil
+		return auth.UID(u.ID), &Data{UserID: u.ID, TenantID: u.TenantID, Roles: roles, Scopes: []string{"*"}}, nil
 	case "legacy-jwt":
 		uid, data, err := parseLegacyJwtToken(t, os.Getenv("TP_JWT_KEY"))
 		if err != nil {
@@ -326,4 +326,13 @@ func CurrentData() *Data {
 		}
 	}
 	return nil
+}
+
+// Called only after live account/session validation; retain exact official role.
+func verifiedNativeRoles(authority string) ([]string, error) {
+	role, err := authcore.Role(authority)
+	if err != nil {
+		return nil, err
+	}
+	return []string{role, authority}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"project/internal/middleware"
 	"project/internal/model"
 	"project/internal/plugininstall"
+	"project/internal/service"
 	"project/pkg/global"
 
 	"github.com/gin-gonic/gin"
@@ -94,4 +95,52 @@ func managedModbusChildren(db *gorm.DB, gateway *model.Device) ([]*model.Device,
 		Where("d.parent_id = ? AND d.tenant_id = ? AND c.protocol_type = gateway_config.protocol_type", gateway.ID, gateway.TenantID).
 		Find(&children).Error
 	return children, err
+}
+
+// ManagedModbusDirectDevices is only available to the current shared installation.
+func (*ProtocolPluginApi) ManagedModbusDirectDevices(c *gin.Context) {
+	id := modbusRuntimeIdentity(c)
+	if id == nil || !sharedModbusInstallationLive(global.DB, id) {
+		scopeDenied(c)
+		return
+	}
+	var rows []model.Device
+	db := global.DB.Session(&gorm.Session{NewDB: true}).WithContext(c.Request.Context())
+	if err := modbusDevices(db, "1").Where("c.protocol_type=?", plugininstall.ModbusTCP).Find(&rows).Error; err != nil {
+		c.Error(err)
+		return
+	}
+	list := []map[string]interface{}{}
+	for _, d := range rows {
+		if d.DeviceConfigID == nil || d.ProtocolConfig == nil {
+			continue
+		}
+		var cfg model.DeviceConfig
+		if err := db.Where("id=? AND tenant_id=?", *d.DeviceConfigID, d.TenantID).First(&cfg).Error; err != nil {
+			c.Error(err)
+			return
+		}
+		if cfg.AdditionalInfo == nil {
+			continue
+		}
+		var marker map[string]interface{}
+		if json.Unmarshal([]byte(*cfg.AdditionalInfo), &marker) != nil || marker["native_modbus_projection"] != true {
+			continue
+		}
+		var params map[string]interface{}
+		if json.Unmarshal([]byte(*d.ProtocolConfig), &params) != nil {
+			continue
+		}
+		host, _ := params["host"].(string)
+		port, _ := params["port"].(float64)
+		if !service.ModbusDirectRuntimeTargetAllowed(d.TenantID, host, int(port)) {
+			continue
+		}
+		var commands map[string]interface{}
+		if cfg.ProtocolConfig == nil || json.Unmarshal([]byte(*cfg.ProtocolConfig), &commands) != nil {
+			continue
+		}
+		list = append(list, map[string]interface{}{"id": d.ID, "host": params["host"], "port": params["port"], "unit_id": params["unitId"], "protocol_config_template": commands})
+	}
+	c.Set("data", map[string]interface{}{"list": list})
 }

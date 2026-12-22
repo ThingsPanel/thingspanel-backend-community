@@ -62,7 +62,7 @@ func ReadPluginContext(ctx context.Context, db *gorm.DB, id string) (PluginConte
 		return PluginContext{}, errors.New("brokercontrol: invalid plugin context reference")
 	}
 	var row pluginContextRow
-	err := db.Session(&gorm.Session{Logger: logger.Discard}).WithContext(ctx).Where("id = ?", id).Take(&row).Error
+	err := db.Session(&gorm.Session{NewDB: true, Logger: logger.Discard}).WithContext(ctx).Where("id = ?", id).Take(&row).Error
 	if err != nil {
 		return PluginContext{}, err
 	}

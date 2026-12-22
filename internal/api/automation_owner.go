@@ -24,6 +24,34 @@ func RegisterAutomationOwnerRoutes(router *gin.Engine, db *gorm.DB) {
 		c.Set("automation_owner_tenant", tenant)
 		c.Next()
 	})
+	group.POST("/runtime-modbus/disable", func(c *gin.Context) {
+		var body struct {
+			DeviceID string `json:"deviceId"`
+		}
+		if c.ShouldBindJSON(&body) != nil || db == nil {
+			c.JSON(400, gin.H{"code": 400})
+			return
+		}
+		if e := service.DisableNativeModbus(c.Request.Context(), db, c.GetString("automation_owner_tenant"), body.DeviceID); e != nil {
+			c.JSON(409, gin.H{"code": 409})
+			return
+		}
+		_ = service.ClearNativeRuntimeDeviceCache(c.Request.Context(), global.REDIS, body.DeviceID)
+		c.JSON(200, gin.H{"code": 200})
+	})
+	group.POST("/runtime-modbus/project", func(c *gin.Context) {
+		var body service.NativeModbusProjection
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		if c.ShouldBindJSON(&body) != nil || db == nil {
+			c.JSON(400, gin.H{"code": 400})
+			return
+		}
+		if err := service.ProjectNativeModbus(c.Request.Context(), db, c.GetString("automation_owner_tenant"), body); err != nil {
+			c.JSON(409, gin.H{"code": 409, "message": "projection not confirmed"})
+			return
+		}
+		c.JSON(200, gin.H{"code": 200})
+	})
 	group.POST("/runtime-devices/register", func(c *gin.Context) {
 		var body service.NativeRuntimeRegistration
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
