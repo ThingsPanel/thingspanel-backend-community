@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "2.5.0-rc.1"
+const version = "3.0.0-rc.1"
 
 // ---------------------------------------------------------------------------
 // Command description
@@ -832,6 +832,13 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	switch args[0] {
+	case "room":
+		for _, word := range argv {
+			if word == "--dry-run" {
+				g.dryRun = true
+			}
+		}
+		return runRoom(args, g, stdout, stderr)
 	case "login", "logout", "context", "doctor", "whoami":
 		if g.dryRun {
 			return usageErr(stderr, "登录与环境管理不支持 --dry-run")
@@ -1587,6 +1594,10 @@ func writeJSON(w io.Writer, v any, pretty bool) {
 }
 
 func printHelp(w io.Writer, args []string) {
+	if len(args) > 1 && (args[1] == "room" || strings.HasPrefix(args[1], "room.")) {
+		fmt.Fprint(w, roomHelp)
+		return
+	}
 	cs := commands()
 	if len(args) > 1 {
 		if args[1] == "legacy" {
@@ -1613,6 +1624,7 @@ func printHelp(w io.Writer, args []string) {
 	}
 	fmt.Fprintf(w, `tpctl %s — ThingsPanel 命令行
 
+机房监测: tpctl room --help
 用法:
   tpctl [全局参数] <组> <动作> [参数] [--标志]
 

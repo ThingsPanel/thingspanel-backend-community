@@ -213,3 +213,7 @@ Codex 在 .claude/worktrees/TCLI1 使用 wp/TCLI1-ai 负责 CLI 第一阶段和 
 
 Codex 在已登记 .claude/worktrees/TCLI1 继续 wp/TCLI1-ai 第二阶段，只改 CLI 与配套说明，预计合并后清理。
 配套独立 MCP 位于 thingspanel-mcp/.claude/worktrees/TCLI2，分支 codex/tcli2-community，基于 v0.2.0。等待两边审阅后统一处理。
+
+## 2026-12-22 · TCLI3
+
+延续 wp/TCLI1-ai 的 .claude/worktrees/TCLI1 和独立 MCP codex/tcli2-community，负责机房任务、独立验收与教程，审阅后统一清理。

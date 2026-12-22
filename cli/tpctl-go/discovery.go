@@ -111,6 +111,18 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 	}
 	cs := commands()
 	rows := discoveryCatalog(cs)
+	workflows := []discoveryEntry{}
+	for _, step := range []string{"init", "plan", "apply", "verify"} {
+		name := "room." + step
+		entry := discoveryEntry{Name: name, Summary: "Modbus 机房环境监测 " + step, Method: "WORKFLOW", SideEffect: step == "apply", Confirm: step == "apply"}
+		workflows = append(workflows, entry)
+		if (mode == "schema" || mode == "examples") && strings.Join(words, ".") == name {
+			return reply(map[string]any{"operation": entry, "example_body": roomExample, "usage": roomHelp})
+		}
+	}
+	if mode == "search" {
+		rows = append(rows, workflows...)
+	}
 	switch mode {
 	case "capabilities", "search":
 		if mode == "capabilities" && len(words) != 0 {
@@ -136,7 +148,7 @@ func runDiscovery(args []string, stdout, stderr io.Writer) (int, bool) {
 			}
 			rows = matches
 		}
-		return reply(map[string]any{"scope": "local", "version": version, "count": len(rows), "commands": rows})
+		return reply(map[string]any{"scope": "local", "version": version, "count": len(rows), "commands": rows, "workflows": workflows})
 	default:
 		name := strings.Join(words, ".")
 		if name == "encore_rule_enable" {

@@ -1,0 +1,267 @@
+{
+  "nodes": [
+    {
+      "id": "meter_0_0",
+      "type": "interaction/value-card",
+      "position": {
+        "x": 32,
+        "y": 96
+      },
+      "size": {
+        "width": 360,
+        "height": 164
+      },
+      "props": {
+        "title": "环境温度",
+        "suffix": "℃",
+        "precision": 0,
+        "icon": "i-lucide:thermometer",
+        "titleColor": "#536785",
+        "valueColor": "#11294a",
+        "iconColor": "#ed6b36",
+        "iconBackgroundColor": "#fff1e9",
+        "valueFontSize": 48,
+        "titleFontSize": 18,
+        "suffixFontSize": 20
+      },
+      "baseStyle": {
+        "background": {
+          "color": "#ffffff",
+          "opacity": 1
+        },
+        "border": {
+          "style": "solid",
+          "width": 1,
+          "color": "#e1eaf3",
+          "radius": 18
+        },
+        "padding": 20
+      },
+      "data": [
+        {
+          "targetProp": "value",
+          "expression": "{{ ds.envStation.data.temperature }}",
+          "dataSourcePath": "ds.envStation.data"
+        }
+      ]
+    },
+    {
+      "id": "meter_0_1",
+      "type": "interaction/value-card",
+      "position": {
+        "x": 412,
+        "y": 96
+      },
+      "size": {
+        "width": 360,
+        "height": 164
+      },
+      "props": {
+        "title": "相对湿度",
+        "suffix": "%",
+        "precision": 0,
+        "icon": "i-lucide:droplets",
+        "titleColor": "#536785",
+        "valueColor": "#11294a",
+        "iconColor": "#2382f4",
+        "iconBackgroundColor": "#edf6ff",
+        "valueFontSize": 48,
+        "titleFontSize": 18,
+        "suffixFontSize": 20
+      },
+      "baseStyle": {
+        "background": {
+          "color": "#ffffff",
+          "opacity": 1
+        },
+        "border": {
+          "style": "solid",
+          "width": 1,
+          "color": "#e1eaf3",
+          "radius": 18
+        },
+        "padding": 20
+      },
+      "data": [
+        {
+          "targetProp": "value",
+          "expression": "{{ ds.envStation.data.humidity }}",
+          "dataSourcePath": "ds.envStation.data"
+        }
+      ]
+    },
+    {
+      "id": "meter_0_2",
+      "type": "interaction/value-card",
+      "position": {
+        "x": 792,
+        "y": 96
+      },
+      "size": {
+        "width": 360,
+        "height": 164
+      },
+      "props": {
+        "title": "大气压力",
+        "suffix": "hPa",
+        "precision": 0,
+        "icon": "i-lucide:gauge",
+        "titleColor": "#536785",
+        "valueColor": "#11294a",
+        "iconColor": "#05958e",
+        "iconBackgroundColor": "#e3faf4",
+        "valueFontSize": 48,
+        "titleFontSize": 18,
+        "suffixFontSize": 20
+      },
+      "baseStyle": {
+        "background": {
+          "color": "#ffffff",
+          "opacity": 1
+        },
+        "border": {
+          "style": "solid",
+          "width": 1,
+          "color": "#e1eaf3",
+          "radius": 18
+        },
+        "padding": 20
+      },
+      "data": [
+        {
+          "targetProp": "value",
+          "expression": "{{ ds.envStation.data.pressure }}",
+          "dataSourcePath": "ds.envStation.data"
+        }
+      ]
+    },
+    {
+      "id": "hero",
+      "type": "basic/text",
+      "position": {
+        "x": 36,
+        "y": 28
+      },
+      "size": {
+        "width": 700,
+        "height": 52
+      },
+      "props": {
+        "text": "机房环境监测",
+        "fontSize": 34,
+        "fontWeight": "bold",
+        "color": "#122b49"
+      }
+    },
+    {
+      "id": "site",
+      "type": "basic/text",
+      "position": {
+        "x": 828,
+        "y": 40
+      },
+      "size": {
+        "width": 320,
+        "height": 32
+      },
+      "props": {
+        "text": "ThingsPanel   /   Modbus TCP",
+        "fontSize": 18,
+        "textAlign": "right",
+        "color": "#426fa7"
+      }
+    },
+    {
+      "id": "curve",
+      "type": "chart/realtime-history-curve",
+      "position": {
+        "x": 32,
+        "y": 280
+      },
+      "size": {
+        "width": 1120,
+        "height": 360
+      },
+      "baseStyle": {
+        "background": {
+          "color": "#ffffff",
+          "opacity": 1
+        },
+        "border": {
+          "style": "solid",
+          "width": 1,
+          "color": "#e1eaf3",
+          "radius": 18
+        },
+        "padding": 20,
+        "card": {
+          "enabled": true,
+          "title": "温度变化趋势（℃）",
+          "titleFontSize": 18
+        }
+      },
+      "props": {
+        "config": {
+          "data": {
+            "metricKeys": [
+              "temperature"
+            ],
+            "timeRange": "last_1h",
+            "aggregationMode": "auto",
+            "aggregationWindow": "no_aggregate",
+            "aggregationFunction": "avg",
+            "maxDataPoints": 1000,
+            "realtimeAppend": true
+          },
+          "series": {},
+          "layout": {},
+          "style": {},
+          "xAxis": {},
+          "yAxes": [
+            {
+              "id": "y0"
+            }
+          ],
+          "analysis": {}
+        }
+      }
+    }
+  ],
+  "canvasConfig": {
+    "mode": "fixed",
+    "width": 1184,
+    "height": 666,
+    "background": {
+      "color": "#f3f6fa"
+    },
+    "theme": "dawn",
+    "scaleMode": "fit-min",
+    "layerOrder": [
+      "meter_0_0",
+      "meter_0_1",
+      "meter_0_2",
+      "hero",
+      "site",
+      "curve"
+    ]
+  },
+  "dataSources": [
+    {
+      "id": "envStation",
+      "name": "机房环境仪",
+      "type": "PLATFORM_FIELD",
+      "config": {
+        "source": "platform",
+        "requestedFields": [
+          "temperature",
+          "humidity",
+          "pressure",
+          "temperature__history"
+        ],
+        "fieldMappings": {},
+        "bufferSize": 1000
+      }
+    }
+  ],
+  "variables": []
+}
