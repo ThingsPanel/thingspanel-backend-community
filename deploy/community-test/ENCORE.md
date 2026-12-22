@@ -65,3 +65,14 @@ Action 发布原生服务后安装并验证 `tp-automation-tick.timer`，每 5 �
 UniPush、微信、短信等服务商密钥仍通过已有渠道配置管理。添加租户时只需要平台授权插件、租户配置渠道和启用通知策略，不需要运维修改任何凭据文件。
 
 验收需包含：多租户隔离、授权撤销及重新授权、服务重启、凭据到期自动刷新，以及 MQTT 上报触发告警后手机实际接收。通知核心受理成功不等同于手机已送达。
+
+### Community notification add-ons
+
+Before stopping native services, the deploy, retry and recovery workflows reconcile
+the separate `tp-c-addons` Compose project from `notification_addons.json`.
+The existing host supplies `notify-kit/combined.pem` with legacy trust and the
+SMS/DingTalk installers. Keep the IPC directory, private identities and named
+volumes across releases. The host-network Core uses the fixed bridge addresses in
+the template. Reserve 172.29.253.0/28 for this project. No new public ports are needed.
+Only the manager has access to Docker. Recheck the installer publisher keys, runtime
+image and Alpine index when advancing the notification runtime beyond v1.4.8.
