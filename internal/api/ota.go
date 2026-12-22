@@ -90,7 +90,7 @@ func (*OTAApi) CreateOTAUpgradeTask(c *gin.Context) {
 		return
 	}
 
-	err := service.GroupApp.OTA.CreateOTAUpgradeTask(&req)
+	err := service.GroupApp.OTA.CreateOTAUpgradeTask(&req, c.MustGet("claims").(*utils.UserClaims).TenantID)
 	if err != nil {
 		c.Error(err)
 		return
@@ -148,7 +148,7 @@ func (*OTAApi) UpdateOTAUpgradeTaskStatus(c *gin.Context) {
 	if !BindAndValidate(c, &req) {
 		return
 	}
-	err := service.GroupApp.OTA.UpdateOTAUpgradeTaskStatus(&req)
+	err := service.GroupApp.OTA.UpdateOTAUpgradeTaskStatus(&req, c.MustGet("claims").(*utils.UserClaims).TenantID)
 	if err != nil {
 		c.Error(err)
 		return

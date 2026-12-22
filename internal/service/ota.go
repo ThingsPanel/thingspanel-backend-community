@@ -120,15 +120,55 @@ func (*OTA) GetOTAUpgradePackageListByPage(req *model.GetOTAUpgradePackageLisyBy
 
 }
 
-func (o *OTA) CreateOTAUpgradeTask(req *model.CreateOTAUpgradeTaskReq) error {
+func checkOTATargets(q *query.Query, tenantID, packageID string, ids []string) error {
+	if tenantID == "" || len(ids) == 0 {
+		return fmt.Errorf("missing OTA tenant or devices")
+	}
+	pkg := q.OtaUpgradePackage
+	if _, err := pkg.Select(pkg.ID).Where(pkg.ID.Eq(packageID), pkg.TenantID.Eq(tenantID)).First(); err != nil {
+		return err
+	}
+	d := q.Device
+	n, err := d.Where(d.ID.In(ids...), d.TenantID.Eq(tenantID)).Count()
+	if err != nil {
+		return err
+	}
+	if n != int64(len(ids)) {
+		return fmt.Errorf("invalid or duplicate OTA devices")
+	}
+	return nil
+}
+
+func otaPackageForTask(q *query.Query, taskID, tenantID string) (*model.OtaUpgradePackage, error) {
+	if tenantID == "" {
+		return nil, fmt.Errorf("missing OTA tenant")
+	}
+	task := q.OtaUpgradeTask
+	t, err := task.Select(task.OtaUpgradePackageID).Where(task.ID.Eq(taskID)).First()
+	if err != nil {
+		return nil, err
+	}
+	pkg := q.OtaUpgradePackage
+	return pkg.Where(pkg.ID.Eq(t.OtaUpgradePackageID), pkg.TenantID.Eq(tenantID)).First()
+}
+
+func otherOTATasks(q *query.Query, detail *model.OtaUpgradeTaskDetail) (int64, error) {
+	d := q.OtaUpgradeTaskDetail
+	return d.Where(d.DeviceID.Eq(detail.DeviceID), d.ID.Neq(detail.ID), d.Status.Lt(4)).Count()
+}
+
+func (o *OTA) CreateOTAUpgradeTask(req *model.CreateOTAUpgradeTaskReq, tenantID string) error {
 	if err := requireLegacyDownlink("OTA control"); err != nil {
+		return err
+	}
+	if err := checkOTATargets(query.Q, tenantID, req.OTAUpgradePackageId, req.DeviceIdList); err != nil {
 		return err
 	}
 	tasks, err := dal.CreateOTAUpgradeTaskWithDetail(req)
 	if err == nil {
 		go func() {
 			for _, t := range tasks {
-				o.PushOTAUpgradePackage(t)
+				o.PushOTAUpgradePackage(t, tenantID)
 			}
 		}()
 	}
@@ -167,12 +207,22 @@ func (*OTA) GetOTAUpgradeTaskDetailListByPage(req *model.GetOTAUpgradeTaskDetail
 // 1-待推送 2-已推送 3-升级中 修改为已取消
 // 5-升级失败 修改为待推送
 // 4-升级成功 6-已取消 不修改
-func (o *OTA) UpdateOTAUpgradeTaskStatus(req *model.UpdateOTAUpgradeTaskStatusReq) error {
+func (o *OTA) UpdateOTAUpgradeTaskStatus(req *model.UpdateOTAUpgradeTaskStatusReq, tenantID string) error {
+	if req.Action == 1 {
+		if err := requireLegacyDownlink("OTA control"); err != nil {
+			return err
+		}
+	}
 	taskDetail, err := query.OtaUpgradeTaskDetail.Where(query.OtaUpgradeTaskDetail.ID.Eq(req.Id)).First()
 	if err != nil {
 		return err
 	}
-	// 4-升级成功 6-已取消 不修改
+	if _, err := otaPackageForTask(query.Q, taskDetail.OtaUpgradeTaskID, tenantID); err != nil {
+		return err
+	}
+	if _, err := query.Device.Select(query.Device.ID).Where(query.Device.ID.Eq(taskDetail.DeviceID), query.Device.TenantID.Eq(tenantID)).First(); err != nil {
+		return err
+	}
 	if taskDetail.Status == 4 || taskDetail.Status == 6 {
 		return fmt.Errorf("the task status cannot be modified")
 	}
@@ -208,19 +258,18 @@ func (o *OTA) UpdateOTAUpgradeTaskStatus(req *model.UpdateOTAUpgradeTaskStatusRe
 			return err
 		}
 		// 重新升级后推送升级包
-		err = o.PushOTAUpgradePackage(taskDetail)
+		err = o.PushOTAUpgradePackage(taskDetail, tenantID)
 		return err
 	}
 
 	return err
 }
-func (*OTA) PushOTAUpgradePackage(taskDetail *model.OtaUpgradeTaskDetail) error {
+func (*OTA) PushOTAUpgradePackage(taskDetail *model.OtaUpgradeTaskDetail, tenantID string) error {
 	if err := requireLegacyDownlink("OTA publish"); err != nil {
 		return err
 	}
 	// 查看设备是否在线
-	device := &model.Device{}
-	device, err := query.Device.Where(query.Device.ID.Eq(taskDetail.DeviceID)).First()
+	device, err := query.Device.Where(query.Device.ID.Eq(taskDetail.DeviceID), query.Device.TenantID.Eq(tenantID)).First()
 	if err != nil {
 		return err
 	}
@@ -238,7 +287,7 @@ func (*OTA) PushOTAUpgradePackage(taskDetail *model.OtaUpgradeTaskDetail) error 
 		return fmt.Errorf("the device is offline")
 	}
 	// 查看设备是否有其他升级中的任务
-	count, err := query.OtaUpgradeTaskDetail.Where(query.OtaUpgradeTaskDetail.DeviceID.Eq(taskDetail.DeviceID), query.OtaUpgradeTaskDetail.Status.Lt(4)).Count()
+	count, err := otherOTATasks(query.Q, taskDetail)
 	if err != nil {
 		return err
 	}
@@ -256,14 +305,12 @@ func (*OTA) PushOTAUpgradePackage(taskDetail *model.OtaUpgradeTaskDetail) error 
 		return fmt.Errorf("the device is upgrading")
 	}
 	// 推送升级包
-	taskQuery, err := query.OtaUpgradeTask.Select(query.OtaUpgradeTask.ID).Where(query.OtaUpgradeTask.ID.Eq(taskDetail.OtaUpgradeTaskID)).First()
+	otapackage, err := otaPackageForTask(query.Q, taskDetail.OtaUpgradeTaskID, tenantID)
 	if err != nil {
 		return err
 	}
-	otataskid := taskQuery.ID
-	otapackage, err := query.OtaUpgradePackage.Where(query.OtaUpgradePackage.ID.Eq(otataskid)).First()
-	if err != nil {
-		return err
+	if otapackage.PackageURL == nil || strings.TrimSpace(*otapackage.PackageURL) == "" {
+		return fmt.Errorf("missing OTA package URL")
 	}
 	var otamsg = make(map[string]interface{})
 	// 获取随机九位数字并转换为字符串
@@ -282,9 +329,10 @@ func (*OTA) PushOTAUpgradePackage(taskDetail *model.OtaUpgradeTaskDetail) error 
 	otamsgparams["module"] = otapackage.Module
 	//其他配置格式成map
 	var m map[string]interface{}
-	err = json.Unmarshal([]byte(*otapackage.AdditionalInfo), &m)
-	if err != nil {
-		logrus.Error(err)
+	if otapackage.AdditionalInfo != nil {
+		if err := json.Unmarshal([]byte(*otapackage.AdditionalInfo), &m); err != nil {
+			logrus.Error(err)
+		}
 	}
 	otamsgparams["extData"] = m
 	otamsg["params"] = otamsgparams
