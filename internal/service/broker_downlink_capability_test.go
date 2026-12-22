@@ -26,8 +26,8 @@ func TestIngressV1RejectsUnsupportedLegacyDownlinksBeforeDatabaseAccess(t *testi
 		{"attribute-control", func() error { return (&AttributeData{}).AttributePutMessage(context.Background(), "user", nil, "1") }},
 		{"attribute-query", func() error { return (&AttributeData{}).AttributeGetMessage(&utils.UserClaims{}, nil) }},
 		{"telemetry-control", func() error { return (&TelemetryData{}).TelemetryPutMessage(context.Background(), "user", nil, "1") }},
-		{"ota-create", func() error { return (&OTA{}).CreateOTAUpgradeTask(nil) }},
-		{"ota-publish", func() error { return (&OTA{}).PushOTAUpgradePackage(nil) }},
+		{"ota-create", func() error { return (&OTA{}).CreateOTAUpgradeTask(nil, "") }},
+		{"ota-publish", func() error { return (&OTA{}).PushOTAUpgradePackage(nil, "") }},
 		{"expected-create", func() error {
 			_, err := (&ExpectedData{}).Create(context.Background(), nil, &utils.UserClaims{})
 			return err
