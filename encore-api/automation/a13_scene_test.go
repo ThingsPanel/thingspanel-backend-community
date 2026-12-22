@@ -104,7 +104,7 @@ func TestAMigratedSceneKeepsItsOrderAndRaisesTheRealAlarm(t *testing.T) {
 	}
 	scene := &legacy.Scene{ID: "scene-legacy-1", Name: "开门并告警", Actions: []legacy.Action{
 		{ID: "act-1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-			ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1"},
+			ParamType: legacy.ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "act-2", Target: "alarm-legacy-1", Type: legacy.TypeRaiseAlarm},
 	}}
 	res.scenes[scene.ID] = scene
@@ -171,7 +171,7 @@ func TestRunningTheSameSceneTwiceRaisesTheAlarmOnce(t *testing.T) {
 	}
 	scene := &legacy.Scene{ID: "s", Actions: []legacy.Action{
 		{ID: "act-1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-			ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1"},
+			ParamType: legacy.ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "act-2", Target: "alarm-legacy-2", Type: legacy.TypeRaiseAlarm},
 	}}
 	res.scenes["s"] = scene
@@ -207,7 +207,7 @@ func TestAStateSceneIsOneShotAndImpliesNoSupervision(t *testing.T) {
 	}
 	scene := &legacy.Scene{ID: "s", Actions: []legacy.Action{{
 		ID: "act-1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-		ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1",
+		ParamType: legacy.ParamAttribute, Param: "switch", Value: "1",
 	}}}
 	res.scenes["s"] = scene
 	plan := legacy.Build(scene, res)
@@ -263,7 +263,7 @@ func TestAnUnresolvedAlarmActionFailsTheMigration(t *testing.T) {
 	}
 	scene := &legacy.Scene{ID: "s", Actions: []legacy.Action{
 		{ID: "act-1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-			ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1"},
+			ParamType: legacy.ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "act-2", Target: "alarm-never-migrated", Type: legacy.TypeRaiseAlarm},
 	}}
 	plan := legacy.Build(scene, res)
@@ -317,7 +317,7 @@ func TestAMigratedPolicyAcceptsTheSceneThatRaisesIt(t *testing.T) {
 	}
 	scene := &legacy.Scene{ID: "scene-legacy-9", Name: "着火处置", Actions: []legacy.Action{
 		{ID: "act-1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-			ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1"},
+			ParamType: legacy.ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "act-2", Target: "ac-migrated", Type: legacy.TypeRaiseAlarm},
 	}}
 	res.scenes[scene.ID] = scene
@@ -361,9 +361,9 @@ func TestEachStepActsOnTheDeviceItNames(t *testing.T) {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1, e.dev2}},
 		Steps: []domain.Step{
-			{Kind: domain.StepAction, DeviceRef: e.dev1, Action: "telemetry",
+			{Kind: domain.StepAction, DeviceRef: e.dev1, Action: "attribute",
 				Identifier: "switch", Value: "1"},
-			{Kind: domain.StepAction, DeviceRef: e.dev2, Action: "telemetry",
+			{Kind: domain.StepAction, DeviceRef: e.dev2, Action: "attribute",
 				Identifier: "speed", Value: "2"},
 		},
 	}
@@ -407,7 +407,7 @@ func TestAStepNamingAForeignDeviceStops(t *testing.T) {
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{
 			{Kind: domain.StepAction, DeviceRef: "device-that-is-not-a-target",
-				Action: "telemetry", Identifier: "switch", Value: "1"},
+				Action: "attribute", Identifier: "switch", Value: "1"},
 		},
 	}
 	def.Normalize()
@@ -439,7 +439,7 @@ func TestASceneCycleIsRefusedBeforeMigration(t *testing.T) {
 	}
 	a := &legacy.Scene{ID: "scene-a", Actions: []legacy.Action{
 		{ID: "a1", Target: e.dev1, Type: legacy.TypeSingleDevice,
-			ParamType: legacy.ParamTelemetry, Param: "switch", Value: "1"},
+			ParamType: legacy.ParamAttribute, Param: "switch", Value: "1"},
 		{ID: "a2", Target: "scene-b", Type: legacy.TypeActivateScene},
 	}}
 	b := &legacy.Scene{ID: "scene-b", Actions: []legacy.Action{

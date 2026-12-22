@@ -17,7 +17,7 @@ func validDefinition() Definition {
 		}}}}},
 		Targets: TargetSpec{DeviceIDs: []string{"dev-1"}},
 		Steps: []Step{{
-			Kind: StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 	d.Normalize()
@@ -207,9 +207,9 @@ func TestRejectsStepOverBudget(t *testing.T) {
 	d := validDefinition()
 	d.Budget.MaxSteps = 2
 	d.Steps = []Step{
-		{Kind: StepAction, Action: "telemetry", Identifier: "a", Value: "1"},
-		{Kind: StepAction, Action: "telemetry", Identifier: "b", Value: "1"},
-		{Kind: StepAction, Action: "telemetry", Identifier: "c", Value: "1"},
+		{Kind: StepAction, Action: "attribute", Identifier: "a", Value: "1"},
+		{Kind: StepAction, Action: "attribute", Identifier: "b", Value: "1"},
+		{Kind: StepAction, Action: "attribute", Identifier: "c", Value: "1"},
 	}
 	if issues := issuesOf(t, d); !hasCode(issues, "too_many_steps") {
 		t.Fatalf("want too_many_steps, got %+v", issues)
@@ -219,7 +219,7 @@ func TestRejectsStepOverBudget(t *testing.T) {
 // TestRejectsBranchOverDepth bounds nesting so a rule can never become an
 // unbounded loop.
 func TestRejectsBranchOverDepth(t *testing.T) {
-	leaf := []Step{{Kind: StepAction, Action: "telemetry", Identifier: "a", Value: "1"}}
+	leaf := []Step{{Kind: StepAction, Action: "attribute", Identifier: "a", Value: "1"}}
 	cond := &Group{Conditions: []Condition{{
 		Source: "self", Signal: SignalTelemetry, Key: "t", Operator: OpGt, Value: "1",
 	}}}
@@ -300,7 +300,7 @@ func TestIssueMessagesAreReadable(t *testing.T) {
 }
 
 func TestCountSteps(t *testing.T) {
-	leaf := []Step{{Kind: StepAction, Action: "telemetry", Identifier: "a", Value: "1"}}
+	leaf := []Step{{Kind: StepAction, Action: "attribute", Identifier: "a", Value: "1"}}
 	cond := &Group{Conditions: []Condition{{
 		Source: "self", Signal: SignalTelemetry, Key: "t", Operator: OpGt, Value: "1",
 	}}}

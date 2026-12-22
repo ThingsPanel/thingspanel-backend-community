@@ -64,7 +64,7 @@ func TestTheSimulationNeverCallsTheWriteExits(t *testing.T) {
 	dev := e.templateDevice("dev-a25-1-" + runtime.NewID()[:8])
 	def := thresholdRule(dev, "30", 0)
 	def.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 		{Kind: domain.StepNotify, NotificationPolicyID: "pol-a25", Value: "高温"},
 		{Kind: domain.StepAlarm, AlarmPolicyID: "policy-a25", DeviceRef: "target", Value: "qualified"},
 	}
@@ -108,8 +108,8 @@ func TestTheSimulationWalksTheBranchItWouldTake(t *testing.T) {
 			Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
 			Operator: domain.OpGt, Value: "50", Unit: "℃",
 		}}},
-		Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "on"}},
-		Else: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "off"}},
+		Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "on"}},
+		Else: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "off"}},
 	}}
 	rule := e.createNamedRuleIn(serviceTestTenant, "带分支的规则", def)
 
@@ -145,13 +145,13 @@ func TestTheSimulationStopsAtAGuard(t *testing.T) {
 	def := thresholdRule(dev, "30", 0)
 	def.Steps = []domain.Step{
 		{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "valve", Value: "open",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "valve", Value: "open",
 			Guard: &domain.Group{Conditions: []domain.Condition{{
 				Source: "self", Signal: domain.SignalTelemetry, Key: "interlock",
 				Operator: domain.OpEq, Value: "released",
 			}}},
 		},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "pump", Value: "on"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "pump", Value: "on"},
 	}
 	rule := e.createNamedRuleIn(serviceTestTenant, "带互锁的规则", def)
 
@@ -176,9 +176,9 @@ func TestTheSimulationAdvancesTheVirtualClockForWaits(t *testing.T) {
 	dev := e.templateDevice("dev-a25-4-" + runtime.NewID()[:8])
 	def := thresholdRule(dev, "30", 0)
 	def.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "valve", Value: "open"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "valve", Value: "open"},
 		{Kind: domain.StepWait, Wait: domain.Duration(5 * time.Minute)},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "valve", Value: "close"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "valve", Value: "close"},
 	}
 	rule := e.createNamedRuleIn(serviceTestTenant, "带等待的规则", def)
 

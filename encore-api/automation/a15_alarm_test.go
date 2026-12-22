@@ -407,7 +407,7 @@ func TestOneTransitionTriggersTheLinkedRule(t *testing.T) {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{{Kind: domain.StepAction, DeviceRef: "target",
-			Action: "telemetry", Identifier: "fan", Value: "1"}},
+			Action: "attribute", Identifier: "fan", Value: "1"}},
 	}
 	e.createRule(linked)
 

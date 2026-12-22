@@ -187,7 +187,7 @@ func Validate(d *Definition) error {
 		add("targets", "empty_targets", "至少需要指定一个目标（设备/配置/区域/标签/类型）")
 	}
 	if d.Targets.MaxTargets <= 0 || d.Targets.MaxTargets > 1000 {
-		add("targets.max_targets", "invalid_budget", "目标上限必须在 1..1000 之间")
+		add("targets.max_targets", "invalid_budget", "每批设备数必须在 1..1000 之间")
 	}
 	if lm := strings.ToLower(d.Targets.LabelMatch); lm != "" && lm != "and" && lm != "or" {
 		add("targets.label_match", "invalid_label_match", "标签匹配只能是 and 或 or")
@@ -359,11 +359,13 @@ func validateStepsAt(steps []Step, field string, depth int, add func(string, str
 		switch s.Kind {
 		case StepAction:
 			switch s.Action {
-			case "telemetry", "attribute", "command":
+			case "attribute", "command":
+			case "telemetry":
+				add(f+".action", "unsupported_action", "遥测只读，请改用可写属性或命令")
 			default:
 				add(f+".action", "unsupported_action", "不支持的动作类型: "+s.Action)
 			}
-			if strings.TrimSpace(s.Identifier) == "" && s.Action != "telemetry" && s.Action != "attribute" {
+			if strings.TrimSpace(s.Identifier) == "" && s.Action != "attribute" {
 				add(f+".identifier", "missing_identifier", "命令动作必须指定标识符")
 			}
 			if strings.TrimSpace(s.Value) == "" {

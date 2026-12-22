@@ -252,13 +252,14 @@ func buildStep(a Action, r Resolver) (domain.Step, StepMapping, error) {
 			return domain.Step{}, m, fmt.Errorf("引用的%s %s 不存在或已失效",
 				map[string]string{TypeSingleDevice: "设备", TypeDeviceConfig: "设备配置"}[a.Type], a.Target)
 		}
-		action := "telemetry"
+		var action string
 		switch strings.ToUpper(a.ParamType) {
 		case ParamAttribute:
 			action = "attribute"
 		case ParamCommand:
 			action = "command"
 		case ParamTelemetry:
+			return domain.Step{}, m, fmt.Errorf("遥测只读，请重新配置为可写属性或命令")
 		default:
 			return domain.Step{}, m, fmt.Errorf("未知参数类型 %q", a.ParamType)
 		}

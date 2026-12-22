@@ -68,7 +68,8 @@ func (f *fakeNotifier) Submit(_ context.Context, req ports.NotificationRequest) 
 }
 
 type fakeDirectory struct {
-	devices map[string]ports.Device
+	observeIDs func(int)
+	devices    map[string]ports.Device
 	// err simulates "the directory is reachable but failing". A20's
 	// reconciliation must treat that differently from "the device is gone", so
 	// the fake has to be able to produce it.
@@ -83,6 +84,9 @@ func (d *fakeDirectory) visible(dev ports.Device, tenantID string) bool {
 }
 
 func (d *fakeDirectory) ByIDs(_ context.Context, tenantID string, ids []string) ([]ports.Device, error) {
+	if d.observeIDs != nil {
+		d.observeIDs(len(ids))
+	}
 	if d.err != nil {
 		return nil, d.err
 	}
@@ -286,7 +290,7 @@ func (e *testEnv) tick() runtime.TickResult {
 }
 
 // baseDefinition is the smallest legal automation rule: one condition, one
-// telemetry action on the triggering device.
+// attribute action on the triggering device.
 func (e *testEnv) baseDefinition() domain.Definition {
 	return domain.Definition{
 		Kind:  domain.KindAutomation,
@@ -302,7 +306,7 @@ func (e *testEnv) baseDefinition() domain.Definition {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 }
@@ -468,7 +472,7 @@ func (e *testEnv) waitingDefinition(mode domain.RunMode) domain.Definition {
 	def.Mode = mode
 	def.Steps = []domain.Step{
 		{Kind: domain.StepWait, Wait: domain.Duration(10 * time.Minute)},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 	}
 	return def
 }
@@ -632,7 +636,7 @@ func TestWaitStepResumes(t *testing.T) {
 		t.Fatalf("want exactly 1 command, got %d", e.cmds.count())
 	}
 	cmd, _ := e.cmds.last()
-	if cmd.DeviceID != e.dev1 || cmd.Value != "1" || cmd.Kind != ports.CommandTelemetry {
+	if cmd.DeviceID != e.dev1 || cmd.Value != "1" || cmd.Kind != ports.CommandAttribute {
 		t.Fatalf("unexpected command intent: %+v", cmd)
 	}
 	if cmd.IdempotencyKey == "" {
@@ -652,8 +656,8 @@ func TestBranchUnknownStopsRun(t *testing.T) {
 			Source: "self", Signal: domain.SignalTelemetry, Key: "humidity",
 			Operator: domain.OpGt, Value: "50",
 		}}},
-		Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "1"}},
-		Else: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "0"}},
+		Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "1"}},
+		Else: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "0"}},
 	}}
 	rule := e.createRule(def)
 
@@ -681,8 +685,8 @@ func TestBranchFalseTakesElse(t *testing.T) {
 			Source: "self", Signal: domain.SignalTelemetry, Key: "temperature",
 			Operator: domain.OpGt, Value: "50", Unit: "℃",
 		}}},
-		Then: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "1"}},
-		Else: []domain.Step{{Kind: domain.StepAction, Action: "telemetry", Identifier: "fan", Value: "0"}},
+		Then: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "1"}},
+		Else: []domain.Step{{Kind: domain.StepAction, Action: "attribute", Identifier: "fan", Value: "0"}},
 	}}
 	rule := e.createRule(def)
 
@@ -1017,34 +1021,53 @@ func TestLabelTargetResolvesThroughDirectory(t *testing.T) {
 	}
 }
 
-// TestMaxTargetsCapsFanOut: the per-run target budget is enforced and the excess
-// is recorded, not silently dropped.
-func TestMaxTargetsCapsFanOut(t *testing.T) {
+func TestDefaultBatchDispatchesEveryDevice(t *testing.T) {
 	e := newEnv(t)
 	def := e.baseDefinition()
-	def.Targets = domain.TargetSpec{Labels: []string{"floor-1"}, LabelMatch: "or", MaxTargets: 1}
+	var ids []string
+	for i := 0; i < 401; i++ {
+		id := e.dev1 + "-batch-" + itoa(i)
+		e.addDevice(id, "batch", "sensor", "cfg-batch")
+		ids = append(ids, id)
+	}
+	def.Targets = domain.TargetSpec{DeviceIDs: ids}
 	rule := e.createRule(def)
-
+	var sizes []int
+	e.dir.observeIDs = func(n int) { sizes = append(sizes, n) }
 	e.ingest("ev-cap-1", e.dev1, "temperature", 35.0, "")
 	runs := e.runs(rule.ID)
-	if len(runs) != 1 {
-		t.Fatalf("want 1 run, got %d", len(runs))
+	if len(runs) != 1 || e.cmds.count() != 401 || len(sizes) < 3 {
+		t.Fatalf("runs=%d dispatched=%d lookups=%v", len(runs), e.cmds.count(), sizes)
 	}
-	targets, err := e.st.ListTargets(e.ctx(), runs[0].ID)
-	if err != nil {
-		t.Fatalf("list targets: %v", err)
+	last := sizes[len(sizes)-3:]
+	if last[0] != 200 || last[1] != 200 || last[2] != 1 {
+		t.Fatalf("unexpected batches %v", sizes)
 	}
-	var excluded int
-	for _, tg := range targets {
-		if tg.ReasonCode == "target_budget_exceeded" {
-			excluded++
+	for _, target := range e.targets(runs[0].ID) {
+		if target.Status != "accepted" {
+			t.Fatalf("unexpected target %+v", target)
 		}
 	}
-	if excluded != 1 {
-		t.Fatalf("want 1 excluded by the target budget, got %+v", targets)
+}
+
+func TestTelemetryActionRejectedAtSaveAndExecution(t *testing.T) {
+	e := newEnv(t)
+	def := e.baseDefinition()
+	def.Normalize()
+	if err := domain.Validate(&def); err != nil {
+		t.Fatal(err)
 	}
-	if e.cmds.count() != 1 {
-		t.Fatalf("want 1 command for the capped fan-out, got %d", e.cmds.count())
+	def.Steps[0].Action = "telemetry"
+	if domain.Validate(&def) == nil {
+		t.Fatal("accepted telemetry action")
+	}
+	rule := &store.Rule{ID: runtime.NewID(), TenantID: e.tenant, Name: "legacy", Kind: def.Kind, Enabled: true, Definition: def, DefinitionHash: domain.DefinitionHash(def)}
+	if err := e.st.CreateRule(e.ctx(), rule); err != nil {
+		t.Fatal(err)
+	}
+	e.ingest("ev-read-only", e.dev1, "temperature", 35.0, "")
+	if e.cmds.count() != 0 {
+		t.Fatal("legacy rule dispatched telemetry")
 	}
 }
 

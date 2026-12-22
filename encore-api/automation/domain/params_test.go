@@ -30,7 +30,7 @@ func paramDefinition() Definition {
 		},
 		Targets: TargetSpec{DeviceIDs: []string{"d1"}},
 		Steps: []Step{{
-			Kind: StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 }

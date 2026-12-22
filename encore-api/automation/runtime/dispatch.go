@@ -36,6 +36,9 @@ func (r *Runtime) dispatchOne(ctx context.Context, item *store.OutboxItem) (bool
 			_ = r.store.MarkOutbox(ctx, item.ID, "failed", "", err.Error(), r.Now())
 			return false, "failed", "", err.Error(), nil
 		}
+		if p.Kind != string(ports.CommandAttribute) && p.Kind != string(ports.CommandCommand) {
+			return r.finishDispatch(ctx, item, "failed", "", "仅允许写属性或下发命令，遥测只读", nil)
+		}
 		if r.cmds == nil {
 			_ = r.store.MarkOutbox(ctx, item.ID, "unknown", "", "command owner not configured", r.Now())
 			return false, "unknown", "", "command owner not configured", ports.ErrNotConfigured

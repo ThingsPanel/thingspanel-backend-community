@@ -30,8 +30,8 @@ func motionLightOffV1() *Blueprint {
 			{Key: "motion_value", Label: "有人的值", Type: ParamText, Required: true, Default: "1",
 				Description: "设备上报什么值代表检测到有人"},
 			{Key: "light_metric", Label: "灯控标识符", Type: ParamText, Required: true, Default: "power",
-				Capability:  &Capability{Kind: "telemetry"},
-				Description: "控制灯开关用的字段名"},
+				Capability:  &Capability{Kind: "attribute"},
+				Description: "控制灯开关的可写属性标识符"},
 			{Key: "on_value", Label: "开灯的值", Type: ParamText, Required: true, Default: "1",
 				Description: "写入什么值表示开灯"},
 			{Key: "off_value", Label: "关灯的值", Type: ParamText, Required: true, Default: "0",
@@ -64,10 +64,10 @@ func buildMotionLightOff(v Values) (*domain.Definition, []Issue) {
 		Freshness: freshnessFor(hold),
 		Targets:   domain.TargetSpec{DeviceIDs: []string{v["device"]}},
 		Steps: []domain.Step{
-			{Kind: domain.StepAction, DeviceRef: "target", Action: "telemetry",
+			{Kind: domain.StepAction, DeviceRef: "target", Action: "attribute",
 				Identifier: v["light_metric"], Value: v["on_value"]},
 			{Kind: domain.StepWait, Wait: domain.Duration(hold)},
-			{Kind: domain.StepAction, DeviceRef: "target", Action: "telemetry",
+			{Kind: domain.StepAction, DeviceRef: "target", Action: "attribute",
 				Identifier: v["light_metric"], Value: v["off_value"]},
 		},
 	}, nil

@@ -37,10 +37,10 @@ func TestPostgresNativeCommandRejectsSupersededAndForgedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeRow := func(generation int64) brokercommands.Row {
-		accepted := NativeCommand{TenantID: "tenant-a", DeploymentID: "deployment-a", Kind: "telemetry", DeviceID: "device-a", Value: `{"switch":1}`, Key: "key-a", Scope: "rule-a/device-a", Generation: generation}
+		accepted := NativeCommand{TenantID: "tenant-a", DeploymentID: "deployment-a", Kind: "attribute", DeviceID: "device-a", Value: `{"switch":1}`, Key: "key-a", Scope: "rule-a/device-a", Generation: generation}
 		canonical, _ := json.Marshal(accepted)
 		payload, _ := json.Marshal(brokercommands.PreparedCommand{NativeAutomation: &brokercommands.NativeAutomationProof{DeploymentID: "deployment-a", Scope: scope, Generation: generation}})
-		return brokercommands.Row{TenantID: "tenant-a", DeviceID: "device-a", CallerID: "native-automation:deployment-a", Intent: nativeAutomationPrefix + "telemetry", IdempotencyKey: "key-a", CanonicalRequest: canonical, Payload: payload}
+		return brokercommands.Row{TenantID: "tenant-a", DeviceID: "device-a", CallerID: "native-automation:deployment-a", Intent: nativeAutomationPrefix + "attribute", IdempotencyKey: "key-a", CanonicalRequest: canonical, Payload: payload}
 	}
 	if err := ValidateNativeAutomationCommand(context.Background(), db, makeRow(2)); err != nil {
 		t.Fatal(err)
@@ -82,5 +82,16 @@ func TestLegacyModeFencesNativeCommand(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
 	if err := ValidateNativeAutomationCommand(context.Background(), nil, brokercommands.Row{}); !errors.Is(err, brokercommands.ErrFenced) {
 		t.Fatalf("legacy mode error: %v", err)
+	}
+}
+
+func TestQueuedNativeTelemetryRejectedBeforeDispatch(t *testing.T) {
+	t.Setenv("GOTP_AUTOMATION_MODE", "native")
+	t.Setenv("GOTP_AUTOMATION_BASE_URL", "http://127.0.0.1:8000")
+	t.Setenv("GOTP_AUTOMATION_TOKEN", strings.Repeat("t", 32))
+	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
+	row := brokercommands.Row{Intent: nativeAutomationPrefix + "telemetry"}
+	if err := ValidateNativeAutomationCommand(context.Background(), nil, row); !errors.Is(err, brokercommands.ErrRejected) {
+		t.Fatalf("expected rejection, got %v", err)
 	}
 }

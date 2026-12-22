@@ -33,7 +33,7 @@ func (e *testEnv) manualScene() domain.Definition {
 		},
 		Targets: domain.TargetSpec{DeviceIDs: []string{e.dev1}},
 		Steps: []domain.Step{{
-			Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1",
+			Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1",
 		}},
 	}
 }
@@ -127,7 +127,7 @@ func TestAlarmTabListsOnlyRulesWithAlarmSteps(t *testing.T) {
 
 	withAlarm := e.baseDefinition()
 	withAlarm.Steps = []domain.Step{
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 		{Kind: domain.StepAlarm, AlarmPolicyID: policy.ID},
 	}
 	ruleA := e.createRule(withAlarm)
@@ -309,7 +309,7 @@ func TestManualRunStillHonoursTheRunMode(t *testing.T) {
 	def := e.manualScene()
 	def.Steps = []domain.Step{
 		{Kind: domain.StepWait, Wait: domain.Duration(time.Minute)},
-		{Kind: domain.StepAction, Action: "telemetry", Identifier: "switch", Value: "1"},
+		{Kind: domain.StepAction, Action: "attribute", Identifier: "switch", Value: "1"},
 	}
 	rule := e.createRule(def)
 
