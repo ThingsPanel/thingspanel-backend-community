@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"encore.app/automation/domain"
@@ -28,7 +29,8 @@ var ErrAlreadyDone = errors.New("already done")
 
 // Store wraps the database handle.
 type Store struct {
-	DB *sql.DB
+	subscriptions atomic.Pointer[definitionSnapshot]
+	DB            *sql.DB
 	// MySQL is true when DB came from sqldialect.OpenMySQL: statements are PostgreSQL-style and translated
 	// by the connection, and the few that cannot be translated have a MySQL form chosen with this flag.
 	MySQL bool
@@ -368,7 +370,7 @@ func ruleWhere(tenantID string, f RuleFilter, mysql bool) (string, []any) {
             definition->'targets'->'device_ids' @> to_jsonb($%[1]d::text)
             OR EXISTS (
                 SELECT 1
-                  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(definition->'trigger'->'groups') = 'array' THEN definition->'trigger'->'groups' ELSE '[]'::jsonb END) g,
+                  FROM jsonb_array_elements((CASE WHEN jsonb_typeof(definition->'trigger'->'groups') = 'array' THEN definition->'trigger'->'groups' ELSE '[]'::jsonb END) || (CASE WHEN jsonb_typeof(definition->'recovery'->'groups') = 'array' THEN definition->'recovery'->'groups' ELSE '[]'::jsonb END)) g,
                        jsonb_array_elements(CASE WHEN jsonb_typeof(g->'conditions') = 'array' THEN g->'conditions' ELSE '[]'::jsonb END) c
                  WHERE c->>'device_id' = $%[1]d
             )
@@ -405,7 +407,7 @@ func (s *Store) CandidateRules(ctx context.Context, tenantID, deviceID, deviceCo
            AND r.enabled
            AND (
              EXISTS (
-               SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.definition->'trigger'->'groups') = 'array' THEN r.definition->'trigger'->'groups' ELSE '[]'::jsonb END) g,
+               SELECT 1 FROM jsonb_array_elements((CASE WHEN jsonb_typeof(r.definition->'trigger'->'groups') = 'array' THEN r.definition->'trigger'->'groups' ELSE '[]'::jsonb END) || (CASE WHEN jsonb_typeof(r.definition->'recovery'->'groups') = 'array' THEN r.definition->'recovery'->'groups' ELSE '[]'::jsonb END)) g,
                              jsonb_array_elements(CASE WHEN jsonb_typeof(g->'conditions') = 'array' THEN g->'conditions' ELSE '[]'::jsonb END) c
                 WHERE (c->>'source' = 'self' OR c->>'source' IS NULL
                        OR (c->>'source' = 'device' AND c->>'device_id' = $2))

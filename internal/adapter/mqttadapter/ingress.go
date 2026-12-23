@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -273,6 +274,26 @@ func (a *Adapter) HandleIngressMessage(topic string, body []byte, retained bool)
 		}
 		return nil
 	}
+	return a.publishIngress(msg)
+}
+
+func (a *Adapter) publishIngress(msg *uplink.DeviceMessage) error {
+	if msg.Type == "telemetry" && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+		// One buffered result per delivery. Paho invokes handlers concurrently,
+		// so waiting here does not prevent the writer from accumulating a batch.
+		result := make(chan error, 1)
+		msg.CommitResult = result
+		ctx := a.adapterContext()
+		if err := a.bus.PublishContext(ctx, msg); err != nil {
+			return err
+		}
+		select {
+		case err := <-result:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return a.bus.Publish(msg)
 }
 func classifyIngressTopic(topic string) (string, string, error) {
@@ -342,5 +363,5 @@ func (a *Adapter) HandleStateMessage(topic string, body []byte, retained bool) e
 	if decision.Status == "online" {
 		value = []byte("1")
 	}
-	return a.bus.Publish(&uplink.DeviceMessage{Type: uplink.MessageTypeStatus, DeviceID: observation.Principal.DeviceID, TenantID: observation.Principal.TenantID, Timestamp: observation.ObservedAt.UnixMilli(), Payload: value, Metadata: map[string]interface{}{"device_id": observation.Principal.DeviceID, "source": "broker_connection", "source_protocol": "mqtt", "transport_profile": "ingress_v1", "connection_id": observation.ConnectionID, "node_boot_id": observation.NodeBootID, "event_seq": observation.EventSeq, "route_epoch": observation.RouteEpoch}})
+	return a.bus.WakeBrokerProjection(&uplink.DeviceMessage{Type: uplink.MessageTypeStatus, DeviceID: observation.Principal.DeviceID, TenantID: observation.Principal.TenantID, Timestamp: observation.ObservedAt.UnixMilli(), Payload: value, Metadata: map[string]interface{}{"device_id": observation.Principal.DeviceID, "source": "broker_connection", "source_protocol": "mqtt", "transport_profile": "ingress_v1", "connection_id": observation.ConnectionID, "node_boot_id": observation.NodeBootID, "event_seq": observation.EventSeq, "route_epoch": observation.RouteEpoch}})
 }

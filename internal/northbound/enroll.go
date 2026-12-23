@@ -60,10 +60,23 @@ func EventIDFor(receiptID, deviceID, kind string) string {
 // telemetry rows are one unit. Capacity rejection is NOT an error; it is
 // recorded separately so the two situations stay distinguishable.
 func EnrollTelemetry(ctx context.Context, tx *gorm.DB, in TelemetryInput) error {
-	if len(in.Values) == 0 {
+	return enrollTelemetry(ctx, tx, in, nil)
+}
+
+// TelemetryBatch snapshots subscriptions once per tenant for a single serial
+// transaction. Capacity and rejection accounting still run for every event.
+func TelemetryBatch(ctx context.Context, tx *gorm.DB) func(TelemetryInput) error {
+	subscriptions := make(map[string]bool)
+	return func(in TelemetryInput) error {
+		return enrollTelemetry(ctx, tx, in, subscriptions)
+	}
+}
+
+func enrollTelemetry(ctx context.Context, tx *gorm.DB, in TelemetryInput, subscriptions map[string]bool) error {
+	if !Enabled() || len(in.Values) == 0 {
 		return nil
 	}
-	return enroll(ctx, tx, enrollArgs{
+	return enrollSubscribed(ctx, tx, subscriptions, enrollArgs{
 		TenantID:   in.TenantID,
 		DeviceID:   in.DeviceID,
 		EventID:    EventIDFor(in.ReceiptID, in.DeviceID, TypeTelemetry),
@@ -103,6 +116,10 @@ type enrollArgs struct {
 
 // enroll is the single write path into the source outbox.
 func enroll(ctx context.Context, tx *gorm.DB, a enrollArgs) error {
+	return enrollSubscribed(ctx, tx, nil, a)
+}
+
+func enrollSubscribed(ctx context.Context, tx *gorm.DB, subscriptions map[string]bool, a enrollArgs) error {
 	cfg := Current()
 	if !cfg.Enabled {
 		return nil
@@ -119,12 +136,19 @@ func enroll(ctx context.Context, tx *gorm.DB, a enrollArgs) error {
 	// The cache is derived from the northbound service and refreshed by the
 	// relay; when the refresh fails the previous value is kept, so an outage
 	// slows the handoff instead of silently dropping data.
-	var subscribed int64
-	if err := quiet.Raw(`SELECT count(*) FROM northbound_source_tenants
+	active, known := subscriptions[a.TenantID]
+	if !known {
+		var subscribed int64
+		if err := quiet.Raw(`SELECT count(*) FROM northbound_source_tenants
 		WHERE tenant_id = ? AND active_pipelines > 0`, a.TenantID).Scan(&subscribed).Error; err != nil {
-		return err
+			return err
+		}
+		active = subscribed != 0
+		if subscriptions != nil {
+			subscriptions[a.TenantID] = active
+		}
 	}
-	if subscribed == 0 {
+	if !active {
 		return nil
 	}
 

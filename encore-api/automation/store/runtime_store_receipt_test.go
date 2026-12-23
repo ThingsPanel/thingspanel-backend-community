@@ -97,6 +97,18 @@ func (c *receiptConn) QueryContext(ctx context.Context, q string, _ []driver.Nam
 		}
 		return &receiptRows{value: int64(9)}, nil
 	}
+	if q == "SELECT seq FROM auto_telemetry_keys WHERE event_id=$1 AND packed" {
+		c.state.add("packed-lookup")
+		switch c.state.mode {
+		case "packed":
+			return &receiptRows{value: int64(57)}, nil
+		case "no-rows":
+			return &receiptRows{empty: true}, nil
+		default:
+			c.state.add("unexpected-packed-lookup")
+			return nil, errors.New("unexpected packed lookup")
+		}
+	}
 	if !strings.Contains(q, "SELECT seq FROM auto_inbox") {
 		c.state.add("unexpected-query")
 		return nil, errors.New("unexpected query")
@@ -113,7 +125,7 @@ func (c *receiptConn) QueryContext(ctx context.Context, q string, _ []driver.Nam
 		return nil, ctx.Err()
 	case "deadline":
 		return nil, context.DeadlineExceeded
-	case "no-rows":
+	case "no-rows", "packed":
 		return &receiptRows{empty: true}, nil
 	case "scan-error":
 		return &receiptRows{value: "not-an-integer"}, nil
@@ -157,7 +169,7 @@ func TestInsertEventReceiptOutcomes(t *testing.T) {
 		seq       int64
 		wantErr   error
 	}{
-		{"new", false, 9, nil}, {"duplicate", true, 42, nil}, {"query-error", false, 0, errors.New("failure")},
+		{"new", false, 9, nil}, {"duplicate", true, 42, nil}, {"packed", true, 57, nil}, {"query-error", false, 0, errors.New("failure")},
 		{"cancel", false, 0, context.Canceled}, {"cancel-live", false, 0, context.Canceled}, {"deadline", false, 0, context.DeadlineExceeded},
 		{"no-rows", false, 0, errors.New("failure")}, {"scan-error", false, 0, errors.New("failure")},
 		{"zero", false, 0, errors.New("failure")}, {"negative", false, 0, errors.New("failure")},
@@ -206,6 +218,9 @@ func TestIngestReceiptFailureDoesNotProject(t *testing.T) {
 			receipt, err := rt.Ingest(context.Background(), store.IngestEvent{EventID: "event", TenantID: "tenant", DeviceID: "device", Signal: domain.SignalTelemetry, Key: "temp", Value: 1})
 			if err == nil || receipt != nil {
 				t.Fatalf("receipt=%+v err=%v", receipt, err)
+			}
+			if mode == "no-rows" && strings.Join(f.snapshot(), ",") != "next-seq,insert,lookup,packed-lookup" {
+				t.Fatalf("missing receipt must stop after both lookups: %v", f.snapshot())
 			}
 			if strings.Contains(strings.Join(f.snapshot(), ","), "unexpected") {
 				t.Fatal("runtime reached projection or evaluation")

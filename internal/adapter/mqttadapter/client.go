@@ -3,6 +3,7 @@ package mqttadapter
 import (
 	"context"
 	"errors"
+	"project/internal/brokerledger"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -45,7 +46,11 @@ func CreateMQTTClientContext(ctx context.Context, config MQTTConfig, logger *log
 		logger = logrus.StandardLogger()
 	}
 	var cancel context.CancelFunc
-	ctx, cancel = context.WithTimeout(ctx, connectStartupLimit)
+	startup := connectStartupLimit
+	if config.ManualAck && brokerledger.FanoutEnabled() {
+		startup = 2 * time.Minute
+	}
+	ctx, cancel = context.WithTimeout(ctx, startup)
 	defer cancel()
 
 	opts := newMQTTClientOptions(config, logger)
@@ -64,7 +69,7 @@ func CreateMQTTClientContext(ctx context.Context, config MQTTConfig, logger *log
 		}
 
 		token := client.Connect()
-		if err := WaitTokenContext(ctx, token, connectAttemptTimeout); err == nil {
+		if err := WaitTokenContext(ctx, token, opts.ConnectTimeout); err == nil {
 			logger.WithField("client_id", clientID).Info("MQTT Adapter client created and connected")
 			return client, nil
 		} else if ctx.Err() != nil {
@@ -111,6 +116,10 @@ func newMQTTClientOptions(config MQTTConfig, logger *logrus.Logger) *mqtt.Client
 	opts.SetAutoReconnect(true)
 	opts.SetConnectRetry(false) // 首次启动重试受 ctx 管理，连接后由 AutoReconnect 管理。
 	opts.SetConnectTimeout(connectAttemptTimeout)
+	// A large persistent session may take longer than a fresh CONNECT to resume.
+	if config.ManualAck && brokerledger.FanoutEnabled() {
+		opts.SetConnectTimeout(45 * time.Second)
+	}
 	opts.SetConnectRetryInterval(connectRetryInterval)
 	opts.SetMaxReconnectInterval(200 * time.Second)
 	opts.SetAutoAckDisabled(config.ManualAck)

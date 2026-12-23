@@ -108,7 +108,16 @@ func New(cfg Config) (*Driver, error) {
 		cfg.Timeout = 2 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Driver{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, sessions: map[uintptr]*session{}, pending: map[string]*session{}, bootID: nonce(), ctx: ctx, cancel: cancel}
+	// Preserve the default TLS and proxy policy but retain owner connections
+	// across authentication bursts instead of redialing on every grant tick.
+	transport := http.DefaultTransport
+	if base, ok := transport.(*http.Transport); ok {
+		pool := base.Clone()
+		pool.MaxIdleConnsPerHost = min(cfg.MaxPending, 64)
+		pool.IdleConnTimeout = 25 * time.Second
+		transport = pool
+	}
+	d := &Driver{cfg: cfg, http: &http.Client{Transport: transport, Timeout: cfg.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, sessions: map[uintptr]*session{}, pending: map[string]*session{}, bootID: nonce(), ctx: ctx, cancel: cancel}
 	if cfg.RuntimeFencing {
 		started := time.Now()
 		response, e := d.requestRuntime(nil)
@@ -475,6 +484,9 @@ func (d *Driver) Rewrite(ptr uintptr, topic string, payload []byte, qos byte, re
 func base64Topic(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 func (d *Driver) Close() {
 	d.cancel()
+	if d.http != nil {
+		d.http.CloseIdleConnections()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, s := range d.sessions {

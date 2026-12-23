@@ -77,7 +77,7 @@ func newTelemetryBrokerFixture(t *testing.T) *telemetryBrokerFixture {
 	// These mirror only the legacy Community storage tables touched by the writer.
 	// Broker tables are always installed from their numbered SQL migrations.
 	for _, ddl := range []string{
-		`CREATE TABLE devices (id varchar(36) PRIMARY KEY, tenant_id varchar(36) NOT NULL, is_enabled varchar(36) NOT NULL DEFAULT 'enabled', parent_id varchar(36), device_number varchar(36) NOT NULL DEFAULT '', voucher varchar(500) NOT NULL DEFAULT '')`,
+		`CREATE TABLE devices (id varchar(36) PRIMARY KEY, tenant_id varchar(36) NOT NULL, is_enabled varchar(36) NOT NULL DEFAULT 'enabled', parent_id varchar(36), device_config_id varchar(36), device_number varchar(36) NOT NULL DEFAULT '', voucher varchar(500) NOT NULL DEFAULT '')`,
 		`CREATE TABLE telemetry_datas (device_id varchar(36) NOT NULL, "key" varchar(255) NOT NULL, ts int8 NOT NULL, bool_v bool, number_v float8, string_v text, tenant_id varchar(36), PRIMARY KEY(device_id,"key",ts))`,
 		`CREATE TABLE telemetry_current_datas (device_id varchar(36) NOT NULL, "key" varchar(255) NOT NULL, ts timestamptz NOT NULL, bool_v bool, number_v float8, string_v text, tenant_id varchar(36), PRIMARY KEY(device_id,"key"))`,
 	} {
@@ -446,4 +446,82 @@ func assertTelemetryCount(t *testing.T, db *gorm.DB, table, where string, args .
 	if got != int64(want) {
 		t.Fatalf("%s(%s) rows=%d want=%d", table, where, got, want)
 	}
+}
+
+func TestTrustedTelemetryDirectBatchReplayAndConflict(t *testing.T) {
+	f := newTelemetryBrokerFixture(t)
+	w := telemetryBrokerWriter(f)
+	var items []*telemetryBatchItem
+	for _, id := range []string{"direct-a", "direct-b"} {
+		f.insertDevice(t, "tenant", id, "")
+		f.insertBinding(t, "tenant", id, "cell", 1, "active")
+		items = append(items, telemetryTrustedItem("tenant", id, id, uuid.NewString(), "cell", 1, time.Now().UnixMilli(), "temperature", 23.0))
+	}
+	for i := 0; i < 2; i++ {
+		accepted, _, failed, err := w.commitTrustedTelemetry(items)
+		if err != nil || failed != 0 || len(accepted) != 2 {
+			t.Fatalf("commit %d: %d failed, %v", i, failed, err)
+		}
+	}
+	for _, table := range []string{"broker_ingress_receipts", "broker_ingress_effects", "broker_telemetry_activity", "telemetry_datas", "broker_state_projection_queue"} {
+		assertTelemetryCount(t, f.db, table, "tenant_id=?", "tenant", 2)
+	}
+	items[0].points[0].Value = 999.0
+	if _, _, _, err := w.commitTrustedTelemetry(items); err == nil {
+		t.Fatal("conflicting replay accepted")
+	}
+}
+
+func TestTrustedTelemetrySetConflictAndLatest(t *testing.T) {
+	f := newTelemetryBrokerFixture(t)
+	var points []TelemetryData
+	for i := 0; i < 100; i++ {
+		v := float64(i)
+		points = append(points, TelemetryData{TenantID: "t", DeviceID: "d", Key: "x", TS: 1700000000000 + int64(i), NumberV: &v})
+	}
+	for _, want := range []int{100, 0} {
+		err := f.db.Transaction(func(tx *gorm.DB) error {
+			n, err := writeTelemetryWinners(tx, points)
+			if err == nil && n != want {
+				t.Errorf("inserted %d want %d", n, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := -100.0
+		points[99].NumberV = &v
+	}
+	assertTelemetryCount(t, f.db, "telemetry_current_datas", "number_v=?", 99, 1)
+}
+
+func TestTrustedTelemetryPreservesConnectionRecheck(t *testing.T) {
+	f := newTelemetryBrokerFixture(t)
+	w := telemetryBrokerWriter(f)
+	devices := []string{"direct-a", "direct-b"}
+	for _, id := range devices {
+		f.insertDevice(t, "tenant", id, "")
+		f.insertBinding(t, "tenant", id, "cell", 1, "active")
+	}
+	commit := func(ts int64) {
+		var batch []*telemetryBatchItem
+		for _, id := range devices {
+			batch = append(batch, telemetryTrustedItem("tenant", id, id, uuid.NewString(), "cell", 1, ts, "temperature", 23.0))
+		}
+		if _, _, failed, err := w.commitTrustedTelemetry(batch); err != nil || failed != 0 {
+			t.Fatalf("commit %v %v", failed, err)
+		}
+	}
+	now := time.Now().UnixMilli()
+	commit(now - 1000)
+	for _, sql := range []string{"DELETE FROM broker_state_projection_queue WHERE tenant_id='tenant'", "UPDATE broker_telemetry_activity SET next_check_at=now()+interval '1 minute' WHERE tenant_id='tenant'", "UPDATE devices SET device_config_id='configured' WHERE id='direct-b'"} {
+		if err := f.db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(now)
+	assertTelemetryCount(t, f.db, "broker_state_projection_queue", "device_id=?", "direct-a", 0)
+	assertTelemetryCount(t, f.db, "broker_state_projection_queue", "device_id=?", "direct-b", 1)
+	assertTelemetryCount(t, f.db, "broker_telemetry_activity", "next_check_at>now() AND device_id=?", "direct-a", 1)
 }

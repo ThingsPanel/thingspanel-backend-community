@@ -380,8 +380,19 @@ func (s *MQTTService) configureBrokerIngress(ctx context.Context, adapter *mqtta
 		if err != nil {
 			return err
 		}
+		shared := brokerledger.FanoutEnabled()
+		if shared {
+			if err := s.app.DB.WithContext(ctx).Exec("SELECT history_at,automation_at FROM broker_telemetry_fanout LIMIT 0").Error; err != nil {
+				return err
+			}
+		}
 		worker.processEffects = func(ctx context.Context) (bool, error) {
-			return service.ProcessBrokerNativeAutomationEffect(ctx, s.app.DB, worker.cell, client.Deliver)
+			if shared {
+				worked, e := service.ProcessFanout(ctx, s.app.DB, worker.cell, client.DeliverTelemetry)
+				legacy, other := service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
+				return worked || legacy, errors.Join(e, other)
+			}
+			return service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
 		}
 	}
 	if err := worker.Start(ctx); err != nil {

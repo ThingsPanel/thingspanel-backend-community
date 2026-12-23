@@ -76,7 +76,7 @@ func automationPG(t *testing.T) *gorm.DB {
 		last_error varchar(512) NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), processed_at timestamptz)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"005_ingress_effects.sql", "006_commands.sql", "009_automation_actions.sql"} {
+	for _, file := range []string{"005_ingress_effects.sql", "006_commands.sql", "009_automation_actions.sql", "026_telemetry_fanout.sql"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "sql", "broker", file))
 		if err != nil {
 			t.Fatal(err)

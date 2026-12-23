@@ -32,6 +32,11 @@ func (r *Runtime) Ingest(ctx context.Context, e store.IngestEvent) (*store.Recei
 		return rec, nil
 	}
 
+	// The receipt now suppresses duplicate deliveries. Finish this event even
+	// if the HTTP caller disconnects, otherwise a retry skips its actions.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
 	// A repeated online report carries no new information. Devices re-announce
 	// online on every reconnect, so without this check each reconnect would
 	// start another run and look like a fresh event. The receipt is still

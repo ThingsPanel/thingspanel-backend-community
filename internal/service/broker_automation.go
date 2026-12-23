@@ -66,12 +66,32 @@ func readAutomationPolicy(ctx context.Context, tx *gorm.DB, tenant, scene string
 	return p, fmt.Sprintf("%x", h[:]), nil
 }
 
+// Receipt references apply only to unmodified direct telemetry. They must
+// never resolve through a gateway, a foreign tenant, or a different stream.
+type automationSource struct {
+	DeviceID   string
+	RouteEpoch uint64
+	Stream     string
+	Payload    []byte
+}
+
+func (t *automationTrigger) resolve(source automationSource, device string) bool {
+	if !t.ReceiptValues {
+		return true
+	}
+	if t.Type != model.TRIGGER_PARAM_TYPE_TEL || t.Delegation != nil || t.Values != nil || source.Stream != "telemetry_sample" || source.DeviceID != device {
+		return false
+	}
+	return json.Unmarshal(source.Payload, &t.Values) == nil && len(t.Values) > 0
+}
+
 type automationTrigger struct {
-	Delegation *bc.Delegation         `json:"delegated_route,omitempty"`
-	Type       string                 `json:"trigger_param_type"`
-	Values     map[string]interface{} `json:"trigger_values"`
-	Cell       string                 `json:"broker_cell"`
-	Epoch      uint64                 `json:"route_epoch"`
+	ReceiptValues bool                   `json:"receipt_values,omitempty"`
+	Delegation    *bc.Delegation         `json:"delegated_route,omitempty"`
+	Type          string                 `json:"trigger_param_type"`
+	Values        map[string]interface{} `json:"trigger_values"`
+	Cell          string                 `json:"broker_cell"`
+	Epoch         uint64                 `json:"route_epoch"`
 }
 
 // ProcessBrokerAutomationEffect plans at most one durable trigger in this cell.
@@ -102,11 +122,8 @@ func ProcessBrokerAutomationEffect(ctx context.Context, db *gorm.DB, cell string
 			return delegationErr
 		}
 		// Lock the authenticated transport's route before the effect, matching ingress.
-		var source struct {
-			DeviceID   string
-			RouteEpoch uint64
-		}
-		if e := tx.Table("broker_ingress_receipts").Select("device_id,route_epoch").Where("id=? AND tenant_id=? AND broker_cell=?", candidate.ReceiptID, candidate.TenantID, cell).Take(&source).Error; e != nil {
+		var source automationSource
+		if e := tx.Table("broker_ingress_receipts").Select("device_id,route_epoch,stream,payload").Where("id=? AND tenant_id=? AND broker_cell=?", candidate.ReceiptID, candidate.TenantID, cell).Take(&source).Error; e != nil {
 			return e
 		}
 		var binding struct {
@@ -139,7 +156,7 @@ func ProcessBrokerAutomationEffect(ctx context.Context, db *gorm.DB, cell string
 		if e := json.Unmarshal(effect.Payload, &trigger); e != nil {
 			return terminal("failed", "invalid persisted automation trigger")
 		}
-		if trigger.Cell != cell || trigger.Epoch != source.RouteEpoch {
+		if trigger.Cell != cell || trigger.Epoch != source.RouteEpoch || !trigger.resolve(source, effect.DeviceID) {
 			return terminal("fenced", "persisted trigger route does not match its receipt")
 		}
 		var device model.Device

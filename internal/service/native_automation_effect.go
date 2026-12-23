@@ -30,11 +30,8 @@ func ProcessBrokerNativeAutomationEffect(ctx context.Context, db *gorm.DB, cell 
 		if delegationErr != nil && !errors.Is(delegationErr, brokerroute.ErrFenced) && !errors.Is(delegationErr, brokerroute.ErrConnecting) {
 			return delegationErr
 		}
-		var source struct {
-			DeviceID   string
-			RouteEpoch uint64
-		}
-		if err := tx.Table("broker_ingress_receipts").Select("device_id,route_epoch").Where("id=? AND tenant_id=? AND broker_cell=?", candidate.ReceiptID, candidate.TenantID, cell).Take(&source).Error; err != nil {
+		var source automationSource
+		if err := tx.Table("broker_ingress_receipts").Select("device_id,route_epoch,stream,payload").Where("id=? AND tenant_id=? AND broker_cell=?", candidate.ReceiptID, candidate.TenantID, cell).Take(&source).Error; err != nil {
 			return err
 		}
 		var binding struct {
@@ -62,7 +59,7 @@ func ProcessBrokerNativeAutomationEffect(ctx context.Context, db *gorm.DB, cell 
 			return fence("automation trigger outside execution window")
 		}
 		var trigger automationTrigger
-		if json.Unmarshal(claimed.Payload, &trigger) != nil || trigger.Cell != cell || trigger.Epoch != source.RouteEpoch {
+		if json.Unmarshal(claimed.Payload, &trigger) != nil || trigger.Cell != cell || trigger.Epoch != source.RouteEpoch || !trigger.resolve(source, claimed.DeviceID) {
 			return fence("invalid persisted trigger route")
 		}
 		var device model.Device

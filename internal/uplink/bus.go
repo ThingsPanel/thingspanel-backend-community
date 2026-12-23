@@ -239,3 +239,25 @@ func (b *Bus) GetChannelStats() map[string]interface{} {
 		"response_queue": len(b.responseChan), "buffer_size": b.bufferSize,
 	}
 }
+
+// WakeBrokerProjection is only for observations already committed together
+// with a dirty key. The state worker polls those keys even without this hint.
+// A saturated hint channel must not block MQTT ACKs for unrelated telemetry.
+func (b *Bus) WakeBrokerProjection(msg *DeviceMessage) error {
+	if msg == nil || msg.Type != MessageTypeStatus || msg.TenantID == "" || msg.DeviceID == "" || msg.Metadata["source"] != "broker_connection" {
+		return errors.New("invalid projection hint")
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.closed {
+		return ErrBusClosed
+	}
+	select {
+	case b.statusChan <- msg:
+		return nil
+	case <-b.done:
+		return ErrBusClosed
+	default:
+		return nil
+	}
+}

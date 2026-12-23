@@ -83,4 +83,13 @@ func TestDeviceRuleQueriesWithNonArrayTriggers(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("unrelated count=%d err=%v", n, err)
 	}
+	// Recovery-only keys must wake the rule even without a device binding.
+	if _, err = db.Exec(`UPDATE auto_rules SET definition=jsonb_set(definition,'{recovery}', '{"groups":[{"conditions":[{"source":"device","device_id":"device-a","signal":"telemetry","key":"reset"}]}]}'::jsonb) WHERE id='h'`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.CandidateRules(ctx, "tenant-a", "device-a", "", "telemetry", "reset")
+	if err != nil || len(rows) != 1 || rows[0].ID != "h" {
+		t.Fatalf("recovery candidates=%v err=%v", rows, err)
+	}
+
 }

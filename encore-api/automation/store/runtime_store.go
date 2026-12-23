@@ -99,7 +99,11 @@ func (s *Store) InsertEvent(ctx context.Context, e *IngestEvent) (*Receipt, erro
 	}
 	if n == 0 {
 		var existing int64
-		if err := s.DB.QueryRowContext(ctx, `SELECT seq FROM auto_inbox WHERE event_id=$1`, e.EventID).Scan(&existing); err != nil {
+		err := s.DB.QueryRowContext(ctx, `SELECT seq FROM auto_inbox WHERE event_id=$1`, e.EventID).Scan(&existing)
+		if errors.Is(err, sql.ErrNoRows) && !s.MySQL && e.Signal == domain.SignalTelemetry {
+			err = s.DB.QueryRowContext(ctx, `SELECT seq FROM auto_telemetry_keys WHERE event_id=$1 AND packed`, e.EventID).Scan(&existing)
+		}
+		if err != nil {
 			return nil, receiptOutcomeUnavailable(ctx, err)
 		}
 		if existing <= 0 {
