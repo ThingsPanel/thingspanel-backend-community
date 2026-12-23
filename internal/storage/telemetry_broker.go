@@ -30,6 +30,7 @@ func (e *telemetryCommitUnknown) Error() string {
 }
 func (e *telemetryCommitUnknown) Unwrap() error { return e.err }
 
+var errEffectCapacity = errors.New("trusted telemetry automation capacity exceeded")
 var errTelemetryRouteFenced = errors.New("trusted telemetry route is fenced")
 
 type telemetryEffectBudget struct {
@@ -43,12 +44,23 @@ type telemetryBinding struct {
 }
 
 // doFlushTrusted keeps batching while making the final SQL write and its
-// automation intent atomic with the authoritative transport route. This does
-// not move the ordinary-telemetry MQTT ACK boundary out of the memory bus.
+// automation intent atomic with the authoritative transport route. Only a successful commit
+// releases the optional direct telemetry ACK.
 func (w *telemetryWriter) doFlushTrusted(batch []*telemetryBatchItem) {
 	accepted, written, failed, err := w.commitTrustedTelemetry(batch)
+	// Capacity errors have already rolled back. Give the consumer time to
+	// drain without turning a full batch into hundreds of competing transactions.
+	for delay := 50 * time.Millisecond; errors.Is(err, errEffectCapacity) && delay <= time.Second; delay *= 2 {
+		select {
+		case <-w.stopCh:
+			delay = 2 * time.Second
+		case <-time.After(delay):
+			accepted, written, failed, err = w.commitTrustedTelemetry(batch)
+		}
+	}
 	var unknown *telemetryCommitUnknown
 	if errors.As(err, &unknown) {
+		finishTrustedDeliveries(batch, nil, err)
 		for _, item := range batch {
 			if item != nil {
 				w.debug.Record(item.deviceID, "uplink", "telemetry_storage", "storage_outcome_unknown")
@@ -63,11 +75,12 @@ func (w *telemetryWriter) doFlushTrusted(batch []*telemetryBatchItem) {
 	if err != nil && len(batch) > 1 {
 		// Best-effort fallback retains the SAME fencing transaction per item.
 		// Never fall through to the legacy writer after a trusted batch error.
-		for _, item := range batch {
-			w.doFlushTrusted([]*telemetryBatchItem{item})
-		}
+		mid := len(batch) / 2
+		w.doFlushTrusted(batch[:mid])
+		w.doFlushTrusted(batch[mid:])
 		return
 	}
+	finishTrustedDeliveries(batch, accepted, err)
 	if err != nil {
 		for _, item := range batch {
 			if item != nil {
@@ -112,7 +125,13 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 		return nil, 0, telemetryPointCount(batch), errors.New("trusted telemetry database unavailable")
 	}
 	duplicatesCommitted := 0
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// A large batch includes route lock wait, history, current values and
+	// durable effects. A deadline during COMMIT cannot be safely retried.
+	timeout := 5 * time.Second
+	if len(batch) > 1 {
+		timeout = 25 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	tx := w.db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(ctx).Begin(&sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if tx.Error != nil {
@@ -142,9 +161,55 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 		for id := range tenants {
 			names = append(names, id)
 		}
+		direct := len(batch) > 1 && len(names) == 1
+		seen := map[string]bool{}
+		for _, it := range batch {
+			if validTrustedTelemetry(it) != nil || it.route.Delegation != nil || it.deviceID != it.route.TransportDeviceID || seen[it.route.ReceiptID] {
+				direct = false
+				break
+			}
+			seen[it.route.ReceiptID] = true
+		}
+		// Keep migrations, delegated writes and other effect producers exclusive.
+		// Direct writers may share admission with connection observations. Serialize
+		// their budget check separately. Queued writers check before row locks.
+		admission := "SELECT pg_advisory_xact_lock(hashtext(?))"
+		if direct {
+			admission = "SELECT pg_advisory_xact_lock_shared(hashtext(?))"
+		}
 		sort.Strings(names)
 		for _, id := range names {
-			if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", id).Error; e != nil {
+			if e := tx.Exec(admission, id).Error; e != nil {
+				return e
+			}
+		}
+		queuedDirect := direct && w.pipelineEnabled()
+		budgets := map[string]*telemetryEffectBudget{}
+		loadBudget := func(tenant string) error {
+			budget := &telemetryEffectBudget{}
+			if e := tx.Table("broker_ingress_effects").Select("count(*) AS count,coalesce(sum(octet_length(payload::text)),0) AS bytes").Where("tenant_id=? AND state='pending'", tenant).Scan(budget).Error; e != nil {
+				return e
+			}
+			if queuedDirect && brokerledger.FanoutEnabled() {
+				var usage telemetryEffectBudget
+				if e := tx.Raw(`SELECT coalesce(sum(cardinality(receipt_ids)),0) count,coalesce(sum(payload_bytes),0) bytes FROM broker_telemetry_fanout WHERE tenant_id=? AND (automation_at IS NULL OR history_at IS NULL)`, tenant).Scan(&usage).Error; e != nil {
+					return e
+				}
+				budget.Count += usage.Count
+				budget.Bytes += usage.Bytes
+			}
+			budgets[tenant] = budget
+			return nil
+		}
+		const lockBudget = "SELECT pg_advisory_xact_lock(hashtext('telemetry-budget'),hashtext(?))"
+		if queuedDirect {
+			if e := tx.Exec(lockBudget, names[0]).Error; e != nil {
+				return e
+			}
+			if e := loadBudget(names[0]); e != nil {
+				return e
+			}
+			if e := checkDirectSlots(tx, batch, budgets[names[0]]); e != nil {
 				return e
 			}
 		}
@@ -159,15 +224,49 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 			return keys[i].transport < keys[j].transport
 		})
 		current := map[bindingKey]telemetryBinding{}
-		for _, key := range keys {
-			var binding telemetryBinding
-			r := tx.Table("broker_transport_bindings").Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id=? AND device_id=?", key.tenant, key.transport).Take(&binding)
-			if r.Error != nil && !errors.Is(r.Error, gorm.ErrRecordNotFound) {
-				return r.Error
+		connectionOnly := map[string]bool{}
+		for start := 0; start < len(keys); {
+			end := start
+			var ids []string
+			for end < len(keys) && keys[end].tenant == keys[start].tenant {
+				ids = append(ids, keys[end].transport)
+				end++
 			}
-			if r.Error == nil {
-				current[key] = binding
+			if direct {
+				// Drain the sorted binding locks before acquiring any device
+				// locks. MATERIALIZED alone permits lazy consumption, so the
+				// uncorrelated count is a one-time gate on the device query.
+				var rows []struct {
+					DeviceID, BrokerCell, Phase string
+					RouteEpoch                  uint64
+					ConnectionOnly              bool
+				}
+				if err := tx.Raw(`WITH locked AS MATERIALIZED (
+ SELECT tenant_id,device_id,broker_cell,phase,route_epoch
+ FROM broker_transport_bindings WHERE tenant_id=? AND device_id IN ?
+ ORDER BY device_id FOR SHARE
+ )
+ SELECT b.device_id,b.broker_cell,b.phase,b.route_epoch,
+ coalesce(d.device_config_id,'')='' AS connection_only
+ FROM locked b JOIN devices d ON d.tenant_id=b.tenant_id AND d.id=b.device_id
+ WHERE (SELECT count(*) FROM locked)>0 AND d.is_enabled='enabled' AND coalesce(d.parent_id,'')=''
+ ORDER BY d.id FOR SHARE OF d`, keys[start].tenant, ids).Scan(&rows).Error; err != nil {
+					return err
+				}
+				for _, r := range rows {
+					current[bindingKey{keys[start].tenant, r.DeviceID}] = telemetryBinding{TenantID: keys[start].tenant, DeviceID: r.DeviceID, BrokerCell: r.BrokerCell, Phase: r.Phase, RouteEpoch: r.RouteEpoch}
+					connectionOnly[r.DeviceID] = r.ConnectionOnly
+				}
+			} else {
+				var locked []telemetryBinding
+				if err := tx.Table("broker_transport_bindings").Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id=? AND device_id IN ?", keys[start].tenant, ids).Order("device_id").Find(&locked).Error; err != nil {
+					return err
+				}
+				for _, r := range locked {
+					current[bindingKey{r.TenantID, r.DeviceID}] = r
+				}
 			}
+			start = end
 		}
 		for _, item := range batch {
 			if validTrustedTelemetry(item) != nil {
@@ -189,11 +288,13 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 					return e
 				}
 			}
-			if e := validateTelemetryAncestry(tx, item); errors.Is(e, errTelemetryRouteFenced) {
-				failed += len(item.points)
-				continue
-			} else if e != nil {
-				return e
+			if !direct {
+				if e := validateTelemetryAncestry(tx, item); errors.Is(e, errTelemetryRouteFenced) {
+					failed += len(item.points)
+					continue
+				} else if e != nil {
+					return e
+				}
 			}
 			accepted = append(accepted, item)
 		}
@@ -201,7 +302,8 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 			return nil
 		}
 		history, _, duplicates := w.deduplicateAndConvert(accepted)
-		if len(history) > 0 {
+		asyncPoints := queuedDirect && len(history) > 0
+		if len(history) > 0 && !asyncPoints {
 			var e error
 			written, e = w.historyStore().AppendInTx(tx, history)
 			if e != nil {
@@ -209,15 +311,24 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 			}
 		}
 
-		budgets := map[string]*telemetryEffectBudget{}
+		if direct && !queuedDirect {
+			if e := tx.Exec(lockBudget, names[0]).Error; e != nil {
+				return e
+			}
+		}
 		for _, item := range accepted {
-			budget := budgets[item.tenantID]
-			if budget == nil {
-				budget = &telemetryEffectBudget{}
-				if e := tx.Table("broker_ingress_effects").Select("count(*) AS count,coalesce(sum(octet_length(payload::text)),0) AS bytes").Where("tenant_id=? AND state='pending'", item.tenantID).Scan(budget).Error; e != nil {
+			if budgets[item.tenantID] == nil {
+				if e := loadBudget(item.tenantID); e != nil {
 					return e
 				}
-				budgets[item.tenantID] = budget
+			}
+			budget := budgets[item.tenantID]
+			if direct {
+				duplicatesCommitted = duplicates
+				if !asyncPoints {
+					history = nil
+				}
+				return w.recordDirect(ctx, tx, accepted, budget, connectionOnly, history)
 			}
 			if e := w.recordTrustedTelemetry(ctx, tx, item, budget); e != nil {
 				return e
@@ -336,6 +447,15 @@ func (w *telemetryWriter) recordTrustedTelemetry(ctx context.Context, tx *gorm.D
 		if count != 1 {
 			return errors.New("trusted telemetry receipt conflicts")
 		}
+		// Original admission committed the batch or its fallback effect atomically.
+		// Replaying this receipt must never create a second, per-message task.
+		var candidate bool
+		if err := tx.Raw("SELECT coalesce(metadata->>'fanout_candidate','false')='true' FROM broker_ingress_receipts WHERE id=?", r.ReceiptID).Scan(&candidate).Error; err != nil {
+			return err
+		}
+		if candidate {
+			return nil
+		}
 	}
 	// Keep receipt digests based on the original input. Retries must never
 	// advance a window twice or overwrite the original automation intent.
@@ -375,7 +495,7 @@ func (w *telemetryWriter) recordTrustedTelemetry(ctx context.Context, tx *gorm.D
 		budget.Bytes += size.Bytes
 	}
 	if budget.Count > brokerledger.MaxPendingEffects || budget.Bytes > brokerledger.MaxPendingEffectBytes {
-		return errors.New("trusted telemetry automation capacity exceeded")
+		return errEffectCapacity
 	}
 
 	proofBytes, e := json.Marshal(r.Delegation)
@@ -398,5 +518,5 @@ func (w *telemetryWriter) recordTrustedTelemetry(ctx context.Context, tx *gorm.D
 	}); e != nil {
 		return e
 	}
-	return tx.Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id) VALUES(?,?) ON CONFLICT(tenant_id,device_id) DO UPDATE SET updated_at=now()`, item.tenantID, item.deviceID).Error
+	return tx.Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id) VALUES(?,?) ON CONFLICT(tenant_id,device_id) DO NOTHING`, item.tenantID, item.deviceID).Error
 }

@@ -64,12 +64,13 @@ func NewTelemetryUplink(config TelemetryUplinkConfig) *TelemetryUplink {
 
 // DeviceMessage 设备消息（避免循环导入，在 flow 包内定义）
 type DeviceMessage struct {
-	Type      string
-	DeviceID  string
-	TenantID  string
-	Timestamp int64
-	Payload   []byte
-	Metadata  map[string]interface{}
+	CommitResult chan<- error `json:"-"`
+	Type         string
+	DeviceID     string
+	TenantID     string
+	Timestamp    int64
+	Payload      []byte
+	Metadata     map[string]interface{}
 }
 
 // GetMetadata 获取元数据
@@ -110,6 +111,13 @@ func (f *TelemetryUplink) Stop() {
 
 // processMessage 处理单条遥测消息
 func (f *TelemetryUplink) processMessage(msg *DeviceMessage) {
+	if msg.CommitResult != nil {
+		defer func() {
+			if msg.CommitResult != nil {
+				msg.CommitResult <- fmt.Errorf("trusted telemetry not handed to storage")
+			}
+		}()
+	}
 	trusted, transportDeviceID, _, _, _, trustErr := trustedTelemetryMetadata(msg)
 	if trustErr != nil {
 		f.logger.WithError(trustErr).Error("Invalid trusted telemetry transport metadata")
@@ -454,6 +462,7 @@ func (f *TelemetryUplink) processDirectDeviceMessage(device *model.Device, paylo
 		Data:      telemetryPoints,
 	}
 	if trusted {
+		stored.CommitResult = originalMsg.CommitResult
 		stored.Timestamp = observedAt.UnixMilli()
 		stored.BrokerRoute = &storage.TrustedTelemetryRoute{ReceiptID: uuid.NewString(), TransportDeviceID: transportDeviceID, BrokerCell: brokerCell, RouteEpoch: routeEpoch, ObservedAt: observedAt}
 		if value, exists := originalMsg.GetMetadata("delegated_route"); exists {
@@ -483,6 +492,9 @@ func (f *TelemetryUplink) processDirectDeviceMessage(device *model.Device, paylo
 	}
 	select {
 	case f.storageInput <- stored:
+		if stored.CommitResult != nil {
+			originalMsg.CommitResult = nil
+		}
 	case <-f.ctx.Done():
 		return
 	}

@@ -61,7 +61,9 @@ func run() error {
 		return err
 	}
 	sqlDB.SetMaxOpenConns(20)
-	sqlDB.SetMaxIdleConns(5)
+	// Lease refreshes arrive in bursts. Reuse the bounded pool across ticks.
+	sqlDB.SetMaxIdleConns(20)
+	sqlDB.SetConnMaxIdleTime(time.Minute)
 	sqlDB.SetConnMaxLifetime(5 * time.Minute)
 	owner, err := brokercontrol.NewOwner(brokercontrol.NewGormRepository(db), brokercontrol.Config{Tokens: tokens, Services: services, GrantTTL: brokercontrol.DefaultGrantTTL})
 	if err != nil {

@@ -4,6 +4,10 @@ listener 1883 0.0.0.0
 allow_anonymous false
 # Bound wire packets before plugin copies; trusted ingress envelopes fit below 2 MiB.
 max_packet_size 2097152
+# Per slow subscriber, not a global budget. Size memory for concurrent queues.
+max_inflight_messages 128
+max_queued_messages 100000
+max_queued_bytes 100663296
 persistence true
 persistence_location /mosquitto/data/
 log_dest stdout

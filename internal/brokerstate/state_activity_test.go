@@ -240,3 +240,58 @@ func TestProjectCurrentTransitionFailureRollsBackTogether(t *testing.T) {
 		t.Fatalf("recovery after rollback failed: %+v err=%v", recovered, err)
 	}
 }
+
+func TestProjectCurrentSharedDirectRecheck(t *testing.T) {
+	t.Setenv("TP_TELEMETRY_PIPELINE", "1")
+	s := activityStore(t)
+	ctx := context.Background()
+	for i, online := range []bool{true, true, false} {
+		if _, err := s.Apply(ctx, observation("socket", uint64(i+1), online)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			hold := s.db.Begin()
+			if err := hold.Exec("SELECT pg_advisory_xact_lock_shared(hashtext('ta'))").Error; err != nil {
+				t.Fatal(err)
+			}
+			deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+			out, err := s.ProjectCurrent(deadline, "ta", "da")
+			cancel()
+			hold.Rollback()
+			if err != nil || out.Changed || out.Decision.Status != "online" {
+				t.Fatalf("shared recheck %+v %v", out, err)
+			}
+		} else if out, err := s.ProjectCurrent(ctx, "ta", "da"); err != nil || !out.Changed {
+			t.Fatalf("transition %+v %v", out, err)
+		}
+	}
+	if n := countActivityRows(t, s, "broker_ingress_effects", "tenant_id=?", "ta"); n != 2 {
+		t.Fatalf("transitions: %d", n)
+	}
+}
+
+func TestDirectObservationCoexistsWithTelemetryFence(t *testing.T) {
+	t.Setenv("TP_TELEMETRY_PIPELINE", "1")
+	s := activityStore(t)
+	reader := s.db.Begin()
+	defer reader.Rollback()
+	if err := reader.Exec("SELECT device_id FROM broker_transport_bindings WHERE tenant_id='ta' AND device_id='da' FOR SHARE").Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if d, err := s.Apply(ctx, observation("one", 1, true)); err != nil || d.Status != "online" {
+		t.Fatalf("blocked by reader: %v %+v", err, d)
+	}
+	owner := s.db.Begin()
+	defer owner.Rollback()
+	if _, err := lockObservationRoute(owner, "ta", "da", true); err != nil {
+		t.Fatal(err)
+	}
+	waiter := s.db.Begin()
+	defer waiter.Rollback()
+	var acquired bool
+	if err := waiter.Raw("SELECT pg_try_advisory_xact_lock(hashtext('broker-observation:ta'),hashtext('da'))").Scan(&acquired).Error; err != nil || acquired {
+		t.Fatalf("second observation lock: %v %v", acquired, err)
+	}
+}

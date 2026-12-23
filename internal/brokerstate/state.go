@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"project/internal/brokerdelegate"
 	"project/internal/brokerroute"
 	"project/internal/model"
@@ -58,7 +59,10 @@ func (s *Store) Apply(ctx context.Context, o bc.StateObservation) (Decision, err
 				return err
 			}
 		}
-		route, e := lockRoute(tx, o.Principal.TenantID, o.Principal.DeviceID)
+		// A direct observation only changes its own connection and dirty key.
+		// Share admission with other devices, but still exclude tenant-wide
+		// migrations and lock this binding before reading or writing state.
+		route, e := lockObservationRoute(tx, o.Principal.TenantID, o.Principal.DeviceID, o.Delegation == nil)
 		if e != nil {
 			return e
 		}
@@ -81,7 +85,7 @@ func (s *Store) Apply(ctx context.Context, o bc.StateObservation) (Decision, err
 		}
 
 		if accepted {
-			if e := tx.Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id,updated_at) VALUES(?,?,now()) ON CONFLICT(tenant_id,device_id) DO UPDATE SET updated_at=now()`, o.Principal.TenantID, o.Principal.DeviceID).Error; e != nil {
+			if e := tx.Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id,updated_at) VALUES(?,?,now()) ON CONFLICT(tenant_id,device_id) DO NOTHING`, o.Principal.TenantID, o.Principal.DeviceID).Error; e != nil {
 				return e
 			}
 		}
@@ -132,13 +136,28 @@ func snapshotTx(tx *gorm.DB, tenant, device, cell string, epoch uint64) (Decisio
 func (s *Store) Project(ctx context.Context, tenant, deviceID string) (Projection, error) {
 	return s.project(ctx, tenant, deviceID, false)
 }
+
+var errExclusiveProjection = errors.New("retry projection with exclusive tenant fence")
+
+// An unchanged direct socket only needs to exclude writes to its own
+// binding. On a transition release the shared lock and re-evaluate under
+// the original exclusive fence. Never upgrade a held shared lock in place.
 func (s *Store) project(ctx context.Context, tenant, deviceID string, activity bool) (Projection, error) {
+	if activity && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+		out, err := s.projectLocked(ctx, tenant, deviceID, true, true)
+		if !errors.Is(err, errExclusiveProjection) {
+			return out, err
+		}
+	}
+	return s.projectLocked(ctx, tenant, deviceID, activity, false)
+}
+func (s *Store) projectLocked(ctx context.Context, tenant, deviceID string, activity, shared bool) (Projection, error) {
 	var out Projection
 	if s == nil || s.db == nil || tenant == "" || deviceID == "" {
 		return out, errors.New("state database or identity unavailable")
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if activity {
+		if activity && !shared {
 			if e := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", tenant).Error; e != nil {
 				return e
 			}
@@ -146,7 +165,19 @@ func (s *Store) project(ctx context.Context, tenant, deviceID string, activity b
 		var route routeRow
 		var err error
 		root := deviceID
-		if activity {
+		if shared {
+			route, err = lockObservationRoute(tx, tenant, deviceID, true)
+			if err != nil {
+				return errExclusiveProjection
+			}
+			var other bool
+			if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM broker_telemetry_activity a WHERE tenant_id=? AND device_id=? AND (transport_device_id<>? OR to_jsonb(a)->>'delegated_route' IS NOT NULL))", tenant, deviceID, deviceID).Scan(&other).Error; err != nil {
+				return err
+			}
+			if other {
+				return errExclusiveProjection
+			}
+		} else if activity {
 			route, root, err = lockCurrentRoute(tx, tenant, deviceID)
 		} else {
 			route, err = lockRoute(tx, tenant, deviceID)
@@ -164,6 +195,9 @@ func (s *Store) project(ctx context.Context, tenant, deviceID string, activity b
 		}
 		if r.RowsAffected != 1 {
 			return ErrDeviceUnavailable
+		}
+		if shared && ((device.DeviceConfigID != nil && *device.DeviceConfigID != "") || (device.ParentID != nil && *device.ParentID != "")) {
+			return errExclusiveProjection
 		}
 		var decision Decision
 		if activity {
@@ -185,6 +219,9 @@ func (s *Store) project(ctx context.Context, tenant, deviceID string, activity b
 		}
 		if device.IsOnline == status {
 			return tx.Exec(`DELETE FROM broker_state_projection_queue WHERE tenant_id=? AND device_id=?`, tenant, deviceID).Error
+		}
+		if shared {
+			return errExclusiveProjection
 		}
 		values := map[string]any{"is_online": status}
 		if status == 0 {
@@ -221,12 +258,28 @@ type routeRow struct {
 }
 
 func lockRoute(tx *gorm.DB, tenant, device string) (routeRow, error) {
+	return lockObservationRoute(tx, tenant, device, false)
+}
+func lockObservationRoute(tx *gorm.DB, tenant, device string, shared bool) (routeRow, error) {
 	var route routeRow
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", tenant).Error; err != nil {
-		return route, err
+	lock := "SELECT pg_advisory_xact_lock(hashtext(?))"
+	if shared {
+		lock = "SELECT pg_advisory_xact_lock_shared(hashtext(?))"
 	}
 
-	r := tx.Raw(`SELECT broker_cell,route_epoch,phase FROM broker_transport_bindings WHERE tenant_id=? AND device_id=? FOR UPDATE`, tenant, device).Scan(&route)
+	// A direct observation and its projector serialize on the same device
+	// lock. The binding stays share-locked against route updates and deletes
+	// but no longer blocks the read-only telemetry and dispatch fences.
+	suffix := " FOR UPDATE"
+	if shared && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+		if err := tx.Exec(`WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared(hashtext(?))) SELECT pg_advisory_xact_lock(hashtext(?),hashtext(?)) FROM admission`, tenant, "broker-observation:"+tenant, device).Error; err != nil {
+			return route, err
+		}
+		suffix = " FOR SHARE"
+	} else if err := tx.Exec(lock, tenant).Error; err != nil {
+		return route, err
+	}
+	r := tx.Raw(`SELECT broker_cell,route_epoch,phase FROM broker_transport_bindings WHERE tenant_id=? AND device_id=?`+suffix, tenant, device).Scan(&route)
 	if r.Error != nil {
 		return route, r.Error
 	}

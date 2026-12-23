@@ -124,6 +124,9 @@ func (s *storage) handleMessage(msg *Message) {
 	case DataTypeTelemetry:
 		s.metrics.incTelemetryReceived()
 		if err := s.telemetryWriter.write(msg); err != nil {
+			if msg.CommitResult != nil {
+				msg.CommitResult <- err
+			}
 			s.logger.Errorf("handle telemetry message failed: %v", err)
 		}
 

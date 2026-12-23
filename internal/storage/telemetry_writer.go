@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"project/internal/brokerledger"
 	"project/internal/diagnostics"
 	"project/pkg/global"
 
@@ -37,12 +38,13 @@ type telemetryWriter struct {
 
 // telemetryBatchItem 批次项
 type telemetryBatchItem struct {
-	deviceID    string               // 设备ID
-	tenantID    string               // 租户ID
-	timestamp   int64                // 时间戳（毫秒）
-	points      []TelemetryDataPoint // 遥测数据点列表
-	route       *TrustedTelemetryRoute
-	afterCommit func()
+	commitResult chan<- error
+	deviceID     string               // 设备ID
+	tenantID     string               // 租户ID
+	timestamp    int64                // 时间戳（毫秒）
+	points       []TelemetryDataPoint // 遥测数据点列表
+	route        *TrustedTelemetryRoute
+	afterCommit  func()
 }
 
 // newTelemetryWriter 创建遥测数据写入器
@@ -62,6 +64,13 @@ func newTelemetryWriter(db *gorm.DB, logger Logger, config Config, metrics *metr
 // start 启动写入器
 func (w *telemetryWriter) start(ctx context.Context) {
 	debugCtx, cancel := context.WithCancel(ctx)
+	if w.pipelineEnabled() {
+		go w.consumePoints(debugCtx, false)
+		go w.consumePoints(debugCtx, true)
+		if brokerledger.FanoutEnabled() {
+			go w.consumePoints(debugCtx, false)
+		}
+	}
 	w.debug = diagnostics.NewDebugRecorder(debugCtx, global.REDIS, logrus.StandardLogger())
 	w.debugCancel = cancel
 	flushDuration := w.config.GetFlushDuration()
@@ -132,12 +141,13 @@ func (w *telemetryWriter) write(msg *Message) error {
 
 	// 创建批次项
 	item := &telemetryBatchItem{
-		deviceID:    msg.DeviceID,
-		tenantID:    msg.TenantID,
-		timestamp:   msg.Timestamp,
-		points:      points,
-		route:       msg.BrokerRoute,
-		afterCommit: msg.AfterCommit,
+		deviceID:     msg.DeviceID,
+		tenantID:     msg.TenantID,
+		timestamp:    msg.Timestamp,
+		points:       points,
+		route:        msg.BrokerRoute,
+		afterCommit:  msg.AfterCommit,
+		commitResult: msg.CommitResult,
 	}
 
 	// 加入缓冲区，检查是否需要刷新
@@ -305,6 +315,11 @@ func writeTelemetryWinners(tx *gorm.DB, points []TelemetryData) (int, error) {
 		}
 		return points[i].TS < points[j].TS
 	})
+	if tx.Dialector.Name() == "postgres" {
+		if body := pointSetPayload(points); body != nil {
+			return writePointSet(tx, body)
+		}
+	}
 	result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "device_id"}, {Name: "key"}, {Name: "ts"}}, DoNothing: true}).CreateInBatches(&points, 1000)
 	err := result.Error
 	if err == nil {
@@ -455,5 +470,26 @@ func convertValue(value interface{}) (*bool, *float64, *string) {
 		}
 		s := string(jsonBytes)
 		return nil, nil, &s
+	}
+}
+
+// commitTrustedTelemetry preserves input order while skipping fenced items.
+// Notify only at the leaves of recursive retries, once per original delivery.
+func finishTrustedDeliveries(batch, accepted []*telemetryBatchItem, err error) {
+	for _, item := range batch {
+		if item == nil {
+			continue
+		}
+		outcome := err
+		if err == nil {
+			if len(accepted) > 0 && accepted[0] == item {
+				accepted = accepted[1:]
+			} else {
+				outcome = errTelemetryRouteFenced
+			}
+		}
+		if item.commitResult != nil {
+			item.commitResult <- outcome
+		}
 	}
 }
