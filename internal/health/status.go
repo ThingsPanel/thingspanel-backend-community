@@ -36,6 +36,7 @@ type Snapshot struct {
 	Status    string    `json:"status"`
 	CheckedAt time.Time `json:"checked_at"`
 	Checks    []Item    `json:"checks"`
+	History   []Item    `json:"history,omitempty"`
 }
 
 var latest atomic.Pointer[Snapshot]
@@ -43,14 +44,14 @@ var latest atomic.Pointer[Snapshot]
 func Current(now time.Time) Snapshot {
 	s := latest.Load()
 	if s == nil || now.Sub(s.CheckedAt) > 2*Interval {
-		return Snapshot{Unknown, time.Time{}, []Item{item("monitor", Unknown, "尚无有效采样，请稍后刷新")}}
+		return Snapshot{Status: Unknown, Checks: []Item{item("monitor", Unknown, "尚无有效采样，请稍后刷新")}}
 	}
 	return *s
 }
 
 func summarize(checks []Item) Snapshot {
 	rank := map[string]int{OK: 0, Unknown: 1, Warning: 2, Critical: 3}
-	s := Snapshot{OK, time.Now().UTC(), checks}
+	s := Snapshot{Status: OK, CheckedAt: time.Now().UTC(), Checks: checks}
 	for _, c := range checks {
 		if rank[c.Status] > rank[s.Status] {
 			s.Status = c.Status
@@ -92,47 +93,63 @@ func storage(used float64) Item {
 	return item("disk", status, reason).measure(int64(used), "%")
 }
 
-func queue(ctx context.Context, db *gorm.DB, key string, now time.Time) Item {
+const recentFailureWindow = 15 * time.Minute
+
+func queue(ctx context.Context, db *gorm.DB, key string, now time.Time) (Item, *Item) {
+	// Failures age from the terminal transition, pending work from arrival.
+	terminal := "COALESCE(processed_at, created_at)"
 	table := "broker_ingress_receipts"
 	filter := "state IN ('pending','dead')"
 	if key == "effects" {
 		table = "broker_ingress_effects"
+		terminal = "updated_at"
 		filter = "effect_kind='automation' AND state IN ('pending','dispatching','failed','unknown')"
 	}
 	unavailable := item(key, Unknown, "无法读取队列，请检查数据库与接入配置")
 	if db == nil {
-		return unavailable
+		return unavailable, nil
 	}
 	var rows []struct {
 		State  string
 		N      int64
+		Recent int64
 		Oldest time.Time
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	if err := db.WithContext(ctx).Table(table).Select("state, count(*) AS n, min(created_at) AS oldest").Where(filter).Group("state").Scan(&rows).Error; err != nil {
-		return unavailable
+	if err := db.WithContext(ctx).Table(table).Select("state, count(*) AS n, min(created_at) AS oldest, count(CASE WHEN "+terminal+" >= ? THEN 1 END) AS recent", now.Add(-recentFailureWindow)).Where(filter).Group("state").Scan(&rows).Error; err != nil {
+		return unavailable, nil
 	}
-	var pending, failed int64
+	var pending, failed, historical int64
 	var age time.Duration
 	for _, r := range rows {
 		if r.State == "pending" || r.State == "dispatching" {
 			pending += r.N
 			age = max(age, now.Sub(r.Oldest))
 		} else {
-			failed += r.N
+			failed += r.Recent
+			historical += r.N - r.Recent
 		}
 	}
-	if failed > 0 {
-		return item(key, Critical, "存在失败或结果不明的记录，请核对后处理").measure(failed, "条")
+	var history *Item
+	if historical > 0 {
+		h := item(key, Warning, "历史失败或结果不明的记录，需核对").measure(historical, "条")
+		history = &h
 	}
 	if age >= 2*time.Minute {
-		return item(key, Critical, "最早未完成消息已等待超过两分钟").measure(int64(age.Seconds()), "秒")
+		return item(key, Critical, "最早未完成消息已等待至少两分钟").measure(int64(age.Seconds()), "秒"), history
+	}
+	if failed > 0 {
+		severity := Warning
+		if failed >= 3 {
+			severity = Critical
+		}
+		return item(key, severity, "近 15 分钟失败或结果不明的记录").measure(failed, "条"), history
 	}
 	if age >= 30*time.Second || pending >= 1000 {
-		return item(key, Warning, "消息积压，请检查消费速度").measure(pending, "条")
+		return item(key, Warning, "消息积压，请检查消费速度").measure(pending, "条"), history
 	}
-	return item(key, OK, "当前待处理消息").measure(pending, "条")
+	return item(key, OK, "当前待处理消息").measure(pending, "条"), history
 }
 
 type Monitor struct {
@@ -155,7 +172,7 @@ func (m Monitor) sample(ctx context.Context) (result Snapshot) {
 			result = summarize([]Item{item("monitor", Critical, "健康采样失败")})
 		}
 	}()
-	var checks []Item
+	var checks, history []Item
 	for _, c := range m.Readiness(ctx).Checks {
 		i := item(c.Name, OK, "检查通过")
 		if !c.OK {
@@ -176,7 +193,15 @@ func (m Monitor) sample(ctx context.Context) (result Snapshot) {
 		if time.Since(time.Unix(progress.Load(), 0)) > 30*time.Second {
 			worker = item("worker", Critical, "消费暂停或超过 30 秒没有进展")
 		}
-		checks = append(checks, worker, queue(ctx, m.DB, "ingress", time.Now()), queue(ctx, m.DB, "effects", time.Now()))
+		checks = append(checks, worker)
+		now := time.Now()
+		for _, key := range []string{"ingress", "effects"} {
+			current, past := queue(ctx, m.DB, key, now)
+			checks = append(checks, current)
+			if past != nil {
+				history = append(history, *past)
+			}
+		}
 	} else {
 		checks = append(checks, item("ingress", Unknown, "未启用可靠消息接入"))
 	}
@@ -188,7 +213,9 @@ func (m Monitor) sample(ctx context.Context) (result Snapshot) {
 	if m.Canary.Enabled {
 		checks = append(checks, m.Canary.Check(ctx, m.DB))
 	}
-	return summarize(checks)
+	result = summarize(checks)
+	result.History = history
+	return result
 }
 
 // Run serializes probes. Readers never start I/O or wait for a slow dependency.
