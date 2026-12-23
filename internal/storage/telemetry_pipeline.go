@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"project/internal/brokerledger"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 
 func (w *telemetryWriter) pipelineEnabled() bool {
 	_, postgres := w.historyStore().(postgresHistoryStore)
-	return postgres && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" && w.db.Dialector.Name() == "postgres"
+	return w.brokerIngress && postgres && brokerledger.TelemetryPipelineEnabled() && w.db != nil && w.db.Config != nil && w.db.Dialector != nil && w.db.Dialector.Name() == "postgres"
 }
 
 // Group adjacent numeric fields only. Non-numeric batches retain the

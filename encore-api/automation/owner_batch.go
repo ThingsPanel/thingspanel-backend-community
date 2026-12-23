@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -41,7 +42,7 @@ func (s *Service) OwnerTelemetryBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subscriptions unavailable", 500)
 		return
 	}
-	subscribedOnly := os.Getenv("TP_AUTOMATION_SUBSCRIBED_ONLY") == "1" && independentAlarms(defs)
+	subscribedOnly := subscribedOnlyEnabled() && independentAlarms(defs)
 	var index alarmIndex
 	if subscribedOnly {
 		index = indexAlarms(defs)
@@ -287,4 +288,9 @@ func (idx alarmIndex) falseInput(e store.IngestEvent) bool {
 		}
 	}
 	return true
+}
+
+func subscribedOnlyEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("TP_AUTOMATION_SUBSCRIBED_ONLY"))
+	return value == "" || value == "1" || strings.EqualFold(value, "true")
 }

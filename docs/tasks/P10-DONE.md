@@ -1,5 +1,14 @@
 # P10 社区版直连遥测与自动化
 
+## 当前默认配置
+
+- 使用 ingress_v1 和 PostgreSQL 同库历史时，直连批次默认启用 TP_TELEMETRY_PIPELINE。原生自动化默认同时启用 TP_TELEMETRY_FANOUT。旧接入模式沿用原写入方式。
+- Encore 默认启用 TP_AUTOMATION_SUBSCRIBED_ONLY。符合独立告警条件时只保存订阅字段的自动化状态，业务历史仍保存全部字段。新订阅需等待下一次上报。
+- 升级前停止输入并排空旧队列，应用业务库 sql/broker/025_telemetry_pipeline.sql 和 026_telemetry_fanout.sql，确认 Encore 自动化迁移 17 已完成。先升级 Encore，再升级后端。社区测试部署脚本已包含两项业务库迁移。
+- 各开关可设置为 0 关闭。切换前停止输入并排空历史、最新值和自动化队列。关闭流水线也会关闭共享回执分发。
+
+以下为各阶段的实验记录，其中的开关默认值仅描述当时的版本。
+
 ## 改动与上线依赖
 
 - PostgreSQL 直连遥测批量核验路由、写入历史和最新值，在同一事务中记录回执、活动和自动化任务。冲突与非直连数据保留原校验路径。执行 sql/broker/024_broker_children_lookup.sql 增加子设备查询索引，大表需安排建索引窗口。

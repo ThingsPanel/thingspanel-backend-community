@@ -47,6 +47,7 @@ func TestTrustedTelemetryPipelineCheckpoint(t *testing.T) {
 	f := newTelemetryBrokerFixture(t)
 	t.Setenv("TP_TELEMETRY_PIPELINE", "1")
 	w := telemetryBrokerWriter(f)
+	w.brokerIngress = true
 	var batch []*telemetryBatchItem
 	for _, device := range []string{"a", "b"} {
 		f.insertDevice(t, "tenant", device, "")
@@ -156,10 +157,11 @@ func TestTrustedTelemetryCombinedProjection(t *testing.T) {
 
 func TestTrustedTelemetryFanout(t *testing.T) {
 	f := newTelemetryBrokerFixture(t)
-	t.Setenv("TP_TELEMETRY_PIPELINE", "1")
-	t.Setenv("TP_TELEMETRY_FANOUT", "1")
+	t.Setenv("TP_TELEMETRY_PIPELINE", "")
+	t.Setenv("TP_TELEMETRY_FANOUT", "")
 	t.Setenv("GOTP_AUTOMATION_MODE", "native")
 	w := telemetryBrokerWriter(f)
+	w.brokerIngress = true
 	var batch []*telemetryBatchItem
 	for _, device := range []string{"a", "b"} {
 		f.insertDevice(t, "tenant", device, "")

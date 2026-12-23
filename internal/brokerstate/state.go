@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"project/internal/brokerdelegate"
+	"project/internal/brokerledger"
 	"project/internal/brokerroute"
 	"project/internal/model"
 	"time"
@@ -143,7 +143,7 @@ var errExclusiveProjection = errors.New("retry projection with exclusive tenant 
 // binding. On a transition release the shared lock and re-evaluate under
 // the original exclusive fence. Never upgrade a held shared lock in place.
 func (s *Store) project(ctx context.Context, tenant, deviceID string, activity bool) (Projection, error) {
-	if activity && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+	if activity && brokerledger.TelemetryPipelineEnabled() {
 		out, err := s.projectLocked(ctx, tenant, deviceID, true, true)
 		if !errors.Is(err, errExclusiveProjection) {
 			return out, err
@@ -271,7 +271,7 @@ func lockObservationRoute(tx *gorm.DB, tenant, device string, shared bool) (rout
 	// lock. The binding stays share-locked against route updates and deletes
 	// but no longer blocks the read-only telemetry and dispatch fences.
 	suffix := " FOR UPDATE"
-	if shared && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+	if shared && brokerledger.TelemetryPipelineEnabled() {
 		if err := tx.Exec(`WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared(hashtext(?))) SELECT pg_advisory_xact_lock(hashtext(?),hashtext(?)) FROM admission`, tenant, "broker-observation:"+tenant, device).Error; err != nil {
 			return route, err
 		}

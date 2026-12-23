@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"gorm.io/gorm"
-	"os"
 	"project/internal/automationbridge"
+	"project/internal/brokerledger"
 	"project/internal/model"
 	"time"
 )
@@ -22,7 +22,7 @@ func ProcessNativeAutomationBatch(ctx context.Context, db *gorm.DB, cell string,
 		Attempts                                                         int
 	}
 	limit := 256
-	if os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+	if brokerledger.TelemetryPipelineEnabled() {
 		limit = 768
 	}
 	var batch []automationbridge.Uplink
