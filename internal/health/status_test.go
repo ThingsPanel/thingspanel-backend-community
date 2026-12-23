@@ -69,14 +69,14 @@ func TestHealthQueueAndProbePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("create temp table broker_ingress_receipts(state text,created_at timestamptz)")
-	exec("create temp table broker_ingress_effects(state text,created_at timestamptz,effect_kind text)")
+	exec("create temp table broker_ingress_receipts(state text,created_at timestamptz,processed_at timestamptz)")
+	exec("create temp table broker_ingress_effects(state text,created_at timestamptz,effect_kind text,updated_at timestamptz default now())")
 	exec("create temp table telemetry_current_datas(tenant_id text,device_id text,key text,number_v double precision)")
 	ctx := context.Background()
 	now := time.Now().UTC()
 	check := func(k, status string) {
 		t.Helper()
-		if got := queue(ctx, tx, k, now); got.Status != status {
+		if got, _ := queue(ctx, tx, k, now); got.Status != status {
 			t.Fatal(got)
 		}
 	}
@@ -84,6 +84,14 @@ func TestHealthQueueAndProbePostgres(t *testing.T) {
 	exec("insert into broker_ingress_receipts values ('pending',?)", now.Add(-45*time.Second))
 	check("ingress", Warning)
 	exec("update broker_ingress_receipts set state='dead'")
+	check("ingress", Warning)
+	exec("update broker_ingress_receipts set created_at=?, processed_at=?", now.Add(-time.Hour), now.Add(-recentFailureWindow))
+	check("ingress", Warning)
+	exec("update broker_ingress_receipts set processed_at=?", now.Add(-recentFailureWindow-time.Second))
+	if live, past := queue(ctx, tx, "ingress", now); live.Status != OK || past == nil || *past.Value != 1 {
+		t.Fatal(live, past)
+	}
+	exec("insert into broker_ingress_receipts values ('pending',?)", now.Add(-3*time.Minute))
 	check("ingress", Critical)
 	exec("update broker_ingress_receipts set state='processed'")
 	check("ingress", OK)
@@ -92,6 +100,11 @@ func TestHealthQueueAndProbePostgres(t *testing.T) {
 	exec("update broker_ingress_effects set state='completed'")
 	check("effects", OK)
 	exec("insert into broker_ingress_effects values ('failed',?,'automation')", now)
+	check("effects", Warning)
+	exec("insert into broker_ingress_effects values ('unknown',?,'automation',?),('failed',?,'other',?),('failed',?,'automation',?),('unknown',?,'automation',?)", now, now.Add(-time.Hour), now, now, now, now, now, now)
+	if live, past := queue(ctx, tx, "effects", now); live.Status != Critical || *live.Value != 3 || past == nil || *past.Value != 1 {
+		t.Fatal(live, past)
+	}
 	check("effects", Critical)
 	probe := Canary{Enabled: true, Tenant: "tenant", Device: "device", User: "test", Broker: "fixture"}
 	probe.publish = func(_ context.Context, n int64) bool {
