@@ -314,7 +314,7 @@ func (s *Store) insertGroupBindings(ctx context.Context, tx *sql.Tx, tenantID, g
 		}
 		seen[b.BindingID] = true
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_instances WHERE tenant_id=$1 AND id=$2 AND archived_at IS NULL AND (NOT $3 OR enabled=TRUE))`, tenantID, b.InstanceID, enabled).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_instances WHERE tenant_id=$1 AND id=$2 AND archived_at IS NULL AND (NOT $3 OR enabled=TRUE) FOR SHARE)`, tenantID, b.InstanceID, enabled).Scan(&exists); err != nil {
 			return classifyStoreError(err)
 		}
 		if !exists {

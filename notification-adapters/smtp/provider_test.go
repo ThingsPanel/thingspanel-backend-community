@@ -282,3 +282,26 @@ func smtpRequest(host, port string, ssl bool) sdk.SendRequest {
 	return sdk.SendRequest{DeliveryID: "smtp-delivery", Channel: "email", Recipient: sdk.Recipient{Kind: "email", Address: "target@example.com"}, Content: sdk.Content{Kind: "text", Title: "test subject", Text: "line1\r\n.line2 & text"}, Config: map[string]any{"host": host, "port": mustInt(port), "from_email": "noreply@example.com", "from_password": "unit-secret", "ssl": ssl}}
 }
 func mustInt(s string) int { n, _ := strconv.Atoi(s); return n }
+
+func TestPublicSMTPSubmission(t *testing.T) {
+	p, err := New(nil, []string{"10.0.0.0/8"})
+	if err != nil || p.Health(context.Background()) != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		host string
+		port int
+		ok   bool
+	}{
+		{"8.8.8.8", 465, true}, {"8.8.8.8", 587, true}, {"8.8.8.8", 25, false}, {"127.0.0.1", 465, false}, {"::1", 587, false}, {"10.1.2.3", 465, false}, {"169.254.169.254", 587, false},
+	} {
+		got := p.Validate(context.Background(), sdk.ValidateRequest{Config: map[string]any{"host": test.host, "port": test.port, "from_email": "sender@example.com", "from_password": "fixture"}})
+		if got.Valid != test.ok {
+			t.Fatalf("unexpected decision for %s:%d: %v", test.host, test.port, got.Errors)
+		}
+	}
+	strict, err := New([]string{"8.8.8.8:465"}, nil)
+	if err != nil || strict.allowed("1.1.1.1", 465) {
+		t.Fatal("explicit policy ignored")
+	}
+}

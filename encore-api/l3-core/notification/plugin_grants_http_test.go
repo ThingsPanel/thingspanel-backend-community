@@ -129,11 +129,11 @@ func TestPluginGrantHTTPPlatformScopeReplayAndRevocation(t *testing.T) {
 		return envelope.Data
 	}
 	path := "/api/v2/notification-plugin-grants"
-	if got := request(http.MethodGet, "/api/v2/notification-plugins/"+registered.ID, installerToken, "", nil); got.Code != http.StatusNotFound {
-		t.Fatalf("global registration implicitly granted installer tenant: status=%d body=%s", got.Code, got.Body.String())
+	if got := request(http.MethodGet, "/api/v2/notification-plugins/"+registered.ID, installerToken, "", nil); got.Code != http.StatusOK {
+		t.Fatalf("enabled plugin unavailable to installer tenant: status=%d body=%s", got.Code, got.Body.String())
 	}
-	if got := request(http.MethodGet, "/api/v2/notification-plugins/"+registered.ID, tenantToken, "", nil); got.Code != http.StatusNotFound {
-		t.Fatalf("ungranted tenant saw global plugin: status=%d body=%s", got.Code, got.Body.String())
+	if got := request(http.MethodGet, "/api/v2/notification-plugins/"+registered.ID, tenantToken, "", nil); got.Code != http.StatusOK {
+		t.Fatalf("enabled plugin unavailable to tenant: status=%d body=%s", got.Code, got.Body.String())
 	}
 	grant := contract.PluginGrantUpdate{PluginRegistrationID: registered.ID, TenantID: "tenant-target", Enabled: true, ExpectedVersion: 0}
 	created := rawRequest(http.MethodPut, path, adminToken, "grant-create-001", grant)

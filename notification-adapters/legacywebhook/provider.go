@@ -31,13 +31,13 @@ type Doer interface {
 }
 
 type Provider struct {
-	client  Doer
-	origins map[string]struct{}
+	publicOnly bool
+	client     Doer
+	origins    map[string]struct{}
 }
 
-// New pins DNS answers for operator-approved HTTPS origins at startup. The
-// configured URL remains a secret config value, but it cannot select a host
-// outside this exact origin allowlist.
+// New retains strict origin pinning for configured deployments. With no
+// configured origins, resolve and check public HTTPS destinations at dial time.
 func New(allowedOrigins []string) (*Provider, error) {
 	origins := make(map[string]struct{}, len(allowedOrigins))
 	pinned := map[string][]net.IPAddr{}
@@ -61,22 +61,28 @@ func New(allowedOrigins []string) (*Provider, error) {
 		origins[key] = struct{}{}
 		pinned[u.Host] = append([]net.IPAddr(nil), ips...)
 	}
-	if len(origins) == 0 {
-		return nil, errors.New("webhook origin allowlist is empty")
-	}
+	publicOnly := len(allowedOrigins) == 0
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			ips, ok := pinned[address]
-			if !ok {
-				return nil, errors.New("webhook destination is not pinned")
-			}
 			host, port, splitErr := net.SplitHostPort(address)
 			if splitErr != nil {
 				return nil, errors.New("invalid webhook destination")
 			}
-			_ = host // The HTTP transport still verifies TLS against the URL hostname.
+			if publicOnly {
+				if port != "443" {
+					return nil, errors.New("invalid HTTPS port")
+				}
+				var err error
+				ips, err = sdk.PublicDestinations(ctx, host)
+				if err != nil {
+					return nil, err
+				}
+			} else if !ok {
+				return nil, errors.New("webhook destination is not pinned")
+			}
 			var last error
 			for _, ip := range ips {
 				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
@@ -91,7 +97,7 @@ func New(allowedOrigins []string) (*Provider, error) {
 		DisableKeepAlives: true, MaxIdleConns: 0,
 	}
 	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Provider{client: client, origins: origins}, nil
+	return &Provider{client: client, origins: origins, publicOnly: publicOnly}, nil
 }
 
 // newProvider is only used with explicitly injected local httptest clients.
@@ -116,14 +122,20 @@ func (p *Provider) Manifest() sdk.Manifest {
 		SecretFields:    []string{"payload_url", "secret"}, IdentityFields: []string{"payload_url"}, Capabilities: sdk.Capabilities{DeliveryReceipts: false}}
 }
 
-func (p *Provider) Validate(_ context.Context, req sdk.ValidateRequest) sdk.ValidateResult {
+func (p *Provider) Validate(ctx context.Context, req sdk.ValidateRequest) sdk.ValidateResult {
 	var errs []sdk.FieldError
 	if !onlyKeys(req.Config, "payload_url", "secret") {
 		errs = append(errs, field("config", "unknown_field", "Configuration contains unsupported fields."))
 	}
 	target, ok := req.Config["payload_url"].(string)
-	if !ok || p.allowedURL(target) != nil {
-		errs = append(errs, field("payload_url", "origin_not_allowed", "Use an HTTPS endpoint under an operator-approved origin."))
+	valid := ok && p.allowedURL(target) == nil
+	if valid && p.publicOnly {
+		u, _ := url.Parse(target)
+		_, err := sdk.PublicDestinations(ctx, u.Hostname())
+		valid = err == nil
+	}
+	if !valid {
+		errs = append(errs, field("payload_url", "origin_not_allowed", "Use an allowed HTTPS endpoint."))
 	}
 	secret, ok := req.Config["secret"].(string)
 	if !ok || secret == "" {
@@ -133,7 +145,7 @@ func (p *Provider) Validate(_ context.Context, req sdk.ValidateRequest) sdk.Vali
 }
 
 func (p *Provider) Health(context.Context) error {
-	if p.client == nil || len(p.origins) == 0 {
+	if p.client == nil || (!p.publicOnly && len(p.origins) == 0) {
 		return errors.New("provider is not configured")
 	}
 	return nil
@@ -201,6 +213,12 @@ func (p *Provider) allowedURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Host == "" {
 		return errors.New("invalid endpoint")
+	}
+	if p.publicOnly {
+		if u.Hostname() == "" || (u.Port() != "" && u.Port() != "443") {
+			return errors.New("invalid HTTPS destination")
+		}
+		return nil
 	}
 	if _, ok := p.origins[originKey(u)]; !ok {
 		return errors.New("origin is not allowed")

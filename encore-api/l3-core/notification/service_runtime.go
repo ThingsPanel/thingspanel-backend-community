@@ -109,9 +109,10 @@ func initService() (*Service, error) {
 	}
 	verification := &verificationHandler{
 		token: verificationToken, deployment: readerDeployment, ready: privacy.Check,
-		origin: os.Getenv("NOTIFICATION_DEFAULT_SMTP_PLUGIN_ORIGIN"),
-		config: json.RawMessage(strings.TrimSpace(os.Getenv("NOTIFICATION_VERIFICATION_SMTP_CONFIG"))),
-		claim:  store.claimVerification, send: pluginHTTP.SendInstance,
+		origin:      os.Getenv("NOTIFICATION_DEFAULT_SMTP_PLUGIN_ORIGIN"),
+		config:      json.RawMessage(strings.TrimSpace(os.Getenv("NOTIFICATION_VERIFICATION_SMTP_CONFIG"))),
+		loadMailbox: store.verificationMailbox,
+		claim:       store.claimVerification, send: pluginHTTP.SendInstance,
 	}
 	return &Service{api: api, store: store, worker: worker, managedSources: managedSources, verification: verification}, nil
 }

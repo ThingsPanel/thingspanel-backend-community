@@ -25,6 +25,7 @@ type verificationRequest struct {
 type verificationHandler struct {
 	token, deployment, origin string
 	config                    json.RawMessage
+	loadMailbox               func(context.Context, json.RawMessage) (json.RawMessage, int64, error)
 	ready                     func() error
 	claim                     func(context.Context, string, string, time.Time) (PluginRuntime, error)
 	send                      func(context.Context, PluginRuntime, contract.PluginSendRequestV1) contract.PluginSendResultV1
@@ -40,7 +41,7 @@ func (h *verificationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if h.ready == nil || h.ready() != nil || !validateManagedServiceConfig(h.token, h.deployment) ||
-		!strings.HasPrefix(h.origin, "https://") || !validPluginOriginShape(h.origin) || len(h.config) > 16384 || !json.Valid(h.config) || h.config[0] != '{' {
+		!strings.HasPrefix(h.origin, "https://") || !validPluginOriginShape(h.origin) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -64,6 +65,15 @@ func (h *verificationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	config := h.config
+	var version int64
+	if h.loadMailbox != nil {
+		config, version, err = h.loadMailbox(ctx, config)
+	}
+	if err != nil || len(config) > 16384 || !json.Valid(config) || config[0] != '{' {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	runtime, err := h.claim(ctx, h.origin, req.RequestID, expiry)
 	if errors.Is(err, errVerificationReplay) {
 		w.WriteHeader(http.StatusConflict)
@@ -80,10 +90,10 @@ func (h *verificationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	body := "Your verification code is " + req.Code
 	result := h.send(ctx, runtime, contract.PluginSendRequestV1{
 		APIVersion: "1.0", DeliveryID: req.RequestID, AttemptID: uuid.NewString(),
-		TenantID: "platform", InstanceID: "platform-verification-smtp", ConfigVersion: 1,
+		TenantID: "platform", InstanceID: "platform-verification-smtp", ConfigVersion: max(version, 1),
 		Channel: contract.ChannelEmail, Recipient: contract.Recipient{Kind: "email", Address: req.Email},
 		Content: contract.PluginContentV1{Kind: "text", Title: &title, Text: &body},
-		Config:  h.config, ExpiresAt: req.ExpiresAt,
+		Config:  config, ExpiresAt: req.ExpiresAt,
 	})
 	if result.Outcome != "accepted" || result.DeliveryID != req.RequestID || result.ReceiptExpected || result.Error != nil {
 		w.WriteHeader(http.StatusBadGateway)
@@ -113,9 +123,7 @@ func (s *Store) claimVerification(ctx context.Context, origin, id string, expiry
 	if err != nil {
 		return PluginRuntime{}, err
 	}
-	runtime, err := s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT id,registration_version,origin,auth_key_ref,auth_ciphertext,auth_aad_version
-		FROM notification_plugin_registrations WHERE plugin_id=$1 AND origin=$2 AND plugin_version='1.0.1'
-		AND enabled AND archived_at IS NULL`, defaultSMTPPluginID, origin))
+	runtime, err := s.verificationRuntime(ctx, origin)
 	if err != nil {
 		return PluginRuntime{}, err
 	}
@@ -134,4 +142,14 @@ func (s *Store) claimVerification(ctx context.Context, origin, id string, expiry
 		return PluginRuntime{}, errVerificationReplay
 	}
 	return runtime, nil
+}
+
+func (s *Store) verificationRuntime(ctx context.Context, origin string) (PluginRuntime, error) {
+	db, err := s.database()
+	if err != nil {
+		return PluginRuntime{}, err
+	}
+	return s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT id,registration_version,origin,auth_key_ref,auth_ciphertext,auth_aad_version
+		FROM notification_plugin_registrations WHERE plugin_id=$1 AND origin=$2 AND plugin_version='1.0.1'
+		AND enabled AND archived_at IS NULL`, defaultSMTPPluginID, origin))
 }

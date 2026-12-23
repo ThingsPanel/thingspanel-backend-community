@@ -74,9 +74,22 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		}
 		writeManagementSuccess(w, r, 200, raw)
 	case path == "/api/v2/notification-instances/validate" && r.Method == http.MethodPost:
-		// Account validation can carry secret fields. Only the explicit
-		// platform-selected tenant route is allowed to read and validate it.
-		writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+		if !canManageTenantAccounts(principal) {
+			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+			return
+		}
+		var request contract.InstanceValidate
+		if _, _, err := readManagementBody(r, "InstanceValidate", &request); err != nil {
+			writeManagementError(w, r, http.StatusBadRequest, ErrNotificationBody)
+			return
+		}
+		result, err := h.service.ValidateInstance(ctx, data, bearer, request)
+		if err != nil {
+			writeManagementError(w, r, managementStatus(err), err)
+			return
+		}
+		writeManagementSuccess(w, r, http.StatusOK, publicValidationResult(result))
+
 	case (path == "/api/v2/notification-plugin-installations" || path == uninstallPath) && r.Method == http.MethodPost:
 		if requireUserCapability(principal, "plugin_manage") != nil || !containsRole(principal.Roles, "SYS_ADMIN") {
 			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
@@ -156,6 +169,10 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 			return
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/notification-plugins/"), "/settings")
+		if id == "verification-email" {
+			h.verificationSettings(w, r, principal)
+			return
+		}
 		h.providerSettings(w, r, id)
 	case strings.HasPrefix(path, "/api/v2/notification-plugins/"):
 		id, err := managementPathID(path, "/api/v2/notification-plugins/")
@@ -232,7 +249,23 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		}
 		writeManagementSuccess(w, r, http.StatusOK, map[string]any{"items": filtered[start:end], "page": page, "pageSize": pageSize, "total": total})
 	case path == "/api/v2/notification-instances" && r.Method == http.MethodPost:
-		writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+		if !canManageTenantAccounts(principal) {
+			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+			return
+		}
+		var request contract.InstanceCreate
+		_, digest, err := readManagementBody(r, "InstanceCreate", &request)
+		if err != nil {
+			writeManagementError(w, r, http.StatusBadRequest, ErrNotificationBody)
+			return
+		}
+		view, err := h.service.CreateInstance(ctx, data, bearer, r.Header.Get("Idempotency-Key"), digest, request)
+		if err != nil {
+			writeManagementError(w, r, managementStatus(err), err)
+			return
+		}
+		writeManagementSuccess(w, r, http.StatusCreated, view)
+
 	case strings.HasPrefix(path, "/api/v2/notification-instances/") && strings.HasSuffix(path, "/receipt-credential"):
 		writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
 	case strings.HasPrefix(path, "/api/v2/notification-instances/"):
@@ -250,7 +283,24 @@ func (h *ManagementHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 			}
 			writeManagementSuccess(w, r, http.StatusOK, view)
 		case http.MethodPut:
-			writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+			if !canManageTenantAccounts(principal) {
+				writeManagementError(w, r, http.StatusForbidden, ErrIdentityForbidden)
+				return
+			}
+			var update contract.InstanceUpdate
+			_, digest, err := readManagementBody(r, "InstanceUpdate", &update)
+			if err != nil {
+				writeManagementError(w, r, http.StatusBadRequest, ErrNotificationBody)
+				return
+			}
+			view, err := h.service.UpdateInstance(ctx, data, bearer, id, r.Header.Get("Idempotency-Key"), digest, update)
+			if err != nil {
+				writeManagementError(w, r, managementStatus(err), err)
+				return
+			}
+			writeManagementSuccess(w, r, http.StatusOK, view)
+		case http.MethodDelete:
+			h.archiveChannel(w, r, principal, id)
 		default:
 			writeManagementError(w, r, http.StatusMethodNotAllowed, ErrManagementInvalid)
 		}

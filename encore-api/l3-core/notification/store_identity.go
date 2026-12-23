@@ -13,7 +13,7 @@ import (
 )
 
 // RegisterPlugin stores a platform-level registration version. Tenant access
-// is created separately through the explicit grant operation.
+// is recorded on first use unless an explicit grant already exists.
 func (s *Store) RegisterPlugin(ctx context.Context, tenantID, idempotencyKey, requestDigest string, request contract.PluginRegistration, manifest contract.PluginManifestV1) (contract.PluginView, error) {
 	if !validIdempotencyInput(tenantID, "plugin.register", idempotencyKey, requestDigest) || request.AuthSecret == "" || request.PluginID == "" || request.PluginVersion == "" || request.Origin == "" || request.ManifestDigest == "" {
 		return contract.PluginView{}, storeErr(StoreErrorInvalid)
@@ -98,9 +98,9 @@ func (s *Store) ListPlugins(ctx context.Context, tenantID string) ([]contract.Pl
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT r.id, r.version
-		FROM notification_plugin_grants g
-		JOIN notification_plugin_registrations r ON r.id = g.registration_id
-		WHERE g.tenant_id = $1 AND g.enabled=TRUE
+		FROM notification_plugin_registrations r
+		LEFT JOIN notification_plugin_grants g ON g.registration_id = r.id AND g.tenant_id = $1
+		WHERE r.archived_at IS NULL AND COALESCE(g.enabled, r.enabled)
 		ORDER BY r.plugin_id, r.plugin_version, r.id
 	`, tenantID)
 	if err != nil {
@@ -223,10 +223,10 @@ func (s *Store) getPluginVersion(ctx context.Context, tenantID, registrationID s
 	query := `
 		SELECT r.id, r.plugin_id, r.plugin_version, r.origin, r.manifest_digest,
 		       r.manifest, s.enabled, s.health, s.version
-		FROM notification_plugin_grants g
-		JOIN notification_plugin_registrations r ON r.id = g.registration_id
+		FROM notification_plugin_registrations r
+		LEFT JOIN notification_plugin_grants g ON g.registration_id = r.id AND g.tenant_id = $1
 		JOIN notification_plugin_registration_states s ON s.registration_id = r.id
-		WHERE g.tenant_id = $1 AND g.enabled=TRUE AND r.id = $2 AND s.version = COALESCE(NULLIF($3, 0), r.version)
+		WHERE r.archived_at IS NULL AND COALESCE(g.enabled, r.enabled) AND r.id = $2 AND s.version = COALESCE(NULLIF($3, 0), r.version)
 	`
 	if err := db.QueryRowContext(ctx, query, tenantID, registrationID, version).Scan(
 		&view.ID, &view.PluginID, &view.PluginVersion, &view.Origin, &view.ManifestDigest,
@@ -280,6 +280,22 @@ func (s *Store) CreateInstance(ctx context.Context, tenantID, idempotencyKey, re
 			return contract.InstanceView{}, classifyStoreError(err)
 		}
 		return s.getInstanceVersion(ctx, tenantID, record.ResourceID, record.ResourceVersion)
+	}
+	// Only first use materializes access. The existing grant and delivery checks
+	// remain authoritative, including a previously revoked grant.
+	if _, err := tx.ExecContext(ctx, `
+		WITH eligible AS (
+			SELECT id FROM notification_plugin_registrations
+			WHERE id = $2 AND enabled AND archived_at IS NULL FOR SHARE
+		), created AS (
+			INSERT INTO notification_plugin_grants(tenant_id, registration_id)
+			SELECT $1, id FROM eligible WHERE TRUE
+			ON CONFLICT (tenant_id, registration_id) DO NOTHING
+			RETURNING tenant_id, registration_id, version, enabled, created_at, updated_at
+		)
+		INSERT INTO notification_plugin_grant_states(tenant_id, registration_id, version, enabled, created_at, updated_at)
+		SELECT * FROM created`, tenantID, request.PluginRegistrationID); err != nil {
+		return contract.InstanceView{}, classifyStoreError(err)
 	}
 	if err := ensureGrantedPluginTx(ctx, tx, tenantID, request.PluginRegistrationID, request.Channel, request.Config, secretValues); err != nil {
 		return contract.InstanceView{}, err

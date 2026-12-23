@@ -27,19 +27,18 @@ const (
 )
 
 type Provider struct {
-	servers map[string][]net.IPAddr
-	cidrs   []net.IPNet
-	roots   *x509.CertPool
-	fixture bool
+	publicOnly bool
+	servers    map[string][]net.IPAddr
+	cidrs      []net.IPNet
+	roots      *x509.CertPool
+	fixture    bool
 }
 
-// New permits only exact host:port targets named by the operator. DNS is
-// resolved once and pinned. Private service addresses are accepted only when
-// they also fall in an operator-supplied network range; metadata/link-local
-// addresses remain prohibited.
+// New preserves configured allowlists. Without one only public submission servers are allowed.
 func New(allowedServers, allowedCIDRs []string) (*Provider, error) {
 	if len(allowedServers) == 0 {
-		return nil, errors.New("SMTP server allowlist is empty")
+		// Private ranges only apply to explicitly named servers.
+		allowedCIDRs = nil
 	}
 	var cidrs []net.IPNet
 	for _, raw := range allowedCIDRs {
@@ -72,7 +71,7 @@ func New(allowedServers, allowedCIDRs []string) (*Provider, error) {
 		}
 		servers[raw] = append([]net.IPAddr(nil), ips...)
 	}
-	return &Provider{servers: servers, cidrs: cidrs}, nil
+	return &Provider{servers: servers, cidrs: cidrs, publicOnly: len(allowedServers) == 0}, nil
 }
 
 // newFixtureProvider is package-test-only and allows independent loopback SMTP fixtures.
@@ -89,7 +88,7 @@ func (p *Provider) Manifest() sdk.Manifest {
 		SecretFields:    []string{"from_password"}, IdentityFields: []string{"host", "port", "from_email", "ssl"}, Capabilities: sdk.Capabilities{DeliveryReceipts: false}}
 }
 
-func (p *Provider) Validate(_ context.Context, req sdk.ValidateRequest) sdk.ValidateResult {
+func (p *Provider) Validate(ctx context.Context, req sdk.ValidateRequest) sdk.ValidateResult {
 	var errs []sdk.FieldError
 	if !keys(req.Config, "host", "port", "from_email", "from_password", "ssl") {
 		errs = append(errs, fe("config", "unknown_field", "Configuration contains unsupported fields."))
@@ -98,8 +97,13 @@ func (p *Provider) Validate(_ context.Context, req sdk.ValidateRequest) sdk.Vali
 	port, portOK := integer(req.Config["port"])
 	from, fromOK := req.Config["from_email"].(string)
 	password, passOK := req.Config["from_password"].(string)
-	if !ok || host == "" || !portOK || port < 1 || port > 65535 || !p.allowed(host, port) {
-		errs = append(errs, fe("host", "server_not_allowed", "The SMTP host and port must match the operator allowlist."))
+	valid := ok && host != "" && portOK && p.allowed(host, port)
+	if valid && p.publicOnly {
+		_, err := sdk.PublicDestinations(ctx, host)
+		valid = err == nil
+	}
+	if !valid {
+		errs = append(errs, fe("host", "server_not_allowed", "The SMTP host or port is not allowed."))
 	}
 	if !fromOK || mailbox(from) == "" {
 		errs = append(errs, fe("from_email", "invalid_email", "A valid sender mailbox is required."))
@@ -115,7 +119,7 @@ func (p *Provider) Validate(_ context.Context, req sdk.ValidateRequest) sdk.Vali
 	return sdk.ValidateResult{Valid: len(errs) == 0, Errors: errs}
 }
 func (p *Provider) Health(context.Context) error {
-	if len(p.servers) == 0 {
+	if !p.publicOnly && len(p.servers) == 0 {
 		return errors.New("SMTP server allowlist is empty")
 	}
 	return nil
@@ -157,6 +161,11 @@ func (p *Provider) Send(ctx context.Context, req sdk.SendRequest) (sdk.SendResul
 
 func (p *Provider) sendOnce(ctx context.Context, server, host, from, password string, implicitTLS bool, recipient string, message []byte, id string) sdk.SendResult {
 	ips, ok := p.servers[server]
+	if p.publicOnly && (portOf(server) == "465" || portOf(server) == "587") {
+		var err error
+		ips, err = sdk.PublicDestinations(ctx, host)
+		ok = err == nil
+	}
 	if !ok {
 		return reject(id, "server_not_allowed", "The SMTP server is not allowed.")
 	}
@@ -293,6 +302,9 @@ func keys(m map[string]any, allowed ...string) bool {
 	return true
 }
 func (p *Provider) allowed(host string, port int) bool {
+	if p.publicOnly {
+		return host != "" && (port == 465 || port == 587)
+	}
 	_, ok := p.servers[net.JoinHostPort(host, strconv.Itoa(port))]
 	return ok
 }

@@ -18,16 +18,13 @@ func main() {
 		log.Fatal("NOTIFICATION_PLUGIN_TOKEN is required")
 	}
 	servers := splitEnv("NOTIFICATION_SMTP_ALLOWED_SERVERS")
+	if len(servers) == 0 && os.Getenv("NOTIFICATION_SMTP_ALLOWED_SERVERS") != "" {
+		log.Fatal("invalid outbound allowlist")
+	}
 	cidrs := splitEnv("NOTIFICATION_SMTP_ALLOWED_CIDRS")
-	var provider sdk.Plugin
-	if len(servers) == 0 && os.Getenv("NOTIFICATION_ALLOW_UNCONFIGURED") == "true" {
-		provider = sdk.Unconfigured{Definition: (&mailadapter.Provider{}).Manifest()}
-	} else {
-		configured, err := mailadapter.New(servers, cidrs)
-		if err != nil {
-			log.Fatal("invalid SMTP allowlist configuration")
-		}
-		provider = configured
+	provider, err := mailadapter.New(servers, cidrs)
+	if err != nil {
+		log.Fatal("invalid outbound policy")
 	}
 	handler, err := sdk.NewHandler(token, provider, sdk.HandlerOptions{AllowedUIOrigins: splitEnv("NOTIFICATION_PLUGIN_UI_ORIGINS")})
 	if err != nil {
@@ -39,7 +36,10 @@ func main() {
 		}
 		servers := strings.Split(settings.Address, ",")
 		if len(servers) > 32 {
-			return nil, errors.New("too many SMTP servers")
+			return nil, errors.New("too many allowed destinations")
+		}
+		if settings.Address == "public" {
+			servers = nil
 		}
 		for i := range servers {
 			servers[i] = strings.TrimSpace(servers[i])

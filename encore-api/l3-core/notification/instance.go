@@ -15,10 +15,11 @@ import (
 // its registered plugin to validate the effective configuration. It never
 // stores data or invokes the delivery endpoint.
 func (s *ManagementService) ValidateInstance(ctx context.Context, data *authn.Data, bearer string, request contract.InstanceValidate) (contract.PluginValidateResultV1, error) {
-	// Tenant instance validation moved to the platform-selected tenant route.
-	// Keep this legacy method fail-closed so internal callers cannot accidentally
-	// restore self-service access to account credentials.
-	return contract.PluginValidateResultV1{}, ErrIdentityForbidden
+	tenant, err := s.accountTenant(ctx, data, bearer)
+	if err != nil {
+		return contract.PluginValidateResultV1{}, err
+	}
+	return s.validateInstanceInTenant(ctx, tenant, request)
 }
 
 func (s *ManagementService) validateInstanceInTenant(ctx context.Context, tenantID string, request contract.InstanceValidate) (contract.PluginValidateResultV1, error) {
@@ -137,7 +138,11 @@ var (
 )
 
 func (s *ManagementService) CreateInstance(ctx context.Context, data *authn.Data, bearer, idempotencyKey, requestDigest string, request contract.InstanceCreate) (contract.InstanceView, error) {
-	return contract.InstanceView{}, ErrIdentityForbidden
+	tenant, err := s.accountTenant(ctx, data, bearer)
+	if err != nil {
+		return contract.InstanceView{}, err
+	}
+	return s.createInstanceInTenant(ctx, tenant, idempotencyKey, requestDigest, request)
 }
 
 func (s *ManagementService) createInstanceInTenant(ctx context.Context, tenantID, idempotencyKey, requestDigest string, request contract.InstanceCreate) (contract.InstanceView, error) {
@@ -201,7 +206,11 @@ func (s *ManagementService) ListInstances(ctx context.Context, data *authn.Data,
 }
 
 func (s *ManagementService) UpdateInstance(ctx context.Context, data *authn.Data, bearer, instanceID, idempotencyKey, requestDigest string, update contract.InstanceUpdate) (contract.InstanceView, error) {
-	return contract.InstanceView{}, ErrIdentityForbidden
+	tenant, err := s.accountTenant(ctx, data, bearer)
+	if err != nil {
+		return contract.InstanceView{}, err
+	}
+	return s.updateInstanceInTenant(ctx, tenant, instanceID, idempotencyKey, requestDigest, update)
 }
 
 func (s *ManagementService) updateInstanceInTenant(ctx context.Context, tenantID, instanceID, idempotencyKey, requestDigest string, update contract.InstanceUpdate) (contract.InstanceView, error) {
@@ -450,3 +459,17 @@ func mapManagementError(err error) error {
 }
 
 var ErrManagementUnavailable = errors.New("notification management is temporarily unavailable")
+
+func canManageTenantAccounts(p UserPrincipal) bool {
+	return p.TenantID != "" && containsRole(p.Roles, "TENANT_ADMIN") && !containsRole(p.Roles, "SYS_ADMIN") && requireUserCapability(p, "manage") == nil
+}
+func (s *ManagementService) accountTenant(ctx context.Context, data *authn.Data, bearer string) (string, error) {
+	p, err := s.verifiedPrincipal(ctx, data, bearer)
+	if err != nil {
+		return "", ErrIdentityUnauthorized
+	}
+	if !canManageTenantAccounts(p) {
+		return "", ErrIdentityForbidden
+	}
+	return p.TenantID, nil
+}

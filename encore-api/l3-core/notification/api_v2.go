@@ -36,7 +36,7 @@ func (s *Service) InstancesV2(w http.ResponseWriter, r *http.Request) { s.api.Se
 // rejects POST /validate beside POST /:id/test. The handler keeps the exact
 // OpenAPI paths, methods and independent permission checks.
 //
-//encore:api public raw method=GET,POST,PUT path=/api/v2/notification-instances/*path
+//encore:api public raw method=GET,POST,PUT,DELETE path=/api/v2/notification-instances/*path
 func (s *Service) InstanceRoutesV2(w http.ResponseWriter, r *http.Request) { s.api.ServeHTTP(w, r) }
 
 // Platform account operations require SYS_ADMIN and an explicit tenant path.

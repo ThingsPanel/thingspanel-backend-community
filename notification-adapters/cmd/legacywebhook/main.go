@@ -18,16 +18,13 @@ func main() {
 		log.Fatal("NOTIFICATION_PLUGIN_TOKEN is required")
 	}
 	origins := splitEnv("NOTIFICATION_LEGACY_WEBHOOK_ALLOWED_ORIGINS")
+	if len(origins) == 0 && os.Getenv("NOTIFICATION_LEGACY_WEBHOOK_ALLOWED_ORIGINS") != "" {
+		log.Fatal("invalid outbound allowlist")
+	}
 
-	var provider sdk.Plugin
-	if len(origins) == 0 && os.Getenv("NOTIFICATION_ALLOW_UNCONFIGURED") == "true" {
-		provider = sdk.Unconfigured{Definition: (&legacywebhook.Provider{}).Manifest()}
-	} else {
-		configured, err := legacywebhook.New(origins)
-		if err != nil {
-			log.Fatal("invalid webhook allowlist configuration")
-		}
-		provider = configured
+	provider, err := legacywebhook.New(origins)
+	if err != nil {
+		log.Fatal("invalid outbound policy")
 	}
 	handler, err := sdk.NewHandler(token, provider, sdk.HandlerOptions{AllowedUIOrigins: splitEnv("NOTIFICATION_PLUGIN_UI_ORIGINS")})
 	if err != nil {
@@ -39,7 +36,10 @@ func main() {
 		}
 		origins := strings.Split(settings.Address, ",")
 		if len(origins) > 32 {
-			return nil, errors.New("too many webhook origins")
+			return nil, errors.New("too many allowed destinations")
+		}
+		if settings.Address == "public" {
+			origins = nil
 		}
 		for i := range origins {
 			origins[i] = strings.TrimSpace(origins[i])

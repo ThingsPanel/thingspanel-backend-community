@@ -31,8 +31,8 @@ func TestValidationResolversAreTenantScopedAndDecryptOnlyRequestedVersion(t *tes
 	if err != nil || runtime.AuthSecret != "fixture-auth-value" || runtime.Origin != "https://fixture.example.test" {
 		t.Fatalf("resolve granted plugin runtime=(%+v,%v)", runtime, err)
 	}
-	if _, err := store.ResolveRegistrationRuntime(ctx, "tenant-other", instance.PluginRegistrationID); !isStoreError(err, StoreErrorNotFound) {
-		t.Fatalf("ungranted plugin runtime resolver=%v", err)
+	if _, err := store.ResolveRegistrationRuntime(ctx, "tenant-other", instance.PluginRegistrationID); err != nil {
+		t.Fatalf("draft validation unavailable before first use: %v", err)
 	}
 }
 

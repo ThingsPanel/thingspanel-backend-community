@@ -43,12 +43,12 @@ func TestPluginAndInstanceManagementPersistenceAndReplay(t *testing.T) {
 	if err != nil || replayedPlugin.ID != plugin.ID || replayedPlugin.Version != plugin.Version {
 		t.Fatalf("same registration replay = (%+v, %v), want original id/version", replayedPlugin, err)
 	}
-	if _, err := store.GetPlugin(ctx, "tenant-b", plugin.ID); !isStoreError(err, StoreErrorNotFound) {
-		t.Fatalf("cross-tenant plugin read error = %v, want not found", err)
+	if visible, err := store.GetPlugin(ctx, "tenant-b", plugin.ID); err != nil || !visible.Enabled {
+		t.Fatalf("enabled plugin unavailable: %v", err)
 	}
 	otherTenantPlugins, err := store.ListPlugins(ctx, "tenant-b")
-	if err != nil || len(otherTenantPlugins) != 0 {
-		t.Fatalf("cross-tenant plugin list = (%d, %v), want empty", len(otherTenantPlugins), err)
+	if err != nil || len(otherTenantPlugins) != 1 {
+		t.Fatalf("cross-tenant plugin list = (%d, %v), want enabled plugin", len(otherTenantPlugins), err)
 	}
 
 	updated, err := store.UpdatePlugin(ctx, "tenant-a", plugin.ID, "plugin-disable-001", strings.Repeat("2", 64), contract.PluginUpdate{ExpectedVersion: 1, Enabled: false})
@@ -88,8 +88,27 @@ func TestPluginAndInstanceManagementPersistenceAndReplay(t *testing.T) {
 	if _, hasSecret := instance.Config["password"]; hasSecret {
 		t.Fatal("instance view returned a secret config field")
 	}
-	if _, err := store.CreateInstance(ctx, "tenant-b", "instance-create-002", strings.Repeat("5", 64), instanceRequest, nil); !isStoreError(err, StoreErrorNotFound) {
-		t.Fatalf("cross-tenant instance create error = %v, want missing grant", err)
+	if _, err := store.GetInstance(ctx, "tenant-b", instance.ID); !isStoreError(err, StoreErrorNotFound) {
+		t.Fatal("another tenant could read an account")
+	}
+	own, err := store.CreateInstance(ctx, "tenant-b", "instance-create-002", strings.Repeat("5", 64), instanceRequest, map[string]string{"password": "tenant-b-secret"})
+	if err != nil || own.ID == instance.ID {
+		t.Fatalf("first channel could not materialize access: %v", err)
+	}
+	if err := store.archiveChannel(ctx, "tenant-a", own.ID, own.Version); !isStoreError(err, StoreErrorConflict) {
+		t.Fatal("cross-tenant archive accepted")
+	}
+	if err := store.archiveChannel(ctx, "tenant-b", own.ID, own.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetInstance(ctx, "tenant-b", own.ID); !isStoreError(err, StoreErrorNotFound) {
+		t.Fatal("archived channel still visible")
+	}
+	if _, _, err := store.SetPluginGrant(ctx, "tenant-b", plugin.ID, "disable-tenant-b", strings.Repeat("b", 64), contract.PluginGrantUpdate{PluginRegistrationID: plugin.ID, TenantID: "tenant-b", Enabled: false, ExpectedVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateInstance(ctx, "tenant-b", "instance-create-003", strings.Repeat("c", 64), instanceRequest, map[string]string{"password": "tenant-b-secret"}); !isStoreError(err, StoreErrorNotFound) {
+		t.Fatalf("revoked grant must win: %v", err)
 	}
 
 	patch := json.RawMessage(`{"host":"smtp-next.example.test"}`)

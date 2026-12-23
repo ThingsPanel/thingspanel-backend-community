@@ -126,3 +126,22 @@ func noRedirectClient(s *httptest.Server) *http.Client {
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c
 }
+
+func TestPublicHTTPSDestinations(t *testing.T) {
+	p, err := New(nil)
+	if err != nil || p.Health(context.Background()) != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"http://8.8.8.8", "https://127.0.0.1", "https://[::1]", "https://169.254.169.254", "https://100.100.100.200", "https://10.0.0.8", "https://8.8.8.8:8080", "https://user@8.8.8.8"} {
+		if p.Validate(context.Background(), sdk.ValidateRequest{Config: webhookRequest(target, "{}").Config}).Valid {
+			t.Fatalf("unexpected destination: %s", target)
+		}
+	}
+	if !p.Validate(context.Background(), sdk.ValidateRequest{Config: webhookRequest("https://8.8.8.8/hook", "{}").Config}).Valid {
+		t.Fatal("public HTTPS target rejected")
+	}
+	strict, err := New([]string{"https://8.8.8.8"})
+	if err != nil || strict.allowedURL("https://1.1.1.1/hook") == nil {
+		t.Fatal("explicit policy ignored")
+	}
+}

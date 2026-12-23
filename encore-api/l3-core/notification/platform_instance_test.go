@@ -122,14 +122,15 @@ func TestPlatformSelectedTenantOwnsAccountWritesAndValidation(t *testing.T) {
 		return response
 	}
 
+	tenantReader := makePluginGrantToken(jwtKey, "tenant-reader", "tenant-selected", "TENANT_USER")
 	legacyBody := contract.InstanceCreate{PluginRegistrationID: registered.ID, Name: "attempt", Channel: contract.ChannelEmail, Config: json.RawMessage(`{"password":"tenant-secret"}`), ProviderIdentity: map[string]string{}}
-	if got := request(http.MethodPost, "/api/v2/notification-instances", tenantAdmin, "tenant-create-denied", legacyBody); got.Code != http.StatusForbidden {
+	if got := request(http.MethodPost, "/api/v2/notification-instances", tenantReader, "tenant-create-denied", legacyBody); got.Code != http.StatusForbidden {
 		t.Fatalf("tenant account create status=%d body=%s", got.Code, got.Body.String())
 	}
-	if got := request(http.MethodPut, "/api/v2/notification-instances/missing", tenantAdmin, "tenant-update-denied", contract.InstanceUpdate{ExpectedVersion: 1}); got.Code != http.StatusForbidden {
+	if got := request(http.MethodPut, "/api/v2/notification-instances/missing", tenantReader, "tenant-update-denied", contract.InstanceUpdate{ExpectedVersion: 1}); got.Code != http.StatusForbidden {
 		t.Fatalf("tenant account update status=%d", got.Code)
 	}
-	if got := request(http.MethodPost, "/api/v2/notification-instances/validate", tenantAdmin, "", contract.InstanceValidate{Draft: &contract.InstanceDraft{PluginRegistrationID: registered.ID, Channel: contract.ChannelEmail, Config: json.RawMessage(`{"password":"tenant-secret"}`)}}); got.Code != http.StatusForbidden {
+	if got := request(http.MethodPost, "/api/v2/notification-instances/validate", tenantReader, "", contract.InstanceValidate{Draft: &contract.InstanceDraft{PluginRegistrationID: registered.ID, Channel: contract.ChannelEmail, Config: json.RawMessage(`{"password":"tenant-secret"}`)}}); got.Code != http.StatusForbidden {
 		t.Fatalf("tenant account validation status=%d", got.Code)
 	}
 	if got := request(http.MethodPost, "/api/v2/notification-instances/missing/receipt-credential", tenantAdmin, "tenant-receipt-denied", nil); got.Code != http.StatusForbidden {
@@ -180,5 +181,24 @@ func TestPlatformSelectedTenantOwnsAccountWritesAndValidation(t *testing.T) {
 	read := request(http.MethodGet, "/api/v2/platform/notification-tenants/tenant-selected/notification-instances/"+createdEnvelope.Data.ID, admin, "", nil)
 	if read.Code != http.StatusOK || strings.Contains(read.Body.String(), "tenant-secret") {
 		t.Fatalf("platform account summary status=%d body=%s", read.Code, read.Body.String())
+	}
+
+	self := request(http.MethodPost, "/api/v2/notification-instances", tenantAdmin, "self-create-001", legacyBody)
+	if self.Code != 201 || strings.Contains(self.Body.String(), "tenant-secret") {
+		t.Fatalf("tenant create status=%d", self.Code)
+	}
+	var own contract.Envelope[contract.InstanceView]
+	if err := json.Unmarshal(self.Body.Bytes(), &own); err != nil || own.Data.ID == "" {
+		t.Fatal("missing channel")
+	}
+	route := "/api/v2/notification-instances/" + own.Data.ID
+	if got := request(http.MethodPut, route, tenantAdmin, "self-enable-001", contract.InstanceUpdate{ExpectedVersion: 1, Enabled: boolPtr(true)}); got.Code != 200 {
+		t.Fatalf("tenant enable status=%d", got.Code)
+	}
+	if got := request(http.MethodDelete, route+"?expectedVersion=2", tenantAdmin, "", nil); got.Code != 409 {
+		t.Fatalf("enabled channel delete status=%d", got.Code)
+	}
+	if got := request(http.MethodGet, "/api/v2/notification-plugins/verification-email/settings", tenantAdmin, "", nil); got.Code != 403 {
+		t.Fatalf("platform mailbox status=%d", got.Code)
 	}
 }

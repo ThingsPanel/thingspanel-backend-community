@@ -53,7 +53,7 @@ func (s *Store) ResolveInstanceConfig(ctx context.Context, tenantID, instanceID 
 	return result, nil
 }
 
-// ResolveRegistrationRuntime resolves only a registration currently granted
+// ResolveRegistrationRuntime resolves an enabled registration available
 // to the tenant. The returned secret is an internal, transient value.
 func (s *Store) ResolveRegistrationRuntime(ctx context.Context, tenantID, registrationID string) (PluginRuntime, error) {
 	if tenantID == "" || registrationID == "" {
@@ -63,7 +63,7 @@ func (s *Store) ResolveRegistrationRuntime(ctx context.Context, tenantID, regist
 	if err != nil {
 		return PluginRuntime{}, err
 	}
-	return s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT p.id,p.registration_version,p.origin,p.auth_key_ref,p.auth_ciphertext,p.auth_aad_version FROM notification_plugin_grants g JOIN notification_plugin_registrations p ON p.id=g.registration_id WHERE g.tenant_id=$1 AND g.registration_id=$2 AND g.enabled=TRUE AND p.enabled=TRUE`, tenantID, registrationID))
+	return s.readRegistrationRuntime(ctx, db.QueryRowContext(ctx, `SELECT p.id,p.registration_version,p.origin,p.auth_key_ref,p.auth_ciphertext,p.auth_aad_version FROM notification_plugin_registrations p LEFT JOIN notification_plugin_grants g ON p.id=g.registration_id AND g.tenant_id=$1 WHERE p.id=$2 AND COALESCE(g.enabled,TRUE) AND p.enabled AND p.archived_at IS NULL`, tenantID, registrationID))
 }
 
 // The caller must first authorize the platform administrator.
