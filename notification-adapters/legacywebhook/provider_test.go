@@ -127,21 +127,40 @@ func noRedirectClient(s *httptest.Server) *http.Client {
 	return c
 }
 
-func TestPublicHTTPSDestinations(t *testing.T) {
+func TestPublicWebhookDestinations(t *testing.T) {
 	p, err := New(nil)
 	if err != nil || p.Health(context.Background()) != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"http://8.8.8.8", "https://127.0.0.1", "https://[::1]", "https://169.254.169.254", "https://100.100.100.200", "https://10.0.0.8", "https://8.8.8.8:8080", "https://user@8.8.8.8"} {
+	for _, target := range []string{"ftp://8.8.8.8", "http://8.8.8.8:443", "https://8.8.8.8:80", "http://10.0.0.8", "http://127.0.0.1", "https://127.0.0.1", "https://[::1]", "https://169.254.169.254", "https://100.100.100.200", "https://10.0.0.8", "https://8.8.8.8:8080", "https://user@8.8.8.8"} {
 		if p.Validate(context.Background(), sdk.ValidateRequest{Config: webhookRequest(target, "{}").Config}).Valid {
 			t.Fatalf("unexpected destination: %s", target)
 		}
 	}
-	if !p.Validate(context.Background(), sdk.ValidateRequest{Config: webhookRequest("https://8.8.8.8/hook", "{}").Config}).Valid {
-		t.Fatal("public HTTPS target rejected")
+	for _, target := range []string{"https://8.8.8.8/hook", "http://8.8.8.8/hook", "http://8.8.8.8:80/hook"} {
+		if !p.Validate(context.Background(), sdk.ValidateRequest{Config: webhookRequest(target, "{}").Config}).Valid {
+			t.Fatalf("public target rejected: %s", target)
+		}
 	}
 	strict, err := New([]string{"https://8.8.8.8"})
-	if err != nil || strict.allowedURL("https://1.1.1.1/hook") == nil {
+	if err != nil || strict.allowedURL("https://1.1.1.1/hook") == nil || strict.allowedURL("http://8.8.8.8/hook") == nil {
 		t.Fatal("explicit policy ignored")
+	}
+}
+
+func TestExplicitHTTPOriginAndNoRedirect(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != "POST" || r.Header.Get("X-Signature-256") == "" {
+			t.Error("unsigned request")
+		}
+		http.Redirect(w, r, "/next", http.StatusTemporaryRedirect)
+	}))
+	defer s.Close()
+	p := newProvider(noRedirectClient(s), []string{s.URL})
+	result, err := p.Send(context.Background(), webhookRequest(s.URL+"/notify", `{"test":true}`))
+	if err != nil || result.Outcome != "unknown" || calls.Load() != 1 {
+		t.Fatalf("unexpected response %v %v %d", result, err, calls.Load())
 	}
 }

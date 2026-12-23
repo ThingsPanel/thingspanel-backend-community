@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-
 	"net/url"
 	"strings"
 	"time"
@@ -37,7 +36,7 @@ type Provider struct {
 }
 
 // New retains strict origin pinning for configured deployments. With no
-// configured origins, resolve and check public HTTPS destinations at dial time.
+// configured origins, resolve and check public HTTP(S) destinations at dial time.
 func New(allowedOrigins []string) (*Provider, error) {
 	origins := make(map[string]struct{}, len(allowedOrigins))
 	pinned := map[string][]net.IPAddr{}
@@ -59,21 +58,21 @@ func New(allowedOrigins []string) (*Provider, error) {
 			}
 		}
 		origins[key] = struct{}{}
-		pinned[u.Host] = append([]net.IPAddr(nil), ips...)
+		pinned[strings.ToLower(u.Host)] = append([]net.IPAddr(nil), ips...)
 	}
 	publicOnly := len(allowedOrigins) == 0
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			ips, ok := pinned[address]
+			ips, ok := pinned[strings.ToLower(address)]
 			host, port, splitErr := net.SplitHostPort(address)
 			if splitErr != nil {
 				return nil, errors.New("invalid webhook destination")
 			}
 			if publicOnly {
-				if port != "443" {
-					return nil, errors.New("invalid HTTPS port")
+				if port != "443" && port != "80" {
+					return nil, errors.New("invalid webhook port")
 				}
 				var err error
 				ips, err = sdk.PublicDestinations(ctx, host)
@@ -111,6 +110,7 @@ func newProvider(client Doer, allowedOrigins []string) *Provider {
 	return &Provider{client: client, origins: origins}
 }
 
+// Keep the registered 1.0.1 manifest byte-compatible with existing installations.
 func (p *Provider) Manifest() sdk.Manifest {
 	return sdk.Manifest{APIVersion: sdk.APIVersion, PluginID: pluginID, Name: "ThingsPanel legacy signed webhook", PluginVersion: "1.0.1",
 		Channels: []string{"webhook"}, ContentModes: []string{"text"},
@@ -135,7 +135,7 @@ func (p *Provider) Validate(ctx context.Context, req sdk.ValidateRequest) sdk.Va
 		valid = err == nil
 	}
 	if !valid {
-		errs = append(errs, field("payload_url", "origin_not_allowed", "Use an allowed HTTPS endpoint."))
+		errs = append(errs, field("payload_url", "origin_not_allowed", "Use an allowed HTTP or HTTPS endpoint."))
 	}
 	secret, ok := req.Config["secret"].(string)
 	if !ok || secret == "" {
@@ -211,12 +211,12 @@ func normalizeLegacyJSON(raw string) ([]byte, error) {
 
 func (p *Provider) allowedURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Host == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Fragment != "" || u.Host == "" {
 		return errors.New("invalid endpoint")
 	}
 	if p.publicOnly {
-		if u.Hostname() == "" || (u.Port() != "" && u.Port() != "443") {
-			return errors.New("invalid HTTPS destination")
+		if u.Hostname() == "" || (u.Port() != "" && u.Port() != defaultPort(u.Scheme)) {
+			return errors.New("invalid webhook destination")
 		}
 		return nil
 	}
@@ -228,23 +228,31 @@ func (p *Provider) allowedURL(raw string) error {
 
 func parseOrigin(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("invalid origin")
 	}
 	if u.Port() == "" {
-		u.Host = net.JoinHostPort(u.Hostname(), "443")
+		u.Host = net.JoinHostPort(u.Hostname(), defaultPort(u.Scheme))
 	}
 	if u.Hostname() == "" {
 		return nil, errors.New("invalid host")
 	}
 	return u, nil
 }
-func originKey(u *url.URL) string {
-	host := strings.ToLower(u.Host)
-	if strings.HasSuffix(host, ":443") {
-		host = strings.TrimSuffix(host, ":443")
+func defaultPort(scheme string) string {
+	if scheme == "http" {
+		return "80"
 	}
-	return "https://" + host
+	return "443"
+}
+
+func originKey(u *url.URL) string {
+	// An HTTPS grant must never allow plaintext delivery to the same host.
+	port := u.Port()
+	if port == "" {
+		port = defaultPort(u.Scheme)
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 func onlyKeys(m map[string]any, allowed ...string) bool {
 	set := map[string]bool{}
