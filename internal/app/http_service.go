@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"time"
+
+	"project/internal/api"
+	"project/internal/health"
 
 	"project/pkg/global"
 	router "project/router"
@@ -16,8 +20,9 @@ import (
 
 // HTTPService 实现HTTP服务
 type HTTPService struct {
-	server *http.Server
-	config *HTTPConfig
+	cancelMonitor context.CancelFunc
+	server        *http.Server
+	config        *HTTPConfig
 }
 
 // HTTPConfig 保存HTTP服务配置
@@ -82,6 +87,35 @@ func (s *HTTPService) Start() error {
 		WriteTimeout: s.config.WriteTimeout,
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelMonitor = cancel
+	monitor := health.Monitor{
+		DB:       global.DB,
+		Reliable: viper.GetString("mqtt.input_profile") == "ingress_v1",
+		Readiness: func(ctx context.Context) health.Report {
+			return health.Run(ctx, 2*time.Second, global.VERSION_NUMBER, api.HealthProbes()...)
+		},
+		MQTT:      func() bool { return GetGlobalMQTTAdapter().Connected() },
+		EncoreURL: os.Getenv("GOTP_AUTOMATION_BASE_URL"),
+		Canary: health.Canary{
+			Enabled:  os.Getenv("TP_HEALTH_CANARY_ENABLED") == "true",
+			Broker:   viper.GetString("mqtt.broker"),
+			User:     os.Getenv("TP_HEALTH_CANARY_USER"),
+			Password: os.Getenv("TP_HEALTH_CANARY_PASSWORD"),
+			Tenant:   os.Getenv("TP_HEALTH_CANARY_TENANT"),
+			Device:   os.Getenv("TP_HEALTH_CANARY_DEVICE"),
+		},
+		OnChange: func(i health.Item) {
+			log := logrus.WithFields(logrus.Fields{"component": i.Key, "status": i.Status})
+			if i.Status == health.Critical || i.Status == health.Warning {
+				log.Warn(i.Reason)
+			} else {
+				log.Info(i.Reason)
+			}
+		},
+	}
+	go monitor.Run(ctx)
+
 	// 异步启动服务器
 	go func() {
 		logrus.Infof("HTTP服务正在监听 %s:%s", host, port)
@@ -104,6 +138,9 @@ func (s *HTTPService) Stop() error {
 		return nil
 	}
 
+	if s.cancelMonitor != nil {
+		s.cancelMonitor()
+	}
 	logrus.Info("正在停止HTTP服务...")
 	ctx, cancel := context.WithTimeout(context.Background(), s.config.ShutdownTimeout)
 	defer cancel()

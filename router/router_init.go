@@ -142,6 +142,7 @@ func RouterInit() *gin.Engine {
 	router.Use(handler.Middleware())
 
 	// 健康检查
+	router.GET("/api/v1/system/health/status", middleware.JWTAuth(), api.SystemHealthStatus)
 	router.GET("/health", controllers.SystemApi.HealthCheck)
 
 	api := router.Group("api")

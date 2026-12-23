@@ -9,6 +9,7 @@ import (
 	"project/internal/brokermapper"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"project/initialize"
@@ -33,18 +34,19 @@ type UplinkMessage struct {
 // Adapter MQTT 适配器
 // 负责将 MQTT 消息转换为统一的 DeviceMessage 格式
 type Adapter struct {
-	ctx              context.Context
-	inputProfile     string
-	ingressTrust     bc.TrustedMetadata
-	retainedProfile  bc.RetainedProfile
-	ingressAcceptor  IngressAcceptor
-	mapperRepo       *brokermapper.Repository
-	mappingMu        sync.RWMutex
-	mappingVersions  map[string]string
-	bus              *uplink.Bus
-	mqttClient       mqtt.Client
-	targetPublishers *targetPublisherPool
-	logger           *logrus.Logger
+	ctx                context.Context
+	inputProfile       string
+	ingressTrust       bc.TrustedMetadata
+	retainedProfile    bc.RetainedProfile
+	ingressAcceptor    IngressAcceptor
+	mapperRepo         *brokermapper.Repository
+	mappingMu          sync.RWMutex
+	mappingVersions    map[string]string
+	bus                *uplink.Bus
+	mqttClient         mqtt.Client
+	targetPublishers   *targetPublisherPool
+	logger             *logrus.Logger
+	subscriptionFailed atomic.Bool
 }
 
 // publicPayload MQTT 消息格式
@@ -508,4 +510,12 @@ func (a *Adapter) PublishMessage(deviceNumber string, msgType downlink.MessageTy
 	}).Debug("Message published successfully")
 
 	return nil
+}
+
+// SetSubscriptionFailed marks a connected client that has lost its subscriptions.
+func (a *Adapter) SetSubscriptionFailed(failed bool) { a.subscriptionFailed.Store(failed) }
+
+// Connected requires both a live transport and successful subscriptions.
+func (a *Adapter) Connected() bool {
+	return a != nil && a.mqttClient != nil && a.mqttClient.IsConnectionOpen() && !a.subscriptionFailed.Load()
 }

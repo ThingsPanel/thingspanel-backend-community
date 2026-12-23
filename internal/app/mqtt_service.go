@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"project/initialize"
 	"project/internal/adapter/mqttadapter"
@@ -164,6 +165,8 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 	password := viper.GetString("mqtt.pass")
 	clientID := viper.GetString("mqtt.client_id")
 	var adapterRef atomic.Pointer[mqttadapter.Adapter]
+	var generation atomic.Uint64
+	var subscribeMu sync.Mutex
 	prepareAdapter := func(client mqtt_client.Client) error {
 		adapter := mqttadapter.NewAdapter(bus, client, s.logger())
 		adapter.SetContext(ctx)
@@ -197,8 +200,28 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 			if adapter == nil {
 				return // 首次连接可能早于 Adapter 构造；启动流程会执行首轮订阅。
 			}
-			if err := s.subscribeAdapter(ctx, adapter, client); err != nil {
-				logrus.WithError(err).Error("Failed to re-subscribe MQTT Adapter topics")
+			current := generation.Add(1)
+			for delay := time.Second; ctx.Err() == nil && generation.Load() == current; delay = min(30*time.Second, delay*2) {
+				subscribeMu.Lock()
+				if generation.Load() != current || ctx.Err() != nil {
+					subscribeMu.Unlock()
+					return
+				}
+				err := s.subscribeAdapter(ctx, adapter, client)
+				adapter.SetSubscriptionFailed(err != nil)
+				subscribeMu.Unlock()
+				if err == nil {
+					return
+				}
+				if !client.IsConnectionOpen() {
+					return
+				}
+				logrus.Warn("MQTT subscription failed, retrying while connected")
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay):
+				}
 			}
 		},
 	}
@@ -220,9 +243,13 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 		mqttadapter.DisconnectMQTTClient(client, s.logger())
 		return err
 	}
-	if err := s.subscribeAdapter(ctx, adapter, client); err != nil {
+	subscribeMu.Lock()
+	subscriptionErr := s.subscribeAdapter(ctx, adapter, client)
+	adapter.SetSubscriptionFailed(subscriptionErr != nil)
+	subscribeMu.Unlock()
+	if subscriptionErr != nil {
 		mqttadapter.DisconnectMQTTClient(client, s.logger())
-		return fmt.Errorf("failed to subscribe MQTT Adapter topics: %w", err)
+		return fmt.Errorf("failed to subscribe MQTT Adapter topics: %w", subscriptionErr)
 	}
 	if err := ctx.Err(); err != nil {
 		mqttadapter.DisconnectMQTTClient(client, s.logger())

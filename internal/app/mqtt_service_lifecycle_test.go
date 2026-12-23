@@ -144,3 +144,47 @@ func TestMQTTServiceStopCancelsConcurrentStartup(t *testing.T) {
 		t.Fatalf("global adapter retained after canceled startup: %p", got)
 	}
 }
+
+func (c *lifecycleMQTTClient) IsConnectionOpen() bool { return c.disconnects.Load() == 0 }
+
+func TestMQTTServiceRecoversSubscriptionWithoutAnotherDisconnect(t *testing.T) {
+	resetGlobalAdapter()
+	defer resetGlobalAdapter()
+	service := lifecycleService()
+	service.starting = true
+	client := &lifecycleMQTTClient{}
+	var reconnect func(mqtt.Client)
+	service.clientFactory = func(_ context.Context, c mqttadapter.MQTTConfig, _ *logrus.Logger) (mqtt.Client, error) {
+		reconnect = c.OnConnectCallback
+		return client, nil
+	}
+	var attempts atomic.Int32
+	service.subscribe = func(context.Context, *mqttadapter.Adapter, mqtt.Client) error {
+		if attempts.Add(1) == 2 {
+			return errors.New("temporary rejection")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := service.initMQTTAdapter(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { reconnect(client); close(done) }()
+	deadline := time.Now().Add(800 * time.Millisecond)
+	for GetGlobalMQTTAdapter().Connected() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if GetGlobalMQTTAdapter().Connected() {
+		t.Fatal("failed subscription was green")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("did not retry")
+	}
+	if attempts.Load() != 3 || !GetGlobalMQTTAdapter().Connected() {
+		t.Fatal("subscription did not recover")
+	}
+}

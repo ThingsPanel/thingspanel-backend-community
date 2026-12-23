@@ -81,7 +81,7 @@ if relational.get('driver')=='postgres':
   # Each numbered migration is an independently replayable transaction. Avoid
   # holding observation-table locks through unrelated DDL on a busy broker.
   broker_sql("CREATE TABLE IF NOT EXISTS community_broker_deploy_migrations (filename text PRIMARY KEY, sha256 char(64) NOT NULL)")
-  for name in ['017_delegated_routes.sql','018_native_runtime_registrations.sql','019_native_runtime_credential_lifecycle.sql','020_native_credential_leases.sql','021_native_runtime_lifecycle.sql','022_native_runtime_configuration.sql','023_automation_effect_dispatch_index.sql','024_broker_children_lookup.sql','025_telemetry_pipeline.sql','026_telemetry_fanout.sql']:
+  for name in ['017_delegated_routes.sql','018_native_runtime_registrations.sql','019_native_runtime_credential_lifecycle.sql','020_native_credential_leases.sql','021_native_runtime_lifecycle.sql','022_native_runtime_configuration.sql','023_automation_effect_dispatch_index.sql','024_broker_children_lookup.sql','025_telemetry_pipeline.sql','026_telemetry_fanout.sql','027_health_backlog.sql']:
    migration=release/'sql/broker'/name
    raw=migration.read_bytes()
    digest=hashlib.sha256(raw).hexdigest()

@@ -15,6 +15,7 @@ import (
 	"project/internal/automationbridge"
 	"project/internal/brokerledger"
 	"project/internal/diagnostics"
+	"project/internal/health"
 	"project/internal/service"
 	"project/internal/uplink"
 	"project/pkg/global"
@@ -210,6 +211,7 @@ func (w *brokerIngressWorker) run(ctx context.Context, done chan struct{}) {
 			}
 			lastSync = time.Now()
 		}
+		health.MarkProgress()
 		processed, err := w.processOne(ctx)
 		if ctx.Err() == nil && w.processEffects != nil {
 			effectProcessed, effectErr := w.processEffects(ctx)
