@@ -14,19 +14,21 @@ import (
 	"project/pkg/global"
 
 	"github.com/sirupsen/logrus"
+	"github.com/spf13/viper"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // telemetryWriter 遥测数据批量写入器
 type telemetryWriter struct {
-	db          *gorm.DB
-	logger      Logger
-	config      Config
-	metrics     *metricsCollector
-	history     TelemetryHistoryStore
-	debug       *diagnostics.DebugRecorder
-	debugCancel context.CancelFunc
+	brokerIngress bool
+	db            *gorm.DB
+	logger        Logger
+	config        Config
+	metrics       *metricsCollector
+	history       TelemetryHistoryStore
+	debug         *diagnostics.DebugRecorder
+	debugCancel   context.CancelFunc
 
 	buffer   []*telemetryBatchItem // 批次缓冲区
 	bufferMu sync.Mutex            // 缓冲区锁
@@ -50,14 +52,15 @@ type telemetryBatchItem struct {
 // newTelemetryWriter 创建遥测数据写入器
 func newTelemetryWriter(db *gorm.DB, logger Logger, config Config, metrics *metricsCollector) *telemetryWriter {
 	return &telemetryWriter{
-		db:      db,
-		logger:  logger,
-		config:  config,
-		metrics: metrics,
-		history: postgresHistoryStore{},
-		buffer:  make([]*telemetryBatchItem, 0, config.TelemetryBatchSize),
-		stopCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		brokerIngress: viper.GetString("mqtt.input_profile") == "ingress_v1",
+		db:            db,
+		logger:        logger,
+		config:        config,
+		metrics:       metrics,
+		history:       postgresHistoryStore{},
+		buffer:        make([]*telemetryBatchItem, 0, config.TelemetryBatchSize),
+		stopCh:        make(chan struct{}),
+		doneCh:        make(chan struct{}),
 	}
 }
 

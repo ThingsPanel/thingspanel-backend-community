@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"project/internal/brokerledger"
 	"strings"
 	"time"
 
@@ -278,7 +278,7 @@ func (a *Adapter) HandleIngressMessage(topic string, body []byte, retained bool)
 }
 
 func (a *Adapter) publishIngress(msg *uplink.DeviceMessage) error {
-	if msg.Type == "telemetry" && os.Getenv("TP_TELEMETRY_PIPELINE") == "1" {
+	if msg.Type == "telemetry" && brokerledger.TelemetryPipelineEnabled() {
 		// One buffered result per delivery. Paho invokes handlers concurrently,
 		// so waiting here does not prevent the writer from accumulating a batch.
 		result := make(chan error, 1)

@@ -364,6 +364,16 @@ func (s *MQTTService) configureBrokerIngress(ctx context.Context, adapter *mqtta
 	if err := validateBrokerIngressSchema(s.app.DB.WithContext(ctx)); err != nil {
 		return err
 	}
+	if brokerledger.TelemetryPipelineEnabled() {
+		if err := validateBrokerTableColumns(s.app.DB.WithContext(ctx), "broker_telemetry_batches", []string{"id", "points", "point_count", "history_done"}); err != nil {
+			return fmt.Errorf("apply broker migration 025: %w", err)
+		}
+		if brokerledger.FanoutEnabled() {
+			if err := validateBrokerTableColumns(s.app.DB.WithContext(ctx), "broker_telemetry_fanout", []string{"id", "tenant_id", "broker_cell", "receipt_ids", "point_count", "payload_bytes", "queued_at", "history_at", "automation_at", "fenced"}); err != nil {
+				return fmt.Errorf("apply broker migration 026: %w", err)
+			}
+		}
+	}
 	store := brokerledger.New(s.app.DB)
 	processor := uplink.NewReliableProcessor(s.logger())
 	worker := &brokerIngressWorker{cell: viper.GetString("mqtt.broker_cell"), store: store, processor: processor, logger: s.logger()}

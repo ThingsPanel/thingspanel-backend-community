@@ -118,3 +118,12 @@ func TestAlarmMissIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscribedOnlyDefaults(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "1": true, "0": false, "false": false} {
+		t.Setenv("TP_AUTOMATION_SUBSCRIBED_ONLY", value)
+		if subscribedOnlyEnabled() != want {
+			t.Errorf("unexpected mode for %q", value)
+		}
+	}
+}
