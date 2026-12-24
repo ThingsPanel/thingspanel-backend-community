@@ -44,3 +44,64 @@ func TestInspectBatchTenantAndReception(t *testing.T) {
 		t.Fatal("duplicate accepted")
 	}
 }
+
+func TestRestartCloseRequiresSameInstanceAndExpiredEvidence(t *testing.T) {
+	s := activityStore(t)
+	ctx := context.Background()
+	old := observation("lost", 1, true)
+	old.ObservedAt = time.Now().Add(-2 * time.Minute)
+	if _, err := s.Apply(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Exec("UPDATE broker_connection_observations SET received_at=observed_at WHERE connection_id='lost'").Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		single, err := s.InspectCurrent(ctx, "ta", "da")
+		if err != nil || single.Status != want || single.Fresh != (want != "unknown") {
+			t.Fatalf("want %s got %+v %v", want, single, err)
+		}
+		batch, err := s.InspectBatch(ctx, "ta", []string{"da"})
+		if err != nil || len(batch) != 1 || batch[0].Connectivity != want {
+			t.Fatalf("want %s got %+v %v", want, batch, err)
+		}
+	}
+	check("unknown")
+	// A late packet from an earlier boot is fresh only by receipt.
+	late := observation("late", 2, false)
+	late.NodeBootID = "previous"
+	late.ObservedAt = old.ObservedAt.Add(-time.Minute)
+	if _, err := s.Apply(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	check("unknown")
+	for _, step := range []struct {
+		instance, boot, id string
+		online             bool
+		seq                uint64
+		want               string
+	}{
+		{"i", "boot", "sibling", false, 2, "unknown"},
+		{"other", "restart", "foreign", false, 2, "unknown"},
+		{"i", "restart", "new", true, 1, "online"},
+		{"i", "restart", "another", true, 1, "online"},
+		{"i", "restart", "new", false, 2, "online"},
+		{"i", "restart", "another", false, 2, "offline"},
+	} {
+		o := observation(step.id, step.seq, step.online)
+		o.BrokerInstance, o.NodeBootID = step.instance, step.boot
+		if _, err := s.Apply(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		check(step.want)
+	}
+	var n int64
+	if err := s.db.Raw("SELECT count(*) FROM broker_connection_observations WHERE connection_id='lost' AND online AND event_seq=1").Scan(&n).Error; err != nil || n != 1 {
+		t.Fatalf("lost original evidence: %d %v", n, err)
+	}
+	if err := s.db.Exec("UPDATE broker_connection_observations SET received_at=now() WHERE connection_id='lost'").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("unknown")
+}

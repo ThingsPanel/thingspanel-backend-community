@@ -99,6 +99,22 @@ func (s *Store) Apply(ctx context.Context, o bc.StateObservation) (Decision, err
 	return out, err
 }
 
+// Mosquitto generates a new boot ID per driver lifetime. Only a fresh
+// direct close from another boot of that same instance can supersede a
+// fully expired online observation. Never discard a delayed receipt, a
+// sibling connection in the same boot, or evidence from another instance.
+// Both the single and batch reads use the same cutoffs and leave rows intact.
+const unresolvedOnlineSQL = `o.online AND NOT(o.observed_at>=? AND o.observed_at<=? AND o.received_at>=?)
+ AND NOT (o.observed_at<? AND o.received_at<? AND EXISTS (
+   SELECT 1 FROM broker_connection_observations closed
+   WHERE closed.tenant_id=o.tenant_id AND closed.device_id=o.device_id
+     AND closed.broker_cell=o.broker_cell AND closed.route_epoch=o.route_epoch
+     AND closed.broker_instance=o.broker_instance AND closed.node_boot_id<>o.node_boot_id
+     AND o.broker_instance<>'' AND o.node_boot_id<>'' AND closed.node_boot_id<>''
+     AND NOT closed.online AND closed.observed_at>=? AND closed.observed_at<=? AND closed.received_at>=?
+     AND NULLIF(to_jsonb(closed)->'delegated_route','null'::jsonb) IS NULL
+ ))`
+
 func snapshotTx(tx *gorm.DB, tenant, device, cell string, epoch uint64) (Decision, error) {
 	var out Decision
 	var counts struct{ Total, Active, Stale, FreshClosed int64 }
@@ -106,9 +122,9 @@ func snapshotTx(tx *gorm.DB, tenant, device, cell string, epoch uint64) (Decisio
 	past, future := now.Add(-60*time.Second), now.Add(5*time.Second)
 	err := tx.Raw(`SELECT count(*) AS total,
 	 count(*) FILTER(WHERE online AND observed_at>=? AND observed_at<=? AND received_at>=?) AS active,
-	 count(*) FILTER(WHERE online AND NOT(observed_at>=? AND observed_at<=? AND received_at>=?)) AS stale,
+	 count(*) FILTER(WHERE `+unresolvedOnlineSQL+`) AS stale,
 	 count(*) FILTER(WHERE NOT online AND observed_at>=? AND observed_at<=? AND received_at>=?) AS fresh_closed
-	 FROM broker_connection_observations AS o WHERE tenant_id=? AND device_id=? AND broker_cell=? AND route_epoch=? AND NULLIF(to_jsonb(o)->'delegated_route','null'::jsonb) IS NULL`, past, future, past, past, future, past, past, future, past, tenant, device, cell, epoch).Scan(&counts).Error
+	 FROM broker_connection_observations AS o WHERE tenant_id=? AND device_id=? AND broker_cell=? AND route_epoch=? AND NULLIF(to_jsonb(o)->'delegated_route','null'::jsonb) IS NULL`, past, future, past, past, future, past, past, past, past, future, past, past, future, past, tenant, device, cell, epoch).Scan(&counts).Error
 	if err != nil {
 		return out, err
 	}

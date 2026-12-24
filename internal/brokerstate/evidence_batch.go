@@ -88,10 +88,10 @@ func (s *Store) InspectBatch(ctx context.Context, tenant string, ids []string) (
 		past, future := now.Add(-60*time.Second), now.Add(5*time.Second)
 		if err := tx.Raw(`SELECT device_id,broker_cell,route_epoch,
           count(*) FILTER(WHERE online AND observed_at>=? AND observed_at<=? AND received_at>=?) active,
-          count(*) FILTER(WHERE online AND NOT(observed_at>=? AND observed_at<=? AND received_at>=?)) stale,
+          count(*) FILTER(WHERE `+unresolvedOnlineSQL+`) stale,
           count(*) FILTER(WHERE NOT online AND observed_at>=? AND observed_at<=? AND received_at>=?) fresh_closed,
           count(*) FILTER(WHERE NULLIF(to_jsonb(o)->'delegated_route','null'::jsonb) IS NOT NULL) delegated
-          FROM broker_connection_observations o WHERE tenant_id=? AND device_id IN ? GROUP BY device_id,broker_cell,route_epoch`, past, future, past, past, future, past, past, future, past, tenant, ids).Scan(&counts).Error; err != nil {
+          FROM broker_connection_observations o WHERE tenant_id=? AND device_id IN ? GROUP BY device_id,broker_cell,route_epoch`, past, future, past, past, future, past, past, past, past, future, past, past, future, past, tenant, ids).Scan(&counts).Error; err != nil {
 			return err
 		}
 		countByID := map[string]connectionCount{}
