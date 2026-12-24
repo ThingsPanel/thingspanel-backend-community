@@ -406,11 +406,6 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/event/datas": {
-            "get": {
-                "responses": {}
-            }
-        },
         "/api/v1/file/up": {
             "post": {
                 "tags": [

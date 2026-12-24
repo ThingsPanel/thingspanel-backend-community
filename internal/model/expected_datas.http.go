@@ -14,17 +14,3 @@ type CreateExpectedDataReq struct {
 	Label    *string    `json:"label" form:"label" validate:"omitempty,max=100"`                                         // 标签
 	Identify *string    `json:"identify" form:"identify" validate:"omitempty,max=100"`                                   // 标识
 }
-
-// 删除预期数据请求
-type DeleteExpectedDataReq struct {
-	ID string `json:"id" form:"id" validate:"required,max=36"` // 预期数据ID
-}
-
-// 分页查询预期数据请求
-type GetExpectedDataPageReq struct {
-	PageReq
-	DeviceID string  `json:"device_id" form:"device_id" validate:"required,max=36"`  // 设备ID
-	SendType *string `json:"send_type" form:"send_type" validate:"omitempty,max=50"` // 发送类型
-	Label    *string `json:"label" form:"label" validate:"omitempty,max=100"`        // 标签
-	Status   *string `json:"status" form:"status" validate:"omitempty,max=50"`       // 状态
-}

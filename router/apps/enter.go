@@ -10,7 +10,6 @@ type apps struct {
 	Device         // 设备
 	UiElements     // ui元素控制
 	Board          // 首页
-	EventData      // 属性数据
 	TelemetryData  // 遥测数据
 	AttributeData  // 属性数据
 	CommandData    // 命令数据
@@ -24,7 +23,6 @@ type apps struct {
 	Scene
 	SysFunction
 	ServicePlugin // 插件管理
-	ExpectedData  // 预期数据
 	OpenAPIKey    // openAPI
 	MessagePush
 	SystemMonitor // 系统监控
