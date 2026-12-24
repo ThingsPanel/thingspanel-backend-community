@@ -10,12 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"encore.app/internal/authz"
-	"encore.app/internal/communityclient"
 	"encore.app/internal/nativehttp"
 	"encore.app/l1-access/authn"
 	"encore.dev"
@@ -25,8 +26,8 @@ import (
 )
 
 // Controlled device simulator (DM-RT-019). Settings, sessions and run records
-// live here; the publish itself is delegated to Community, which sends to its
-// own configured broker as the device. A run is synchronous, so it is capped at
+// live here. The native sender publishes as the device to the configured
+// broker. A run is synchronous, so it is capped at
 // simulatorMaxSyncMessages and sends back to back without honouring
 // intervalSeconds; the profile still stores the interval for later pacing.
 
@@ -95,8 +96,8 @@ func decodeUpdateSimulatorProfile(body []byte) (updateSimulatorProfileInput, err
 	}
 	oneOf := func(v string) bool { return v == "telemetry" || v == "attribute" || v == "event" }
 	switch {
-	case !oneOf(in.Kind) || !oneOf(in.TopicPurpose):
-		return in, invalidStructure("kind and topicPurpose must be telemetry, attribute or event")
+	case !oneOf(in.Kind) || in.TopicPurpose != in.Kind:
+		return in, invalidStructure("kind and topicPurpose must match and be telemetry, attribute or event")
 	case in.Payload == nil:
 		return in, invalidStructure("payload must be an object")
 	case in.IntervalSeconds == nil || *in.IntervalSeconds < 1 || *in.IntervalSeconds > 3600:
@@ -311,20 +312,10 @@ func closeSimulationSession(ctx context.Context, identity nativeDeviceWriteIdent
 
 // simulationSender publishes one message as the device. Tests replace it.
 type simulationSender interface {
-	Send(ctx context.Context, tenantID, deviceID, dataJSON string) error
+	Send(ctx context.Context, tenantID, deviceID, kind, dataJSON string) error
 }
 
-type communitySimulationSender struct{}
-
-func (communitySimulationSender) Send(ctx context.Context, tenantID, deviceID, dataJSON string) error {
-	legacyID, err := lookupRuntimeDeviceID(ctx, tenantID, deviceID)
-	if err != nil {
-		return err
-	}
-	return nativeRuntimeClient().SimulationSend(ctx, legacyID, dataJSON)
-}
-
-var activeSimulationSender simulationSender = communitySimulationSender{}
+var activeSimulationSender simulationSender = nativeSimulationPublisher{}
 
 type simulationRunInput struct {
 	SessionID    string `json:"sessionId"`
@@ -386,18 +377,18 @@ func runDeviceSimulation(ctx context.Context, identity nativeDeviceWriteIdentity
 		if count > profile.MessageLimit {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: "messageCount exceeds the profile messageLimit"}
 		}
-		if profile.TopicPurpose != "telemetry" || profile.Kind != "telemetry" {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: "the Community runtime adapter can simulate telemetry only"}
+		if profile.TopicPurpose != profile.Kind {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: "profile kind and topic purpose must match"}
 		}
 		data, _ := json.Marshal(profile.Payload)
 		sent, failed := 0, 0
 		var firstFailure string
 		for i := 0; i < count; i++ {
-			if err := activeSimulationSender.Send(ctx, identity.tenantID, deviceID, string(data)); err != nil {
+			if err := activeSimulationSender.Send(ctx, identity.tenantID, deviceID, profile.Kind, string(data)); err != nil {
 				failed++
 				if firstFailure == "" {
 					firstFailure = "RUNTIME_REJECTED"
-					if !errors.Is(err, communityclient.ErrRejected) {
+					if !errors.Is(err, errSimulationRejected) {
 						firstFailure = "RUNTIME_UNAVAILABLE"
 					}
 				}
@@ -514,7 +505,7 @@ func serveSimulatorWrite(w http.ResponseWriter, r *http.Request, needIfMatch boo
 		writeGroupUpdateProblem(w, requestID, r.URL.Path, err, http.StatusBadRequest)
 		return
 	}
-	result, err := run(communityclient.WithAuthenticatedDiagnosticRequest(r.Context(), r), identity, deviceID, key, ifMatch, body, requestID)
+	result, err := run(r.Context(), identity, deviceID, key, ifMatch, body, requestID)
 	if err != nil {
 		writeSimulatorProblem(w, r, requestID, err)
 		return
@@ -619,13 +610,29 @@ type NativeSimulatorConfigResponse struct {
 	Meta RequestMeta           `json:"meta"`
 }
 
+// Only expose a public host, never a broker URL carrying credentials or query tokens.
+func simulatorPublicEndpoint(raw string) *string {
+	endpoint := strings.TrimSpace(raw)
+	if endpoint == "" || len(endpoint) > 1024 {
+		return nil
+	}
+	address := endpoint
+	if !strings.Contains(address, "://") {
+		address = "//" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil
+	}
+	return &endpoint
+}
+
 func readNativeSimulatorConfig(ctx context.Context, identity nativeDeviceReadIdentity, canDiagnose bool, deviceID, requestID string) (*NativeSimulatorConfigResponse, error) {
 	if !canDiagnose {
 		return nil, &errs.Error{Code: errs.PermissionDenied, Message: "role is not authorized to read simulator configuration"}
 	}
-	connection, err := readNativeConnectionInfo(ctx, identity, deviceID, requestID)
-	if err != nil {
-		return nil, err
+	if !identity.permits(deviceID) {
+		return nil, &errs.Error{Code: errs.NotFound, Message: "device not found"}
 	}
 	tx, err := beginTenantGroupTx(ctx, identity.tenantID, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -636,8 +643,35 @@ func readNativeSimulatorConfig(ctx context.Context, identity nativeDeviceReadIde
 	if err != nil {
 		return nil, err
 	}
+	// The simulator does not need runtime connection topics or credentials.
+	// Read the access metadata in the same snapshot as the model binding.
+	origin, err := scanNativeImportedAccess(tx.QueryRowContext(ctx, nativeImportedAccessQuery, identity.tenantID, deviceID))
+	if err != nil {
+		return nil, err
+	}
+	info := NativeConnectionInfo{DeviceID: deviceID, GatewayID: device.GatewayID, ImportedAccess: origin}
+	if origin != nil {
+		info.Protocol = "unknown"
+		if origin.Protocol != nil && strings.TrimSpace(*origin.Protocol) != "" {
+			info.Protocol = *origin.Protocol
+		}
+	} else {
+		var direct, template []byte
+		err = tx.QueryRowContext(ctx, `SELECT b.direct_access::text,t.configuration::text
+ FROM device_access_bindings b LEFT JOIN device_access_templates t
+ ON t.tenant_id=b.tenant_id AND t.id=b.template_id AND t.deleted_at IS NULL
+ WHERE b.tenant_id=$1 AND b.device_id=$2`, identity.tenantID, deviceID).Scan(&direct, &template)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, wrapDBErr(err, "read simulator access failed")
+		}
+		info.Protocol = accessProtocol(template, direct)
+		if info.Protocol == "" {
+			return nil, &errs.Error{Code: errs.NotFound, Message: "device access is not configured"}
+		}
+		info.Endpoint = simulatorPublicEndpoint(os.Getenv(connectionInfoEndpointEnv))
+	}
 	return &NativeSimulatorConfigResponse{
-		Data: NativeSimulatorConfig{DeviceID: deviceID, Connection: connection.Data, Topics: []struct{}{}, ModelBinding: device.ModelBinding},
+		Data: NativeSimulatorConfig{DeviceID: deviceID, Connection: info, Topics: []struct{}{}, ModelBinding: device.ModelBinding},
 		Meta: RequestMeta{RequestID: requestID},
 	}, nil
 }

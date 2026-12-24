@@ -9,6 +9,7 @@
 
 | 路径 | 分支 | 任务 | 负责人 | 状态 / 处置 |
 |---|---|---|---|---|
+| .claude/worktrees/GINE23-runtime（前后端） | wp/GINE23-runtime | GINE23 设备模拟器 | Codex | 2026-12-24 登记，验收后经确认删除 |
 | .claude/worktrees/GINE22-runtime（前后端） | wp/GINE22-runtime | GINE22 设备调试 | Codex | 2026-12-24，验收后确认清理 |
 | .claude/worktrees/GINE21-runtime | wp/GINE21-runtime | GINE21 设备事件读取 2026-12-24 | Codex | 验收合并后确认清理 |
 | .claude/worktrees/GINE76-stable（前后端） | wp/GINE76-stable | GINE76 已验收范围独立集成与回归 | Codex | 本地候选，暂停项另存 |
