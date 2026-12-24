@@ -19,8 +19,8 @@ import (
 	"encore.dev/beta/errs"
 )
 
-// Runtime reads (runtime-state, readings) are served from the Community backend
-// through internal/communityclient. The Community device ID is taken from the device's
+// Configured native sources serve connectivity and current values. Historical
+// samples may use the same PostgreSQL owner when explicitly enabled. The Community device ID is taken from the device's
 // runtimeRef (namespace TP_RUNTIME_COMMUNITY_NAMESPACE, default "community");
 // without one the native UUID is used only when TP_RUNTIME_DEVICE_ID_MODE=identity.
 // Every request first proves the device exists in the caller's tenant natively; the
@@ -117,25 +117,21 @@ type NativeRuntimeStateResponse struct {
 	Meta RequestMeta        `json:"meta"`
 }
 
-func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, requestID string) (*NativeRuntimeStateResponse, error) {
-	return readNativeRuntimeStateWithClient(ctx, identity, deviceID, requestID, nativeRuntimeClient())
-}
-
-func readNativeConnectivity(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string, client *communityclient.Client) (string, error) {
+func readNativeConnectivity(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (string, error) {
 	legacyID, err := loadRuntimeDeviceID(ctx, identity, deviceID)
 	if err != nil {
 		return "", err
 	}
-	return client.GetConnectivity(ctx, legacyID)
+	return nativeBrokerConnectivity(ctx, identity, legacyID)
 }
 
-func readNativeRuntimeStateWithClient(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, requestID string, client *communityclient.Client) (*NativeRuntimeStateResponse, error) {
+func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, requestID string) (*NativeRuntimeStateResponse, error) {
 	binding, err := readNativeDeviceTemplateBinding(ctx, identity, deviceID, requestID)
 	if err != nil {
 		return nil, err
 	}
-	connectivity, err := readNativeConnectivity(ctx, identity, deviceID, client)
-	unsupported := errors.Is(err, communityclient.ErrConnectivityUnsupported)
+	connectivity, err := readNativeConnectivity(ctx, identity, deviceID)
+	unsupported := errors.Is(err, errConnectivityUnsupported)
 	if unsupported {
 		connectivity = "unknown"
 	} else if err != nil {
@@ -183,6 +179,9 @@ func (s *Service) GetNativeDeviceRuntimeState(w http.ResponseWriter, r *http.Req
 // ---- readings ----
 
 type NativeReading struct {
+	Label        string          `json:"label,omitempty"`
+	Unit         string          `json:"unit,omitempty"`
+	AttributeID  *string         `json:"attributeId,omitempty"`
 	DeviceID     string          `json:"deviceId"`
 	Identifier   string          `json:"identifier"`
 	Kind         string          `json:"kind"`
@@ -327,7 +326,7 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 	switch query.kind {
 	case "telemetry", "attribute":
 		if query.from != nil && query.aggregation != "raw" {
-			rows, err := fetchAllTelemetryHistory(ctx, cli, legacyID, query.identifier, *query.from, *query.to)
+			rows, err := fetchAllTelemetryHistory(ctx, identity.tenantID, legacyID, query.identifier, *query.from, *query.to)
 			if err != nil {
 				return nil, err
 			}
@@ -349,10 +348,10 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 		if query.from != nil {
 			// Community's range is inclusive on whole milliseconds, so to-1ms
 			// yields the contract's half-open [from, to).
-			rows, total, err := cli.ListTelemetryHistory(ctx, legacyID, query.identifier,
+			rows, total, err := historyPage(ctx, identity.tenantID, legacyID, query.identifier,
 				query.from.UnixMilli(), query.to.UnixMilli()-1, query.page, query.pageSize)
 			if err != nil {
-				return nil, runtimeUpstreamError(err)
+				return nil, err
 			}
 			page.Total = total
 			for _, row := range rows {
@@ -364,13 +363,9 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 			}
 			break
 		}
-		fetch := cli.GetTelemetryCurrentReadings
-		if query.kind == "attribute" {
-			fetch = cli.GetAttributeCurrentReadings
-		}
-		rows, err := fetch(ctx, legacyID)
+		rows, err := currentReadings(ctx, identity.tenantID, legacyID, query.kind)
 		if err != nil {
-			return nil, runtimeUpstreamError(err)
+			return nil, err
 		}
 		filtered := rows[:0:0]
 		for _, row := range rows {
@@ -385,13 +380,13 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 			observed := rfc3339Millis(row.Ts)
 			page.Items = append(page.Items, NativeReading{
 				DeviceID: deviceID, Identifier: row.Key, Kind: query.kind, Value: row.Value,
-				ObservedAt: observed, SampleID: "legacy-current:" + row.Key + ":" + observed, Aggregation: "last",
+				Label: row.Label, Unit: row.Unit, AttributeID: row.AttributeID, ObservedAt: observed, SampleID: "legacy-current:" + row.Key + ":" + observed, Aggregation: "last",
 			})
 		}
 	case "event":
 		rows, total, err := cli.ListEventDatas(ctx, legacyID, query.identifier, query.page, query.pageSize)
 		if err != nil {
-			return nil, runtimeUpstreamError(err)
+			return nil, err
 		}
 		page.Total = total
 		for _, row := range rows {
@@ -445,13 +440,13 @@ func (s *Service) ListNativeDeviceReadings(w http.ResponseWriter, r *http.Reques
 
 // fetchAllTelemetryHistory reads every raw sample in [from, to) page by page.
 // A range holding more than aggregateMaxRows samples is refused.
-func fetchAllTelemetryHistory(ctx context.Context, cli *communityclient.Client, legacyID, identifier string, from, to time.Time) ([]communityclient.HistoryReading, error) {
+func fetchAllTelemetryHistory(ctx context.Context, tenant, legacyID, identifier string, from, to time.Time) ([]communityclient.HistoryReading, error) {
 	const pageSize = 1000
 	var all []communityclient.HistoryReading
 	for page := 1; ; page++ {
-		rows, total, err := cli.ListTelemetryHistory(ctx, legacyID, identifier, from.UnixMilli(), to.UnixMilli()-1, page, pageSize)
+		rows, total, err := historyPage(ctx, tenant, legacyID, identifier, from.UnixMilli(), to.UnixMilli()-1, page, pageSize)
 		if err != nil {
-			return nil, runtimeUpstreamError(err)
+			return nil, err
 		}
 		if total > aggregateMaxRows {
 			return nil, &errs.Error{Code: errs.InvalidArgument, Message: "the range holds more than " + strconv.Itoa(aggregateMaxRows) + " samples; narrow the time range"}

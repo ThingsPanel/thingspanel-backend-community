@@ -42,7 +42,7 @@ func decodeNativeDeviceSummaryIDs(body []byte, identity nativeDeviceReadIdentity
 	return req.DeviceIDs, nil
 }
 
-func readNativeDeviceSummaryItems(ctx context.Context, identity nativeDeviceReadIdentity, ids []string) ([]nativeDeviceSummaryItem, error) {
+func loadSummaryDevices(ctx context.Context, identity nativeDeviceReadIdentity, ids []string) ([]NativeDevice, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tx, err := beginTenantGroupTx(ctx, identity.tenantID, &sql.TxOptions{ReadOnly: true})
@@ -84,6 +84,15 @@ WHERE d.tenant_id=$1 AND d.deleted_at IS NULL AND d.id IN (`+strings.Join(placeh
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDBErr(err, "read device summaries failed")
+	}
+	return devices, nil
+}
+func readNativeDeviceSummaryItems(ctx context.Context, identity nativeDeviceReadIdentity, ids []string) ([]nativeDeviceSummaryItem, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	devices, err := loadSummaryDevices(ctx, identity, ids)
+	if err != nil {
+		return nil, err
 	}
 	if err := attachDeviceSummaries(ctx, devices, nativeDeviceListQuery{}); err != nil {
 		return nil, err

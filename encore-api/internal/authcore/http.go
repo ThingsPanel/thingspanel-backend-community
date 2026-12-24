@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"sort"
 	"strings"
@@ -116,6 +117,29 @@ func browser(r *http.Request) string {
 	}
 	return c.Value
 }
+func ssoIdentity(u User) (map[string]any, error) {
+	if u.Delegated || u.ID == "" || u.Status != "N" {
+		return nil, ErrUnauthorized
+	}
+	email, err := mail.ParseAddress(u.Email)
+	if err != nil || email.Address != u.Email {
+		return nil, ErrUnauthorized
+	}
+	role := map[string]string{"SYS_ADMIN": "SUPER_ADMIN", "TENANT_ADMIN": "TENANT_ADMIN", "TENANT_USER": "VIEWER"}[u.Authority]
+	tenant := u.TenantID
+	if role == "SUPER_ADMIN" {
+		tenant = "thingspanel-sys-admin"
+	}
+	if role == "" || strings.TrimSpace(tenant) == "" {
+		return nil, ErrUnauthorized
+	}
+	var name *string
+	if u.Name != "" {
+		name = &u.Name
+	}
+	return map[string]any{"id": u.ID, "email": u.Email, "name": name, "tenantId": tenant, "role": role}, nil
+}
+
 func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -171,9 +195,31 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.callback(w, r)
 		return
 	}
+	if path == "/api/v1/board/user/update/password" && r.Method == http.MethodPost {
+		h.ChangePassword(w, r)
+		return
+	}
+	if path == "/api/v1/board/user/update" && r.Method == http.MethodPost {
+		s.updateOwnProfile(w, r)
+		return
+	}
 	raw, e := Bearer(r)
 	if e != nil {
 		reply(w, nil, e)
+		return
+	}
+	if path == "/api/v1/auth/sso/identity" && r.Method == "GET" {
+		if len(r.Header.Values("X-Token")) != 1 || raw == "" || raw != r.Header.Get("X-Token") || len(r.Header.Values("X-Api-Key")) != 0 || len(r.Header.Values("Authorization")) > 1 {
+			reply(w, nil, ErrUnauthorized)
+			return
+		}
+		u, err := s.Check(r.Context(), raw)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		data, err := ssoIdentity(u)
+		reply(w, data, err)
 		return
 	}
 	if path == "/api/v1/user/detail" && r.Method == "GET" {
@@ -237,7 +283,12 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !yes {
 			entry = "register"
 		}
-		reply(w, map[string]any{"has_admin": yes, "entry": entry}, e)
+		state := map[string]any{"has_admin": yes, "entry": entry}
+		if path == "/api/v1/tenant/setup-state" && h.Runtime.MarketBaseURL != "" {
+			state["market_base_url"] = h.Runtime.MarketBaseURL
+			state["market_register_url"] = h.Runtime.MarketBaseURL + "/register"
+		}
+		reply(w, state, e)
 		return
 	}
 	if r.Method != "POST" {

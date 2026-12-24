@@ -70,11 +70,25 @@ func TestNativeConnectionInfoReportsProtocolGatewayAndNeverSecrets(t *testing.T)
 	}
 	t.Setenv(connectionInfoEndpointEnv, "mqtts://iot.example.test:8883")
 	info, err = readNativeConnectionInfo(ctx, identity, deviceID, "ci-endpoint")
-	if err != nil || info.Data.Endpoint == nil || *info.Data.Endpoint != "mqtts://iot.example.test:8883" {
+	if err != nil || !info.Data.ManagedMQTTLogin || info.Data.Endpoint == nil || *info.Data.Endpoint != "mqtts://iot.example.test:8883" {
 		t.Fatalf("configured endpoint not reported: %+v err=%v", info, err)
 	}
 	if encoded := mustJSON(t, info); strings.Contains(string(encoded), "must-not-leak") {
 		t.Fatal("connection info leaked access parameters")
+	}
+	for _, config := range []string{
+		`{"mode":"protocol_connector","protocol":"mqtt"}`,
+		`{"mode":"direct","protocol":"coap"}`,
+		`{"access":{"mode":"gateway","protocol":"mqtt"}}`,
+		`{"access":{"mode":"direct","protocol":"mqtt","connectionDirection":"platform_to_device"}}`,
+	} {
+		if _, err := db.Exec(ctx, `UPDATE device_access_bindings SET direct_access=$3::jsonb, configuration_generation=configuration_generation+1 WHERE tenant_id=$1 AND device_id=$2::uuid`, tenantID, deviceID, config); err != nil {
+			t.Fatal(err)
+		}
+		out, err := readNativeConnectionInfo(ctx, identity, deviceID, "ci-external")
+		if err != nil || out.Data.Endpoint != nil || out.Data.ManagedMQTTLogin || out.Data.MQTTTopics.Available {
+			t.Fatalf("unexpected direct MQTT settings for %s: %+v %v", config, out, err)
+		}
 	}
 	other := nativeDeviceReadIdentity{tenantID: "00000000-0000-0000-0000-00000000dead"}
 	if _, err := readNativeConnectionInfo(ctx, other, deviceID, "ci-other-tenant"); err == nil {

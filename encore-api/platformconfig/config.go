@@ -8,16 +8,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // runtimeConfig explicitly references the existing Community database. It does
 // not declare a new Encore-managed database or guess a resource mapping.
 type runtimeConfig struct {
-	DatabaseURL          string `json:"databaseURL"`
-	ExpectedDatabase     string `json:"expectedDatabase"`
-	Schema               string `json:"schema"`
-	AuthorizationBaseURL string `json:"authorizationBaseURL"`
-	MessagesFile         string `json:"messagesFile"`
+	LabelsFile       string `json:"labelsFile,omitempty"`
+	DatabaseURL      string `json:"databaseURL"`
+	ExpectedDatabase string `json:"expectedDatabase"`
+	Schema           string `json:"schema"`
+	// Existing installations may still have this unused field. No HTTP request is made.
+	DeprecatedAuthorizationBaseURL string `json:"authorizationBaseURL"`
+	MessagesFile                   string `json:"messagesFile"`
 }
 
 func readConfig(path string) (runtimeConfig, error) {
@@ -38,8 +42,33 @@ func readConfig(path string) (runtimeConfig, error) {
 	if decoder.Decode(&extra) != io.EOF {
 		return runtimeConfig{}, fmt.Errorf("dictionary configuration has trailing content")
 	}
-	if strings.TrimSpace(config.DatabaseURL) == "" || strings.TrimSpace(config.ExpectedDatabase) == "" || config.Schema != "public" || strings.TrimSpace(config.AuthorizationBaseURL) == "" || !filepath.IsAbs(config.MessagesFile) {
+	if strings.TrimSpace(config.DatabaseURL) == "" || strings.TrimSpace(config.ExpectedDatabase) == "" || config.Schema != "public" || !filepath.IsAbs(config.MessagesFile) {
 		return runtimeConfig{}, fmt.Errorf("dictionary configuration is incomplete or unsupported")
 	}
 	return config, nil
+}
+
+func loadLabels(path string) (map[string]map[string]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("login labels require an absolute file path")
+	}
+	b, err := os.ReadFile(path)
+	var c struct {
+		Messages map[string]map[string]string `yaml:"messages"`
+	}
+	if err != nil || len(b) > 1<<20 || yaml.Unmarshal(b, &c) != nil || len(c.Messages) == 0 {
+		return nil, fmt.Errorf("login labels unavailable")
+	}
+	for key, m := range c.Messages {
+		if m == nil {
+			return nil, fmt.Errorf("invalid login labels")
+		}
+		if m["zh_CN"] == "" {
+			m["zh_CN"] = key
+		}
+	}
+	return c.Messages, nil
 }

@@ -19,6 +19,7 @@ import (
 )
 
 type nativeDeviceReadIdentity struct {
+	rawTenant string
 	tenantID  string
 	deviceIDs []string
 }
@@ -32,7 +33,7 @@ func currentNativeDeviceReadIdentity() (nativeDeviceReadIdentity, error) {
 	if !authz.Can(data, "device", "read") {
 		return nativeDeviceReadIdentity{}, &errs.Error{Code: errs.PermissionDenied, Message: "role is not authorized to read devices"}
 	}
-	out := nativeDeviceReadIdentity{tenantID: tenantID}
+	out := nativeDeviceReadIdentity{tenantID: tenantID, rawTenant: data.TenantID}
 	for _, raw := range data.AuthorizedDeviceIDs {
 		id, err := nativeReadUUID(raw)
 		if err != nil {

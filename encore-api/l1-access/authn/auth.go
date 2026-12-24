@@ -28,6 +28,7 @@ var (
 // Data is injected into request context by Encore auth handler.
 // It is used by service-level authorization checks.
 type Data struct {
+	Delegated           bool     `json:"delegated,omitempty"`
 	UserID              string   `json:"user_id"`
 	TenantID            string   `json:"tenant_id"`
 	Roles               []string `json:"roles"`
@@ -104,7 +105,7 @@ func authenticate(ctx context.Context, token string) (auth.UID, *Data, error) {
 		if e != nil {
 			return "", nil, &errs.Error{Code: errs.Unauthenticated, Message: "invalid role"}
 		}
-		return auth.UID(u.ID), &Data{UserID: u.ID, TenantID: u.TenantID, Roles: roles, Scopes: []string{"*"}}, nil
+		return auth.UID(u.ID), nativeIdentityData(u, roles), nil
 	case "legacy-jwt":
 		uid, data, err := parseLegacyJwtToken(t, os.Getenv("TP_JWT_KEY"))
 		if err != nil {
@@ -151,6 +152,7 @@ func validateAuthModeEnvironment(mode string, environmentType encore.Environment
 }
 
 type legacyJwtClaims struct {
+	Delegated bool            `json:"delegated,omitempty"`
 	ID        string          `json:"id"`
 	TenantID  string          `json:"tenant_id"`
 	Authority string          `json:"authority"`
@@ -237,9 +239,10 @@ func parseLegacyJwtToken(token, secretKey string) (auth.UID, *Data, error) {
 	}
 
 	data := &Data{
-		UserID:   claims.ID,
-		TenantID: claims.TenantID,
-		Roles:    []string{authority},
+		Delegated: claims.Delegated,
+		UserID:    claims.ID,
+		TenantID:  claims.TenantID,
+		Roles:     []string{authority},
 	}
 	return auth.UID(claims.ID), data, nil
 }
@@ -335,4 +338,8 @@ func verifiedNativeRoles(authority string) ([]string, error) {
 		return nil, err
 	}
 	return []string{role, authority}, nil
+}
+
+func nativeIdentityData(u authcore.User, roles []string) *Data {
+	return &Data{UserID: u.ID, TenantID: u.TenantID, Roles: roles, Scopes: []string{"*"}, Delegated: u.Delegated}
 }

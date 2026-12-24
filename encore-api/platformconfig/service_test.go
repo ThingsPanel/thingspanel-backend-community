@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"encore.app/l1-access/authn"
+	"encore.app/platformconfig/app"
 )
 
 func TestDictionaryHostDefaultDisabledDoesNotReadConfiguration(t *testing.T) {
@@ -111,5 +112,30 @@ func TestDictionaryHostPrincipalKeepsTrustedExactIdentity(t *testing.T) {
 	}
 	if _, err := principalForData(&authn.Data{UserID: "tenant-user", Roles: []string{"tenant_admin"}}); err == nil {
 		t.Fatal("ordinary principal with absent tenant was accepted")
+	}
+}
+
+func TestDictionaryRejectsAmbiguousCredentialsBeforeLookup(t *testing.T) {
+	resolve := dictionaryIdentity(nil)
+	for _, tc := range []struct {
+		method        string
+		keys          []string
+		token, bearer string
+	}{
+		{"GET", nil, "", ""},
+		{"GET", []string{"key", "second"}, "", ""},
+		{"GET", []string{"key"}, "session", ""},
+		{"GET", []string{"key"}, "", "Bearer session"},
+		{"POST", []string{"key"}, "", ""},
+	} {
+		r := httptest.NewRequest(tc.method, "/api/v1/dict/enum", nil)
+		for _, k := range tc.keys {
+			r.Header.Add("X-Api-Key", k)
+		}
+		r.Header.Set("X-Token", tc.token)
+		r.Header.Set("Authorization", tc.bearer)
+		if _, err := resolve(r); err != app.ErrUnauthorized {
+			t.Fatalf("expected credential rejection, got %v", err)
+		}
 	}
 }

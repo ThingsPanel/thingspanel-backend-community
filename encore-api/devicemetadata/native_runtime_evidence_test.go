@@ -36,7 +36,10 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 	})
 	// Explicit fixture-only identity mode; production still requires confirmed runtimeRef.
 	t.Setenv(runtimeIdentityModeEnv, "identity")
-	identity := nativeDeviceReadIdentity{tenantID: tenant}
+	identity := nativeDeviceReadIdentity{tenantID: tenant, rawTenant: tenant}
+	const secret = "fixture-evidence-service-token-for-test-only"
+	t.Setenv("TP_MQTT_INPUT_PROFILE", "ingress_v1")
+	t.Setenv("TP_BROKER_EVIDENCE_TOKEN", secret)
 	for _, tc := range []struct {
 		name, status, want, check string
 		fresh                     bool
@@ -50,20 +53,20 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.URL.Path != "/api/v1/device/status/evidence/"+device || r.Header.Get("Authorization") != "Bearer fixture-token" {
+				var req struct{ Tenant, Device string }
+				if r.URL.Path != "/v1/runtime/evidence" || r.Header.Get("Authorization") != "Bearer "+secret || json.NewDecoder(r.Body).Decode(&req) != nil || req.Tenant != tenant || req.Device != device {
 					t.Error("wrong evidence request")
 					w.WriteHeader(403)
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"device_id": device, "status": tc.status, "fresh": tc.fresh, "connections": 0, "source": "ingress_v1", "as_of": time.Now().UTC()}})
+				json.NewEncoder(w).Encode(map[string]any{"tenant": tenant, "device": device, "status": tc.status, "fresh": tc.fresh, "asOf": time.Now().UTC()})
 			}))
 			defer server.Close()
-			t.Setenv("TP_COMMUNITY_BASE_URL", server.URL)
-			client := communityclient.NewFromEnv()
+			t.Setenv("TP_BROKER_OWNER_URL", server.URL)
 			r := httptest.NewRequest("GET", "http://native.test", nil)
 			r.Header.Set("Authorization", "Bearer fixture-token")
 			readctx := communityclient.WithAuthenticatedReadRequest(ctx, r)
-			state, err := readNativeRuntimeStateWithClient(readctx, identity, device, "state", client)
+			state, err := readNativeRuntimeState(readctx, identity, device, "state")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,7 +75,7 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 			}
 			now := time.Now().UTC()
 			diagnostic, err := readNativeDiagnostics(readctx, identity, nativeDiagnosticsQuery{from: now.Add(-time.Hour), to: now, limit: 5}, device, "diag", now, func(ctx context.Context) (string, error) {
-				return readNativeConnectivity(ctx, identity, device, client)
+				return readNativeConnectivity(ctx, identity, device)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -89,7 +92,7 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 			if !found || calls != 2 {
 				t.Fatalf("connection check missing/calls=%d", calls)
 			}
-			if _, err := readNativeRuntimeStateWithClient(readctx, nativeDeviceReadIdentity{tenantID: testTenantID()}, device, "foreign", client); err == nil || calls != 2 {
+			if _, err := readNativeRuntimeState(readctx, nativeDeviceReadIdentity{tenantID: testTenantID()}, device, "foreign"); err == nil || calls != 2 {
 				t.Fatal("foreign tenant reached runtime")
 			}
 		})

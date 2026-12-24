@@ -19,7 +19,7 @@ import (
 // counters need a runtime that deduplicates events and attempts per window; the
 // Community adapter does not, so they are reported with complete=false and null
 // counts instead of 0 or a made-up success rate. Failures come from the native
-// command records inside the window.
+// command records and, for administrators, retained collector records in the window.
 
 type NativeDiagnosticCheck struct {
 	Stage   string `json:"stage"`
@@ -271,13 +271,15 @@ func (s *Service) GetNativeDeviceDiagnostics(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	connectivity := func(ctx context.Context) (string, error) {
-		return readNativeConnectivity(ctx, identity, deviceID, nativeRuntimeClient())
+		return readNativeConnectivity(ctx, identity, deviceID)
 	}
 	response, err := readNativeDiagnostics(nativeRuntimeReadContext(r), identity, query, deviceID, requestID, now, connectivity)
 	if err != nil {
 		nativehttp.WriteProblem(w, requestID, r.URL.Path, err, 0, false)
 		return
 	}
+	appendCollectorDiagnostics(r.Context(), identity, query, &response.Data)
+	w.Header().Set("Cache-Control", "no-store")
 	nativehttp.WriteJSON(w, requestID, r.URL.Path, http.StatusOK, "", response)
 }
 

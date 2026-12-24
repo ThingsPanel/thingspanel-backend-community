@@ -136,6 +136,13 @@ func (h *Handler) Serve(operation app.Operation, w http.ResponseWriter, r *http.
 	}
 	principal, err := h.identity(r)
 	if err != nil {
+		if errors.Is(err, app.ErrUnauthorized) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(response{Code: 40103, Message: "authentication required"})
+			return
+		}
 		h.failure(w, r, err)
 		return
 	}

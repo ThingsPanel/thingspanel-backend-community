@@ -40,7 +40,11 @@ func (c *Catalog) Message(code int, header string) string {
 	if c == nil {
 		return "未知错误"
 	}
-	available := c.messages[code]
+	return SelectMessage(c.messages[code], header)
+}
+
+// SelectMessage applies the v1 language rules to an in-memory translation set.
+func SelectMessage(available map[string]string, header string) string {
 	lookup := func(language string) string {
 		if value := available[language]; value != "" {
 			return value

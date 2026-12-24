@@ -29,15 +29,17 @@ type Config struct {
 	MaxFailures       int              `json:"maxFailures"`
 	LockSeconds       int              `json:"lockSeconds"`
 	RSAPrivateKeyFile string           `json:"rsaPrivateKeyFile"`
+	MarketBaseURL     string           `json:"marketBaseUrl,omitempty"`
 	PublicOrigin      string           `json:"publicOrigin"`
 	Providers         []ProviderConfig `json:"providers"`
 }
 type Runtime struct {
-	Core        *Service
-	Providers   map[string]*Provider
-	Origin      string
-	Settings    *ProviderSettings
-	Diagnostics []map[string]string
+	MarketBaseURL string
+	Core          *Service
+	Providers     map[string]*Provider
+	Origin        string
+	Settings      *ProviderSettings
+	Diagnostics   []map[string]string
 }
 
 var runtimeOnce sync.Once
@@ -75,6 +77,10 @@ func load() (*Runtime, error) {
 		return nil, ErrUnavailable
 	}
 	c.PublicOrigin = strings.TrimRight(c.PublicOrigin, "/")
+	market := strings.TrimRight(c.MarketBaseURL, "/")
+	if c.MarketBaseURL != "" && (!validHTTPS(market) || strings.ContainsAny(market, "?#")) {
+		return nil, fmt.Errorf("auth_market_url_invalid: %w", ErrUnavailable)
+	}
 	db, dialect, e := openAccountsDB(c)
 	if e != nil {
 		return nil, e
@@ -108,7 +114,7 @@ func load() (*Runtime, error) {
 			return nil, ErrUnavailable
 		}
 	}
-	r := &Runtime{Core: s, Providers: map[string]*Provider{}, Origin: c.PublicOrigin}
+	r := &Runtime{MarketBaseURL: market, Core: s, Providers: map[string]*Provider{}, Origin: c.PublicOrigin}
 	r.Providers, r.Diagnostics = configuredProviders(c.Providers, c.PublicOrigin)
 	if path := os.Getenv("TP_AUTH_PROVIDER_KEY_FILE"); path != "" {
 		key, err := os.ReadFile(path)

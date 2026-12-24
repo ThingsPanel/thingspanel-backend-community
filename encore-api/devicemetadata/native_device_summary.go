@@ -29,11 +29,12 @@ func hasDeviceSummaryFilters(q nativeDeviceListQuery) bool {
 	return q.values.Has("connectivity") || (q.values.Get("alarmState") != "" && q.values.Get("alarmState") != "any")
 }
 func attachDeviceSummaries(ctx context.Context, items []NativeDevice, q nativeDeviceListQuery) error {
+	tenant, _ := mustRawTenantID()
 	base := ""
 	if meta := encore.Meta(); meta != nil {
 		base = meta.APIBaseURL.String()
 	}
-	return attachDeviceSummariesWithReader(ctx, items, q, nativeRuntimeClient(), base)
+	return attachDeviceSummariesWithReader(ctx, items, q, brokerSummaryReader{nativeRuntimeClient(), tenant}, base)
 }
 func attachDeviceSummariesWithReader(ctx context.Context, items []NativeDevice, q nativeDeviceListQuery, reader deviceSummaryReader, alarmBase string) error {
 	if len(items) == 0 {

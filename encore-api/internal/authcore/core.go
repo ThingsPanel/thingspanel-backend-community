@@ -29,17 +29,18 @@ var (
 )
 
 type User struct {
-	ActorVersion int64  `json:"-"`
-	Delegated    bool   `json:"-"`
-	ActorID      string `json:"-"`
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	TenantID     string `json:"tenant_id"`
-	Authority    string `json:"authority"`
-	Status       string `json:"status"`
-	Password     string `json:"-"`
-	Version      int64  `json:"-"`
+	SessionExpiry time.Time `json:"-"`
+	ActorVersion  int64     `json:"-"`
+	Delegated     bool      `json:"-"`
+	ActorID       string    `json:"-"`
+	ID            string    `json:"id"`
+	Email         string    `json:"email"`
+	Name          string    `json:"name"`
+	TenantID      string    `json:"tenant_id"`
+	Authority     string    `json:"authority"`
+	Status        string    `json:"status"`
+	Password      string    `json:"-"`
+	Version       int64     `json:"-"`
 }
 type Identity struct{ Issuer, Subject, Provider, ClientID string }
 type Binding struct {
@@ -264,6 +265,7 @@ func (s *Service) Check(ctx context.Context, raw string) (User, error) {
 	if n != 1 {
 		return User{}, ErrUnauthorized
 	}
+	u.SessionExpiry = c.ExpiresAt.Time
 	u.ActorVersion = c.ActorVersion
 	u.Delegated = c.Delegated
 	u.ActorID = c.ActorID

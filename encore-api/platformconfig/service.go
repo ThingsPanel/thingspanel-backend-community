@@ -14,7 +14,7 @@ import (
 
 	"encore.app/l1-access/authn"
 	"encore.app/platformconfig/app"
-	"encore.app/platformconfig/authorization"
+
 	"encore.app/platformconfig/legacyresponse"
 	"encore.app/platformconfig/store"
 	"encore.app/platformconfig/transport"
@@ -25,6 +25,10 @@ import (
 
 //encore:service
 type Service struct {
+	metrics    *systemSamples
+	login      *store.LoginStore
+	labels     map[string]map[string]string
+	messages   *legacyresponse.Catalog
 	handler    *transport.Handler
 	repository *store.Store
 	database   *sql.DB
@@ -46,11 +50,11 @@ func initService() (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	permission, err := authorization.New(config.AuthorizationBaseURL, os.Getenv("TP_PLATFORMCONFIG_AUTHORIZATION_TOKEN"))
-	if err != nil {
-		return nil, fmt.Errorf("dictionary current-permission owner is not configured")
-	}
 	messages, err := legacyresponse.Load(config.MessagesFile)
+	if err != nil {
+		return nil, err
+	}
+	labels, err := loadLabels(config.LabelsFile)
 	if err != nil {
 		return nil, err
 	}
@@ -82,12 +86,37 @@ func initService() (*Service, error) {
 		_ = database.Close()
 		return nil, fmt.Errorf("dictionary schema adoption is not ready; run and verify its existing owner migration")
 	}
-	application := app.New(repository, permission, uuid.NewString, time.Now)
-	return &Service{handler: transport.New(application, requestPrincipal, messages.Message), repository: repository, database: database}, nil
+	login, err := store.NewLoginStore(database)
+	if err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("login settings database unavailable")
+	}
+	application := app.New(repository, currentPolicy{database}, uuid.NewString, time.Now)
+	return &Service{
+		metrics: startSystemSamples(), login: login, messages: messages, labels: labels,
+		handler:    transport.New(application, dictionaryIdentity(login), messages.Message),
+		repository: repository, database: database,
+	}, nil
 }
 
-func requestPrincipal(_ *http.Request) (app.Principal, error) {
-	return principalForData(authn.CurrentData())
+// The three non-administrative reads accept either a session or a key.
+// Never admit a key as a session to the global Encore auth handler.
+func dictionaryIdentity(repository *store.LoginStore) transport.IdentityResolver {
+	return func(r *http.Request) (app.Principal, error) {
+		keys := r.Header.Values("X-Api-Key")
+		if len(keys) == 0 {
+			if r.Header.Get("Authorization") == "" && r.Header.Get("X-Token") == "" {
+				return app.Principal{}, app.ErrUnauthorized
+			}
+			return principalForData(authn.CurrentData())
+		}
+		if len(keys) != 1 || r.Header.Get("Authorization") != "" || r.Header.Get("X-Token") != "" || r.Method != http.MethodGet {
+			return app.Principal{}, app.ErrUnauthorized
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		return repository.KeyPrincipal(ctx, keys[0])
+	}
 }
 
 func principalForData(data *authn.Data) (app.Principal, error) {
@@ -120,13 +149,13 @@ func (s *Service) CreateLanguage(w http.ResponseWriter, r *http.Request) {
 	s.serve(app.CreateLanguage, w, r)
 }
 
-//encore:api auth raw sensitive method=GET path=/api/v1/dict/enum
+//encore:api public raw sensitive method=GET path=/api/v1/dict/enum
 func (s *Service) Enum(w http.ResponseWriter, r *http.Request) { s.serve(app.ReadEnum, w, r) }
 
 //encore:api auth raw sensitive method=GET path=/api/v1/dict
 func (s *Service) Page(w http.ResponseWriter, r *http.Request) { s.serve(app.ReadPage, w, r) }
 
-//encore:api auth raw sensitive method=GET path=/api/v1/dict/language/:id
+//encore:api public raw sensitive method=GET path=/api/v1/dict/language/:id
 func (s *Service) Languages(w http.ResponseWriter, r *http.Request) { s.serve(app.ReadLanguages, w, r) }
 
 //encore:api auth raw sensitive method=DELETE path=/api/v1/dict/column/:id
@@ -139,7 +168,7 @@ func (s *Service) DeleteLanguage(w http.ResponseWriter, r *http.Request) {
 	s.serve(app.DeleteLanguage, w, r)
 }
 
-//encore:api auth raw sensitive method=GET path=/api/v1/dict/protocol/service
+//encore:api public raw sensitive method=GET path=/api/v1/dict/protocol/service
 func (s *Service) Protocols(w http.ResponseWriter, r *http.Request) { s.serve(app.ReadProtocols, w, r) }
 
 // Readiness reveals no configuration, credentials, identities or table data.
@@ -165,6 +194,9 @@ func (s *Service) Health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) Shutdown(_ context.Context) {
+	if s != nil && s.metrics != nil {
+		s.metrics.stop()
+	}
 	if s != nil && s.database != nil {
 		_ = s.database.Close()
 	}

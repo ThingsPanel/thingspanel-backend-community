@@ -70,6 +70,7 @@ m = g(r.sub, p.sub) && (p.obj == "*" || r.obj == p.obj) && (p.act == "*" || r.ac
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "control")
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "view")
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "write")
+		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "activate")
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "credentials:read")
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "credentials:write")
 		_, _ = e.AddPolicy("TENANT_ADMIN", "device", "simulate")

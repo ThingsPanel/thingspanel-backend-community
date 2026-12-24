@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"project/internal/brokercontrol"
+	"project/internal/brokerstate"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -70,7 +71,23 @@ func run() error {
 		_ = sqlDB.Close()
 		return err
 	}
-	server := &http.Server{Addr: listen, Handler: owner.RuntimeHandler(brokercontrol.NewMigrationStore(db)), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	handler := owner.RuntimeHandler(brokercontrol.NewMigrationStore(db))
+	if token := os.Getenv("TP_BROKER_EVIDENCE_TOKEN"); token != "" {
+		if !dedicatedEvidenceToken(token, tokens, services) {
+			_ = sqlDB.Close()
+			return errors.New("invalid evidence credential")
+		}
+		store := brokerstate.New(db)
+		handler = withEvidence(handler, token, store.InspectCurrent, store.InspectBatch, brokercontrol.NewGormRepository(db).ReadConnectionTopics)
+	}
+	if key := os.Getenv("TP_BROKER_PUBLISHED_EVIDENCE_TOKEN"); key != "" {
+		if key == os.Getenv("TP_BROKER_EVIDENCE_TOKEN") || !dedicatedEvidenceToken(key, tokens, services) {
+			_ = sqlDB.Close()
+			return errors.New("invalid published evidence credential")
+		}
+		handler = withPublishedEvidence(handler, key, db)
+	}
+	server := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	cert, key := os.Getenv("TP_BROKER_OWNER_TLS_CERT"), os.Getenv("TP_BROKER_OWNER_TLS_KEY")
 	if (cert == "") != (key == "") {
 		_ = sqlDB.Close()
@@ -144,4 +161,21 @@ func isLoopback(address string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func dedicatedEvidenceToken(token string, bindings []brokercontrol.TokenBinding, services []brokercontrol.ServiceCredential) bool {
+	if len(token) < 32 || len(token) > 4096 || strings.ContainsAny(token, " \t\r\n") {
+		return false
+	}
+	for _, binding := range bindings {
+		if token == binding.Token {
+			return false
+		}
+	}
+	for _, service := range services {
+		if token == service.Password {
+			return false
+		}
+	}
+	return true
 }

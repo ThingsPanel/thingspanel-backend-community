@@ -47,7 +47,7 @@ func (s *Store) InspectCurrent(ctx context.Context, tenant, deviceID string) (Ev
 
 func inspectCurrentTx(tx *gorm.DB, tenant, deviceID string, out *Evidence) error {
 	var device model.Device
-	if e := tx.Where("tenant_id=? AND id=?", tenant, deviceID).Take(&device).Error; e != nil {
+	if e := tx.Select("id", "tenant_id", "is_enabled", "activate_flag", "device_config_id").Where("tenant_id=? AND id=?", tenant, deviceID).Take(&device).Error; e != nil {
 		if errors.Is(e, gorm.ErrRecordNotFound) {
 			return ErrDeviceUnavailable
 		}

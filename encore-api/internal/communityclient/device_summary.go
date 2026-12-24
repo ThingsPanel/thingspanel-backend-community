@@ -74,3 +74,8 @@ func (c *Client) GetAlarmSummaries(ctx context.Context, baseURL string, ids []st
 	}
 	return out.Items, nil
 }
+
+func HasAuthenticatedRead(ctx context.Context) bool {
+	a, ok := ctx.Value(authenticatedReadKey{}).(authenticatedRead)
+	return ok && a.token != "" && !a.command && !a.diagnostic && a.cancelID == ""
+}
