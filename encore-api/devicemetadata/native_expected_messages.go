@@ -59,10 +59,6 @@ func listExpected(ctx context.Context, tx pgx.Tx, tenant, device string, q url.V
 		return result, err
 	}
 	if int64(page-1) > result.Total/int64(size) {
-		if queuedCommand {
-			_, err = cancelNativeDeviceCommand(ctx, identity, id, message, newID(), []byte(`{"reason":"Cancelled from expected messages"}`), rid)
-			return nil, err
-		}
 		return result, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT json_build_object('id',id,'sendType',send_type,'payload',payload,'createdAt',created_at,
@@ -165,8 +161,12 @@ func expectedRequest(r *http.Request, write bool, rid string) (any, error) {
 		if write {
 			// Native offline commands use the execution ID as queue ID. Release
 			// the queue connection before taking the execution lock in cancellation.
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.expected_datas
- WHERE tenant_id=$1 AND device_id=$2 AND id=$3 AND send_type='command')`, raw, device, message).Scan(&queuedCommand); err != nil || queuedCommand {
+			err := tx.QueryRow(ctx, `SELECT send_type='command' FROM public.expected_datas
+ WHERE tenant_id=$1 AND device_id=$2 AND id=$3 FOR UPDATE`, raw, device, message).Scan(&queuedCommand)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return &errs.Error{Code: errs.NotFound, Message: "expected message not found"}
+			}
+			if err != nil || queuedCommand {
 				return err
 			}
 			return cancelExpected(ctx, tx, raw, device, message)

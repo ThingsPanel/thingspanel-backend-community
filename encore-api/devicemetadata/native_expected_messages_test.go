@@ -36,6 +36,10 @@ func TestExpectedMessageScope(t *testing.T) {
 	if err != nil || page.Total != 2 || len(page.Items) != 1 {
 		t.Fatal(err, page)
 	}
+	outside, err := listExpected(ctx, tx, "t", "d", url.Values{"pageSize": {"1"}, "page": {"4"}})
+	if err != nil || outside.Total != 2 || outside.Items == nil || len(outside.Items) != 0 {
+		t.Fatal(err, outside)
+	}
 	for id, code := range map[string]errs.ErrCode{"b": errs.Aborted, "c": errs.NotFound, "e": errs.NotFound} {
 		if err := cancelExpected(ctx, tx, "t", "d", id); errs.Code(err) != code {
 			t.Fatal(id, err)
