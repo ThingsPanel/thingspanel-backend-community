@@ -248,3 +248,39 @@ func idsOfExpected(rows []*model.ExpectedData) []string {
 	}
 	return ids
 }
+
+func TestExpectedChildUsesTenantGateway(t *testing.T) {
+	db := brokerEvidenceTestDB(t)
+	if err := db.AutoMigrate(&model.DataScript{}, &model.DeviceTopicMapping{}); err != nil {
+		t.Fatal(err)
+	}
+	prev := global.DB
+	global.DB = db
+	t.Cleanup(func() { global.DB = prev })
+	for _, cfg := range []model.DeviceConfig{{ID: "gateway-cfg", TenantID: "tenant-a", DeviceType: "2", Name: "gateway", ProtocolType: stringPtr("MQTT")}, {ID: "child-cfg", TenantID: "tenant-a", DeviceType: "3", Name: "child", ProtocolType: stringPtr("MQTT")}} {
+		if err := db.Create(&cfg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&model.Device{}).Where("id=?", "device-a").Update("device_config_id", "gateway-cfg").Error; err != nil {
+		t.Fatal(err)
+	}
+	child := model.Device{ID: "child-a", TenantID: "tenant-a", DeviceNumber: "leaf", ParentID: stringPtr("device-a"), SubDeviceAddr: stringPtr("9"), DeviceConfigID: stringPtr("child-cfg"), IsEnabled: "enabled", ActivateFlag: "active", Voucher: `{"gatewayChild":"child-a"}`}
+	if err := db.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+	ed := &model.ExpectedData{TenantID: "tenant-a", DeviceID: child.ID, SendType: "telemetry", Payload: `{"level":0}`}
+	prepared, target, err := prepareExpectedDownlink(context.Background(), ed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "device-a" || prepared.Message.DeviceNumber != "device-number-a" || string(prepared.Encoded) != `{"sub_device_data":{"9":{"level":0}}}` {
+		t.Fatal("wrong child target or payload", target, string(prepared.Encoded))
+	}
+	if err := db.Model(&model.Device{}).Where("id=?", "device-a").Update("tenant_id", "tenant-b").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := prepareExpectedDownlink(context.Background(), ed); err == nil {
+		t.Fatal("accepted cross-tenant parent")
+	}
+}

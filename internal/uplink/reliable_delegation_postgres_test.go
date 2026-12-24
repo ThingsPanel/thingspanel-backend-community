@@ -51,8 +51,12 @@ func TestDelegatedGatewayExpansionLocksChildThroughReceiptCommit(t *testing.T) {
 	}
 	processor := NewReliableProcessor(logrus.New())
 	worked, e := ledger.ProcessOne(context.Background(), func(ctx context.Context, tx *gorm.DB, accepted brokerledger.Message) error {
-		if e := processor.Process(ctx, tx, accepted); e != nil {
+		ids, e := processor.ProcessWithChildren(ctx, tx, accepted)
+		if e != nil {
 			return e
+		}
+		if len(ids) != 1 || ids[0] != "child-a" {
+			return errors.New("unexpected delegated debug targets")
 		}
 		deadline, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()

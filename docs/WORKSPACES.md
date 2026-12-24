@@ -181,3 +181,7 @@ Codex 在 /tmp/tp-fix1222/backend 使用 codex/notify-runtime-1222，负责通�
 - 2026-12-24 | GINE19 | .claude/worktrees/GINE19-readings | wp/GINE19-readings | Codex | 未接入设备读数 | 合入当天经确认清理
 | .claude/worktrees/GINE24-finish | wp/GINE24-finish | GINE24 连接残留 | Codex | 2026-12-24 登记，验收合并后待确认清理 |
 - 2026-12-24 | GINE25 | 前后端 .claude/worktrees/GINE25-finish | wp/GINE25-finish | Codex | 第一批旧接口清理 | 合入当天经确认清理
+
+- 2026-12-24 GINE26 · .claude/worktrees/GINE26-finish · wp/GINE26-finish · Codex · 网关子设备与插件验收，集成后待确认清理。
+
+- 2026-12-24 GINE26 · .claude/worktrees/GINE26-mqtt · wp/GINE26-mqtt · Codex · 独立验收网关和子设备，保留未通过的插件分支，清理待确认。

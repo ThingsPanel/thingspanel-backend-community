@@ -125,138 +125,143 @@ func createNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentity,
 	}
 	command := metadataWriteCommand{TenantID: identity.tenantID, SubjectID: identity.subjectID, Operation: "createDevice", Method: "POST", Path: "/api/v2/devices", Key: key, RequestID: requestID, CanonicalBody: canonical}
 	result, err := runMetadataWriteTx(ctx, command, func(tx dbx.Tx) (metadataWriteResponse, metadataWriteAudit, error) {
-		groupIDs, err := resolveNativeInitialGroupsTx(ctx, tx, identity.tenantID, input.InitialGroupIDs, identity.canWriteGroups)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		productID, err := validateNativeProductTx(ctx, tx, identity.tenantID, input.ProductID)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		var templateID *string
-		var directAccess any
-		definitions := json.RawMessage(`[]`)
-		if nonNull(input.TemplateID) {
-			id, err := nativeReadUUID(input.TemplateID.Value)
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("templateId", "must be a UUID")
-			}
-			var kind, state string
-			var access, selection []byte
-			err = tx.QueryRow(ctx, `SELECT configuration->>'deviceKind',administrative_state,configuration->'access',configuration->'customFieldDefinitions',configuration->'model'
-				FROM device_access_templates
-				WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`, identity.tenantID, id).Scan(&kind, &state, &access, &definitions, &selection)
-			if errors.Is(err, sqldb.ErrNoRows) {
-				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "template not found"}
-			}
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			if state != "enabled" {
-				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "template is disabled for new bindings"}
-			}
-			if kind != input.DeviceKind {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("deviceKind", "must match the selected template")
-			}
-			// Validate the template's selected published version. Devices inherit
-			// this selection through template_id instead of copying it.
-			_, err = resolveAccessTemplateModelBindingTx(ctx, tx, identity.tenantID, selection)
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			if checkConfiguration == nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "fixed provider schema validation is unavailable"}
-			}
-			if err := checkConfiguration(ctx, identity.tenantID, input.DeviceKind, access, input.DeviceParameters); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			templateID = &id
-		} else if nonNull(input.DirectAccess) {
-			var direct struct {
-				Access json.RawMessage `json:"access"`
-			}
-			if err := json.Unmarshal(input.DirectAccess.Value, &direct); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("directAccess", "invalid direct access")
-			}
-			if checkConfiguration == nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "fixed provider schema validation is unavailable"}
-			}
-			if err := checkConfiguration(ctx, identity.tenantID, input.DeviceKind, direct.Access, input.DeviceParameters); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			directAccess = []byte(input.DirectAccess.Value)
-		} else {
-			var parameters map[string]json.RawMessage
-			_ = json.Unmarshal(input.DeviceParameters, &parameters)
-			if len(parameters) != 0 {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("deviceParameters", "must be empty without an access configuration")
-			}
-		}
-		if err := validateNativeCustomFieldsTx(ctx, tx, input.CustomFields, json.RawMessage(`{}`), definitions, templateID != nil); err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if nonNull(input.GatewayID) {
-			if input.DeviceKind == "standalone" {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a standalone device cannot be a gateway child")
-			}
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('device-gateway-tree:' || $1::text,72311028))`, identity.tenantID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		}
-		id := uuid.NewString()
-		deviceNumber := input.DeviceNumber
-		if !input.DeviceNumberPresent {
-			deviceNumber = id
-		}
-		tags, _ := json.Marshal(input.Tags)
-		_, err = tx.Exec(ctx, `INSERT INTO devices(id,tenant_id,name,device_number,device_kind,product_id,description,labels,location,tags,custom_fields,batch_number,
-			administrative_state,activation_state,activation_time_source,created_by,updated_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12,$13,'inactive','not_activated',$14,$14)`,
-			id, identity.tenantID, input.Name, deviceNumber, input.DeviceKind, productID, nativeOptionalString(input.Description), []byte(input.Labels), nativeOptionalJSON(input.Location), tags, []byte(input.CustomFields), nativeOptionalString(input.BatchNumber), input.InitialAdministrativeState, identity.subjectID)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO device_access_bindings(tenant_id,device_id,template_id,direct_access,device_parameters,updated_by) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6)`, identity.tenantID, id, templateID, directAccess, []byte(input.DeviceParameters), identity.subjectID); err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if nonNull(input.GatewayID) {
-			if _, err := tx.Exec(ctx, `INSERT INTO gateway_memberships(tenant_id,child_device_id,gateway_device_id,subdevice_address,updated_by) VALUES($1,$2,$3,$4,$5)`, identity.tenantID, id, input.GatewayID.Value, input.SubdeviceAddress.Value, identity.subjectID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		}
-		for _, groupID := range groupIDs {
-			var version int64
-			if err := tx.QueryRow(ctx, `UPDATE device_groups SET resource_version=resource_version+1,updated_at=NOW(),updated_by=$3
-				WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL AND resource_version<9007199254740991 RETURNING resource_version`, identity.tenantID, groupID, identity.subjectID).Scan(&version); err != nil {
-				if errors.Is(err, sqldb.ErrNoRows) {
-					return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "initial group is no longer writable"}
-				}
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO device_group_members(tenant_id,group_id,device_id,created_by) VALUES($1,$2,$3,$4)`, identity.tenantID, groupID, id, identity.subjectID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			changes, _ := json.Marshal(map[string]any{"addedDeviceIds": []string{id}})
-			if _, err := tx.Exec(ctx, `INSERT INTO metadata_audit_events
-				(id,tenant_id,created_by,request_id,operation_name,resource_kind,resource_id,before_version,after_version,outcome,redacted_changes)
-				VALUES($1,$2,$3,$4,'createDevice','device_group',$5,$6,$7,'succeeded',$8::jsonb)`, uuid.NewString(), identity.tenantID, identity.subjectID, requestID, groupID, version-1, version, changes); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		}
-		device, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, id)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		response, err := nativeDeviceMutationResponse(device, requestID)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		response.Status = 201
-		response.Location = "/api/v2/devices/" + id
-		changes, _ := json.Marshal(map[string]any{"created": true, "initialGroupIds": groupIDs})
-		return response, metadataWriteAudit{ResourceKind: "device", ResourceID: id, AfterVersion: &device.ResourceVersion, RedactedChanges: changes}, nil
+		return createNativeDeviceTx(ctx, tx, identity, uuid.NewString(), input, requestID, checkConfiguration)
 	})
 	return result, mapNativeDeviceWriteError(err)
+}
+
+// The caller owns the transaction, so enrollment can persist the device, its
+// first credential and the activation request in a single commit.
+func createNativeDeviceTx(ctx context.Context, tx dbx.Tx, identity nativeDeviceWriteIdentity, id string, input NativeCreateDeviceInput, requestID string, checkConfiguration nativeDeviceConfigurationCheck) (metadataWriteResponse, metadataWriteAudit, error) {
+	groupIDs, err := resolveNativeInitialGroupsTx(ctx, tx, identity.tenantID, input.InitialGroupIDs, identity.canWriteGroups)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	productID, err := validateNativeProductTx(ctx, tx, identity.tenantID, input.ProductID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	var templateID *string
+	var directAccess any
+	definitions := json.RawMessage(`[]`)
+	if nonNull(input.TemplateID) {
+		id, err := nativeReadUUID(input.TemplateID.Value)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("templateId", "must be a UUID")
+		}
+		var kind, state string
+		var access, selection []byte
+		err = tx.QueryRow(ctx, `SELECT configuration->>'deviceKind',administrative_state,configuration->'access',configuration->'customFieldDefinitions',configuration->'model'
+				FROM device_access_templates
+				WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`, identity.tenantID, id).Scan(&kind, &state, &access, &definitions, &selection)
+		if errors.Is(err, sqldb.ErrNoRows) {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "template not found"}
+		}
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if state != "enabled" {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "template is disabled for new bindings"}
+		}
+		if kind != input.DeviceKind {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("deviceKind", "must match the selected template")
+		}
+		// Validate the template's selected published version. Devices inherit
+		// this selection through template_id instead of copying it.
+		_, err = resolveAccessTemplateModelBindingTx(ctx, tx, identity.tenantID, selection)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if checkConfiguration == nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "fixed provider schema validation is unavailable"}
+		}
+		if err := checkConfiguration(ctx, identity.tenantID, input.DeviceKind, access, input.DeviceParameters); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		templateID = &id
+	} else if nonNull(input.DirectAccess) {
+		var direct struct {
+			Access json.RawMessage `json:"access"`
+		}
+		if err := json.Unmarshal(input.DirectAccess.Value, &direct); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("directAccess", "invalid direct access")
+		}
+		if checkConfiguration == nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "fixed provider schema validation is unavailable"}
+		}
+		if err := checkConfiguration(ctx, identity.tenantID, input.DeviceKind, direct.Access, input.DeviceParameters); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		directAccess = []byte(input.DirectAccess.Value)
+	} else {
+		var parameters map[string]json.RawMessage
+		_ = json.Unmarshal(input.DeviceParameters, &parameters)
+		if len(parameters) != 0 {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("deviceParameters", "must be empty without an access configuration")
+		}
+	}
+	if err := validateNativeCustomFieldsTx(ctx, tx, input.CustomFields, json.RawMessage(`{}`), definitions, templateID != nil); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if nonNull(input.GatewayID) {
+		if input.DeviceKind == "standalone" {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a standalone device cannot be a gateway child")
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('device-gateway-tree:' || $1::text,72311028))`, identity.tenantID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	}
+	deviceNumber := input.DeviceNumber
+	if !input.DeviceNumberPresent {
+		deviceNumber = id
+	}
+	tags, _ := json.Marshal(input.Tags)
+	_, err = tx.Exec(ctx, `INSERT INTO devices(id,tenant_id,name,device_number,device_kind,product_id,description,labels,location,tags,custom_fields,batch_number,
+			administrative_state,activation_state,activation_time_source,created_by,updated_by)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12,$13,'inactive','not_activated',$14,$14)`,
+		id, identity.tenantID, input.Name, deviceNumber, input.DeviceKind, productID, nativeOptionalString(input.Description), []byte(input.Labels), nativeOptionalJSON(input.Location), tags, []byte(input.CustomFields), nativeOptionalString(input.BatchNumber), input.InitialAdministrativeState, identity.subjectID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO device_access_bindings(tenant_id,device_id,template_id,direct_access,device_parameters,updated_by) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6)`, identity.tenantID, id, templateID, directAccess, []byte(input.DeviceParameters), identity.subjectID); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if nonNull(input.GatewayID) {
+		if _, err := tx.Exec(ctx, `INSERT INTO gateway_memberships(tenant_id,child_device_id,gateway_device_id,subdevice_address,updated_by) VALUES($1,$2,$3,$4,$5)`, identity.tenantID, id, input.GatewayID.Value, input.SubdeviceAddress.Value, identity.subjectID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	}
+	for _, groupID := range groupIDs {
+		var version int64
+		if err := tx.QueryRow(ctx, `UPDATE device_groups SET resource_version=resource_version+1,updated_at=NOW(),updated_by=$3
+				WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL AND resource_version<9007199254740991 RETURNING resource_version`, identity.tenantID, groupID, identity.subjectID).Scan(&version); err != nil {
+			if errors.Is(err, sqldb.ErrNoRows) {
+				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "initial group is no longer writable"}
+			}
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO device_group_members(tenant_id,group_id,device_id,created_by) VALUES($1,$2,$3,$4)`, identity.tenantID, groupID, id, identity.subjectID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		changes, _ := json.Marshal(map[string]any{"addedDeviceIds": []string{id}})
+		if _, err := tx.Exec(ctx, `INSERT INTO metadata_audit_events
+				(id,tenant_id,created_by,request_id,operation_name,resource_kind,resource_id,before_version,after_version,outcome,redacted_changes)
+				VALUES($1,$2,$3,$4,'createDevice','device_group',$5,$6,$7,'succeeded',$8::jsonb)`, uuid.NewString(), identity.tenantID, identity.subjectID, requestID, groupID, version-1, version, changes); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	}
+	device, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, id)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	response, err := nativeDeviceMutationResponse(device, requestID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	response.Status = 201
+	response.Location = "/api/v2/devices/" + id
+	changes, _ := json.Marshal(map[string]any{"created": true, "initialGroupIds": groupIDs})
+	return response, metadataWriteAudit{ResourceKind: "device", ResourceID: id, AfterVersion: &device.ResourceVersion, RedactedChanges: changes}, nil
 }
 
 func updateNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentity, id, key, ifMatch string, body []byte, requestID string) (*metadataWriteResponse, error) {

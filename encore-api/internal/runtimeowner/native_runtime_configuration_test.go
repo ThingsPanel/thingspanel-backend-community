@@ -19,7 +19,7 @@ func TestNativeRuntimeConfigurationValidation(t *testing.T) {
 	if _, err := validateNativeRuntimeConfiguration(good); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"unscoped", "digest", "trailing", "foreign", "gateway", "unknown", "mapping", "auto-register", "credential-policy", "transport-timeout", "parameters"} {
+	for _, mode := range []string{"unscoped", "digest", "trailing", "foreign", "subdevice", "unknown", "mapping", "auto-register", "credential-policy", "transport-timeout", "parameters"} {
 		t.Run(mode, func(t *testing.T) {
 			in := *good
 			var value map[string]any
@@ -33,8 +33,8 @@ func TestNativeRuntimeConfigurationValidation(t *testing.T) {
 				in.Configuration = append(in.Configuration, []byte(" {}")...)
 			case "foreign":
 				value["access"].(map[string]any)["providerId"] = "foreign"
-			case "gateway":
-				value["deviceKind"] = "gateway"
+			case "subdevice":
+				value["deviceKind"] = "subdevice"
 			case "unknown":
 				value["access"].(map[string]any)["protocol"] = "unknown"
 			case "auto-register":
@@ -57,5 +57,28 @@ func TestNativeRuntimeConfigurationValidation(t *testing.T) {
 				t.Fatalf("accepted %s: %v", mode, err)
 			}
 		})
+	}
+}
+
+func TestGatewayRequiresFrozenDirectMQTT(t *testing.T) {
+	for _, protocol := range []string{"mqtt", "MODBUS_TCP"} {
+		in := configurationFixture(1, "qa/{device_number}/up")
+		var v map[string]any
+		if err := json.Unmarshal(in.Configuration, &v); err != nil {
+			t.Fatal(err)
+		}
+		v["deviceKind"] = "gateway"
+		v["access"].(map[string]any)["protocol"] = protocol
+		in.Configuration, _ = json.Marshal(v)
+		digest := sha256.Sum256(in.Configuration)
+		in.Digest = hex.EncodeToString(digest[:])
+		cfg, err := validateNativeRuntimeConfiguration(in)
+		if protocol == "mqtt" {
+			if err != nil || cfg.DeviceKind != "gateway" {
+				t.Fatal(err)
+			}
+		} else if err == nil {
+			t.Fatal("accepted connector as direct MQTT")
+		}
 	}
 }

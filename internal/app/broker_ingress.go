@@ -256,8 +256,14 @@ func (w *brokerIngressWorker) processOne(ctx context.Context) (bool, error) {
 		return w.processReceipt(ctx, w.processor.Process)
 	}
 	var deviceID, stream string
+	var children []string
 	processed, err := w.processReceipt(ctx, func(ctx context.Context, tx *gorm.DB, msg brokerledger.Message) error {
 		deviceID, stream = msg.DeviceID, msg.Stream
+		if p, ok := w.processor.(*uplink.ReliableProcessor); ok && (stream == "gateway_event" || stream == "gateway_attribute") {
+			var err error
+			children, err = p.ProcessWithChildren(ctx, tx, msg)
+			return err
+		}
 		return w.processor.Process(ctx, tx, msg)
 	})
 	outcome := "processed"
@@ -265,6 +271,11 @@ func (w *brokerIngressWorker) processOne(ctx context.Context) (bool, error) {
 		outcome = "processing_failed"
 	}
 	w.debug.Record(deviceID, "uplink", stream, outcome)
+	if processed && err == nil {
+		for _, child := range children {
+			w.debug.Record(child, "uplink", stream, outcome)
+		}
+	}
 	return processed, err
 }
 

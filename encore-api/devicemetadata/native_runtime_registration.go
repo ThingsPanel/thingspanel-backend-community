@@ -46,10 +46,11 @@ func registerNativeMQTTRuntime(ctx context.Context, item runtimeOutboxItem, chan
 	if frozen.RuntimeConfiguration != nil {
 		configuration = frozen.RuntimeConfiguration.Configuration
 	}
-	if kind != "standalone" || accessProtocol(configuration, direct) != "mqtt" {
-		return fmt.Errorf("runtime registration supports standalone MQTT only")
+	if (kind != "standalone" && kind != "gateway") || (kind == "gateway" && change.Change == "activation" && frozen.RuntimeConfiguration == nil) || accessProtocol(configuration, direct) != "mqtt" {
+		return fmt.Errorf("runtime registration requires direct MQTT and a frozen gateway configuration")
 	}
 	var access struct {
+		Kind   string `json:"deviceKind"`
 		Access struct {
 			Mode string `json:"mode"`
 		} `json:"access"`
@@ -58,7 +59,7 @@ func registerNativeMQTTRuntime(ctx context.Context, item runtimeOutboxItem, chan
 	if len(raw) == 0 {
 		raw = direct
 	}
-	if json.Unmarshal(raw, &access) != nil || access.Access.Mode != "direct" {
+	if json.Unmarshal(raw, &access) != nil || access.Access.Mode != "direct" || (access.Kind != "" && access.Kind != kind) || (kind == "gateway" && access.Kind != kind) {
 		return fmt.Errorf("runtime registration requires direct MQTT")
 	}
 	endpoint := strings.TrimRight(os.Getenv("TP_RUNTIME_OWNER_URL"), "/")

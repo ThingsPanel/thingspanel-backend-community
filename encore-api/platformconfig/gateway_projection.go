@@ -1,0 +1,48 @@
+package platformconfig
+
+import (
+	"context"
+	"encore.app/internal/authcore"
+	"encore.app/platformconfig/store"
+	"encore.dev/beta/errs"
+	"errors"
+)
+
+type GatewayProjection struct {
+	Tenant string              `json:"tenant"`
+	Moves  []store.GatewayMove `json:"moves"`
+}
+
+//encore:api private
+func (s *Service) ProjectGatewayMemberships(ctx context.Context, req *GatewayProjection) error {
+	unavailable := &errs.Error{Code: errs.Unavailable, Message: "gateway projection unavailable"}
+	runtime, err := authcore.Load()
+	if err != nil || runtime == nil || runtime.Core == nil || runtime.Core.Redis == nil || s.login == nil {
+		return unavailable
+	}
+	cache := runtime.Core.Redis
+	if cache.Ping(ctx).Err() != nil {
+		return unavailable
+	}
+	err = s.login.ApplyGatewayMoves(ctx, req.Tenant, req.Moves)
+	if errors.Is(err, store.ErrGatewayProjection) {
+		return &errs.Error{Code: errs.FailedPrecondition, Message: "gateway projection refused"}
+	}
+	if err != nil {
+		return unavailable
+	}
+	var keys []string
+	for _, move := range req.Moves {
+		keys = append(keys, move.Child)
+		if move.Previous != "" {
+			keys = append(keys, move.Previous)
+		}
+		if move.Parent != "" {
+			keys = append(keys, move.Parent)
+		}
+	}
+	if cache.Del(ctx, keys...).Err() != nil {
+		return unavailable
+	}
+	return nil
+}

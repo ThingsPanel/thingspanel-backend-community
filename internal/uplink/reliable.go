@@ -24,8 +24,9 @@ import (
 // business rows and automation intents synchronously inside the receipt's DB
 // transaction. It does not send a bus message or start an untracked goroutine.
 type ReliableProcessor struct {
-	decoder processor.DataProcessor
-	logger  *logrus.Logger
+	decoder        processor.DataProcessor
+	logger         *logrus.Logger
+	childProcessed func(string)
 }
 
 func NewReliableProcessor(logger *logrus.Logger) *ReliableProcessor {
@@ -34,6 +35,18 @@ func NewReliableProcessor(logger *logrus.Logger) *ReliableProcessor {
 	}
 	return &ReliableProcessor{decoder: processor.NewScriptProcessor(), logger: logger}
 }
+
+// ProcessWithChildren collects tenant-verified child IDs on a per-receipt copy.
+// Callers must wait for the receipt transaction to commit before reporting them.
+func (p ReliableProcessor) ProcessWithChildren(ctx context.Context, tx *gorm.DB, msg brokerledger.Message) ([]string, error) {
+	var ids []string
+	p.childProcessed = func(id string) { ids = append(ids, id) }
+	if err := p.Process(ctx, tx, msg); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 func (p *ReliableProcessor) Process(ctx context.Context, tx *gorm.DB, msg brokerledger.Message) error {
 	if tx == nil {
 		return errors.New("reliable ingress transaction is nil")
@@ -117,6 +130,9 @@ func (p *ReliableProcessor) expand(ctx context.Context, tx *gorm.DB, device *mod
 			}
 			if e := p.expand(ctx, tx, &child, msg, family, payload, group.isGateway, depth+1, count); e != nil {
 				return e
+			}
+			if p.childProcessed != nil {
+				p.childProcessed(child.ID)
 			}
 		}
 	}

@@ -22,8 +22,7 @@ import (
 //
 //	device_renumber  -> PUT /api/v1/device {device_number}
 //	device_deletion  -> DELETE /api/v1/device/{id}
-//	gateway_binding  -> PUT /api/v1/device {parent_id, sub_device_addr} (bind)
-//	                    PUT /api/v1/device/sub-remove {sub_device_id}      (unbind)
+//	gateway_binding -> native gateway projection
 //
 // credential_change -> POST /api/v1/device/update/voucher (rotation and revocation
 //                       both replace the device's voucher; see native_runtime_credential.go)
@@ -153,6 +152,9 @@ func (a communityRuntimeApplier) Apply(ctx context.Context, item runtimeOutboxIt
 	if !supportsRuntimeDispatch(item.Kind) {
 		return runtimeApplyOutcome{Skip: true}
 	}
+	if item.Kind == operationKindGatewayBinding {
+		return applyRuntimeGateway(ctx, item)
+	}
 	legacyID, err := lookupRuntimeDeviceID(ctx, item.TenantID, item.DeviceID)
 	if err != nil {
 		if item.Kind == operationKindDeviceDeletion {
@@ -223,17 +225,7 @@ func (a communityRuntimeApplier) Apply(ctx context.Context, item runtimeOutboxIt
 			return result
 		}
 		err = a.client.SetDeviceVoucher(ctx, legacyID, plan.Voucher)
-	case operationKindGatewayBinding:
-		if str("gatewayId") == "" {
-			// No gateway means "unbind": the sub-device becomes free to bind elsewhere.
-			err = a.client.UnbindSubdevice(ctx, legacyID)
-			break
-		}
-		gatewayLegacy, gerr := lookupRuntimeDeviceID(ctx, item.TenantID, str("gatewayId"))
-		if gerr != nil {
-			return runtimeApplyOutcome{FailureCode: "RUNTIME_IDENTITY_UNKNOWN", Retryable: true}
-		}
-		err = a.client.BindSubdevice(ctx, legacyID, gatewayLegacy, str("subdeviceAddress"))
+
 	}
 	if err == nil {
 		return runtimeApplyOutcome{Applied: true}
