@@ -121,7 +121,7 @@ func TestDeviceCredentialsSchemaConstraints(t *testing.T) {
 		{name: "both owners set", state: "23514", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceA, templateID: templateA, purpose: "device_access", kind: "token", mode: "verifier", status: "pending", fingerprintKeyID: "k1", fingerprint: make([]byte, 32)}},
 		{name: "purpose mismatches owner", state: "23514", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceA, purpose: "template_enrollment", kind: "token", mode: "verifier", status: "pending", fingerprintKeyID: "k1", fingerprint: make([]byte, 32)}},
 		{name: "cross-tenant device", state: "23503", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceB, purpose: "device_access", kind: "token", mode: "verifier", status: "pending", fingerprintKeyID: "k1", fingerprint: make([]byte, 32)}},
-		{name: "cross-tenant template", state: "23503", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, templateID: templateB, purpose: "template_enrollment", kind: "token", mode: "verifier", status: "active", fingerprintKeyID: "k1", fingerprint: make([]byte, 32), activatedAt: timePointer(time.Now().UTC())}},
+		{name: "cross-tenant template", state: "23503", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, templateID: templateB, purpose: "template_enrollment", kind: "token", mode: "verifier", status: "active", fingerprintKeyID: "k1", fingerprint: make([]byte, 32), activatedAt: credentialTransactionTime(t, ctx, tx)}},
 		{name: "encrypted missing nonce", state: "23514", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceA, purpose: "device_access", kind: "token", mode: "encrypted", status: "pending", ciphertext: make([]byte, 17), keyID: "k1", cipherSuite: "AES-256-GCM"}},
 		{name: "encrypted material exceeds limit", state: "23514", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceA, purpose: "device_access", kind: "token", mode: "encrypted", status: "pending", ciphertext: make([]byte, 8209), keyID: "k1", cipherSuite: "AES-256-GCM", nonce: make([]byte, 12)}},
 		{name: "verifier exceeds limit", state: "23514", row: credentialSchemaRow{id: uuid.NewString(), tenantID: tenantA, deviceID: deviceA, purpose: "device_access", kind: "token", mode: "verifier", status: "pending", verifier: strings.Repeat("v", 8193), fingerprintKeyID: "k1", fingerprint: make([]byte, 32)}},
@@ -254,3 +254,14 @@ func sqlState(err error) string {
 }
 
 func timePointer(value time.Time) *time.Time { return &value }
+
+// created_at defaults to PostgreSQL now(). The host and database can have
+// different clocks; unrelated constraint tests need a valid activation time.
+func credentialTransactionTime(t *testing.T, ctx context.Context, tx dbx.Tx) *time.Time {
+	t.Helper()
+	var at time.Time
+	if err := tx.QueryRow(ctx, "SELECT now()").Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return &at
+}

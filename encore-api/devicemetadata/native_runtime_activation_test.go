@@ -84,7 +84,7 @@ func testInactiveOwnedRuntimeAdministrativeStateTransaction(t *testing.T, change
 		t.Fatal(err)
 	}
 	cid := uuid.NewString()
-	insertCredentialSchemaRow(t, ctx, tx, "active", credentialSchemaRow{id: cid, tenantID: tenant, deviceID: id, purpose: "device_access", kind: "token", mode: "verifier", status: "active", fingerprintKeyID: "k1", fingerprint: make([]byte, 32), activatedAt: timePointer(time.Now().UTC())})
+	insertCredentialSchemaRow(t, ctx, tx, "active", credentialSchemaRow{id: cid, tenantID: tenant, deviceID: id, purpose: "device_access", kind: "token", mode: "verifier", status: "active", fingerprintKeyID: "k1", fingerprint: make([]byte, 32), activatedAt: credentialTransactionTime(t, ctx, tx)})
 	oid, err := createDeviceOperationTx(ctx, tx, tenant, identity.subjectID, "credential_change", id, "test", "req", strings.Repeat("a", 64), nil)
 	if err != nil {
 		t.Fatal(err)
