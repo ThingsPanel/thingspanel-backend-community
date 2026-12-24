@@ -15,6 +15,7 @@ import (
 )
 
 var errConnectivityUnsupported = errors.New("broker connectivity evidence unsupported")
+var errBrokerDeviceMissing = errors.New("broker device unavailable")
 var errBrokerConfig = errors.New("broker evidence configuration unavailable")
 var errBrokerEvidence = errors.New("broker evidence unavailable")
 
@@ -88,6 +89,13 @@ func brokerEvidenceRequest(ctx context.Context, path string, payload any, limit 
 		return nil, errBrokerEvidence
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound && path == "/v1/runtime/evidence" {
+		// The owner returns an empty 404 for a missing tenant-scoped device.
+		// A proxy error page is a read failure.
+		if body, err := io.ReadAll(io.LimitReader(res.Body, 1)); err == nil && len(body) == 0 {
+			return nil, errBrokerDeviceMissing
+		}
+	}
 	if res.StatusCode == 422 && path == "/v1/runtime/published-evidence" {
 		return nil, errUnsupportedMetric
 	}

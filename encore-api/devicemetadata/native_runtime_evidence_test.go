@@ -40,6 +40,35 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 	const secret = "fixture-evidence-service-token-for-test-only"
 	t.Setenv("TP_MQTT_INPUT_PROFILE", "ingress_v1")
 	t.Setenv("TP_BROKER_EVIDENCE_TOKEN", secret)
+	t.Run("unregistered and unavailable are distinct", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer fixture-token")
+		readctx := nativeRuntimeReadContext(r)
+		t.Setenv(runtimeIdentityModeEnv, "")
+		t.Setenv("TP_BROKER_OWNER_URL", "")
+		checkUnregistered := func() {
+			t.Helper()
+			state, err := readNativeRuntimeState(readctx, identity, device, "state")
+			if err != nil || state.Data.Connectivity != "unknown" || state.Data.Reason == nil || *state.Data.Reason != "runtime_unregistered" {
+				t.Fatalf("state=%v err=%v", state, err)
+			}
+		}
+		checkUnregistered()
+		t.Setenv(runtimeIdentityModeEnv, "identity")
+		if _, err := readNativeRuntimeState(readctx, identity, device, "state"); err != errBrokerConfig {
+			t.Fatalf("missing config: %v", err)
+		}
+		for _, status := range []int{404, 503} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+			defer server.Close()
+			t.Setenv("TP_BROKER_OWNER_URL", server.URL)
+			if status == 404 {
+				checkUnregistered()
+			} else if _, err := readNativeRuntimeState(readctx, identity, device, "state"); err == nil || err == errBrokerConfig {
+				t.Fatalf("failed read: %v", err)
+			}
+		}
+	})
 	for _, tc := range []struct {
 		name, status, want, check string
 		fresh                     bool

@@ -80,22 +80,30 @@ func resolveRuntimeDeviceID(ref *RuntimeRef, nativeID string) (string, error) {
 // loadRuntimeDeviceID proves the device exists in the caller's tenant (and is
 // visible to the principal) before any Community call, then resolves its identity.
 func loadRuntimeDeviceID(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (string, error) {
+	device, err := loadRuntimeDevice(ctx, identity, deviceID)
+	if err != nil {
+		return "", err
+	}
+	return resolveRuntimeDeviceID(device.RuntimeRef, deviceID)
+}
+
+func loadRuntimeDevice(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (*NativeDevice, error) {
 	if !identity.permits(deviceID) {
-		return "", &errs.Error{Code: errs.NotFound, Message: "device not found"}
+		return nil, &errs.Error{Code: errs.NotFound, Message: "device not found"}
 	}
 	tx, err := beginTenantGroupTx(ctx, identity.tenantID, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return "", wrapDBErr(err, "read device runtime identity failed")
+		return nil, wrapDBErr(err, "read device runtime identity failed")
 	}
 	defer tx.Rollback()
 	device, err := getNativeDeviceRecordTx(ctx, tx, identity.tenantID, deviceID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return "", wrapDBErr(err, "read device runtime identity failed")
+		return nil, wrapDBErr(err, "read device runtime identity failed")
 	}
-	return resolveRuntimeDeviceID(device.RuntimeRef, deviceID)
+	return device, nil
 }
 
 func runtimeUpstreamError(err error) error {
@@ -123,11 +131,24 @@ type NativeRuntimeStateResponse struct {
 }
 
 func readNativeConnectivity(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (string, error) {
-	legacyID, err := loadRuntimeDeviceID(ctx, identity, deviceID)
+	device, err := loadRuntimeDevice(ctx, identity, deviceID)
 	if err != nil {
 		return "", err
 	}
-	return nativeBrokerConnectivity(ctx, identity, legacyID)
+	legacyID, err := resolveRuntimeDeviceID(device.RuntimeRef, deviceID)
+	if err != nil {
+		return "", err
+	}
+	status, err := nativeBrokerConnectivity(ctx, identity, legacyID)
+	// Identity mode permits lookup by UUID without a binding. A missing owner
+	// record alone cannot disprove a confirmed registration or activation.
+	if errors.Is(err, errBrokerDeviceMissing) {
+		if device.RuntimeRef == nil && device.ActivationState == "inactive" {
+			return "", errRuntimeUnregistered
+		}
+		return "", errBrokerEvidence
+	}
+	return status, err
 }
 
 func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, requestID string) (*NativeRuntimeStateResponse, error) {
