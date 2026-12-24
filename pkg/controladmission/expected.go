@@ -66,7 +66,7 @@ func PrepareExpectedDownlink(ctx context.Context, db *gorm.DB, ed *model.Expecte
 				return brokercommands.ErrRejected
 			}
 			seen[current] = true
-			if err := tx.Where("id=? AND tenant_id=?", current, ed.TenantID).Take(&root).Error; err != nil {
+			if err := tx.Select("id, tenant_id, parent_id, device_number, device_config_id, access_way, service_access_id").Where("id=? AND tenant_id=?", current, ed.TenantID).Take(&root).Error; err != nil {
 				return err
 			}
 			pluginRoute, routeErr := brokerplugin.Resolve(tx.WithContext(ctx), &root)

@@ -114,7 +114,7 @@ func getExpectedContext(ctx context.Context, db *gorm.DB, ed *model.ExpectedData
 	if ed == nil || db == nil {
 		return owner, errExpectedContextUnavailable
 	}
-	if err := db.WithContext(ctx).Table("broker_expected_context").Where("expected_id = ?", ed.ID).Take(&owner).Error; err != nil {
+	if err := db.WithContext(ctx).Table("broker_expected_context").Select("tenant_id, device_id, caller_id, send_type, payload_sha256").Where("expected_id = ?", ed.ID).Take(&owner).Error; err != nil {
 		return owner, errExpectedContextUnavailable
 	}
 	if owner.TenantID == "" || owner.DeviceID == "" || owner.CallerID == "" || owner.TenantID != ed.TenantID || owner.DeviceID != ed.DeviceID || owner.SendType != ed.SendType || !expectedPayloadMatches(ed.Payload, owner.PayloadSHA256) {
@@ -153,7 +153,7 @@ func ExpirePendingExpected(ctx context.Context) error {
 		return errors.New("expected message database is unavailable")
 	}
 	var rows []model.ExpectedData
-	if err := global.DB.WithContext(ctx).Where("status = ? AND expiry_time IS NOT NULL AND expiry_time <= ?", "pending", time.Now()).Order("expiry_time,id").Limit(32).Find(&rows).Error; err != nil {
+	if err := global.DB.WithContext(ctx).Select("id, tenant_id, device_id, send_type, status, payload, expiry_time").Where("status = ? AND expiry_time IS NOT NULL AND expiry_time <= ?", "pending", time.Now()).Order("expiry_time,id").Limit(32).Find(&rows).Error; err != nil {
 		return err
 	}
 	var firstErr error
@@ -179,12 +179,12 @@ func DispatchPendingExpected(ctx context.Context, cell string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var rows []model.ExpectedData
-	err := global.DB.WithContext(ctx).Raw(`SELECT candidate.* FROM (
-		SELECT e.*, 0 AS priority, x.dispatch_attempts, x.next_attempt_at
+	err := global.DB.WithContext(ctx).Raw(`SELECT id, tenant_id, device_id, send_type, status, payload, expiry_time FROM (
+		SELECT e.id, e.tenant_id, e.device_id, e.send_type, e.status, e.payload, e.expiry_time, e.created_at, 0 AS priority, x.dispatch_attempts, x.next_attempt_at
 		FROM expected_datas e JOIN broker_expected_context x ON x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type
 		WHERE e.status='pending' AND e.expiry_time IS NOT NULL AND e.expiry_time<=now()
 		UNION ALL
-		SELECT e.*, 1 AS priority, x.dispatch_attempts, x.next_attempt_at
+		SELECT e.id, e.tenant_id, e.device_id, e.send_type, e.status, e.payload, e.expiry_time, e.created_at, 1 AS priority, x.dispatch_attempts, x.next_attempt_at
 		FROM expected_datas e JOIN broker_expected_context x ON x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type
 		LEFT JOIN broker_telemetry_activity a ON a.tenant_id=e.tenant_id AND a.device_id=e.device_id
 		JOIN broker_transport_bindings b ON b.tenant_id=e.tenant_id AND b.device_id=COALESCE(a.transport_device_id,e.device_id)
@@ -231,7 +231,7 @@ func sendExpectedIngress(ctx context.Context, deviceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var rows []model.ExpectedData
-	err := global.DB.WithContext(ctx).Raw(`SELECT e.* FROM expected_datas e JOIN broker_expected_context x ON x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type WHERE e.device_id=? AND e.status='pending' AND (x.next_attempt_at<=now() OR (e.expiry_time IS NOT NULL AND e.expiry_time<=now())) ORDER BY (e.expiry_time IS NOT NULL AND e.expiry_time<=now()) DESC,x.dispatch_attempts,x.next_attempt_at,e.created_at,e.id LIMIT 32`, deviceID).Scan(&rows).Error
+	err := global.DB.WithContext(ctx).Raw(`SELECT e.id, e.tenant_id, e.device_id, e.send_type, e.status, e.payload, e.expiry_time FROM expected_datas e JOIN broker_expected_context x ON x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type WHERE e.device_id=? AND e.status='pending' AND (x.next_attempt_at<=now() OR (e.expiry_time IS NOT NULL AND e.expiry_time<=now())) ORDER BY (e.expiry_time IS NOT NULL AND e.expiry_time<=now()) DESC,x.dispatch_attempts,x.next_attempt_at,e.created_at,e.id LIMIT 32`, deviceID).Scan(&rows).Error
 	if err != nil {
 		return err
 	}

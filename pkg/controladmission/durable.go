@@ -130,7 +130,7 @@ func ReadDownlinkFingerprint(ctx context.Context, tx *gorm.DB, tenant, logicalDe
 		}
 		visited[currentID] = struct{}{}
 		var device model.Device
-		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND tenant_id = ?", currentID, tenant).Take(&device).Error; err != nil {
+		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, tenant_id, is_enabled, activate_flag, parent_id, device_config_id, device_number, sub_device_addr, protocol, access_way, service_access_id").Where("id = ? AND tenant_id = ?", currentID, tenant).Take(&device).Error; err != nil {
 			return "", nil, CommandFingerprintSnapshot{}, err
 		}
 		if device.IsEnabled != "enabled" || device.ActivateFlag != "active" {
@@ -146,7 +146,7 @@ func ReadDownlinkFingerprint(ctx context.Context, tx *gorm.DB, tenant, logicalDe
 			configID := *device.DeviceConfigID
 			if _, ok := configsByID[configID]; !ok {
 				var config model.DeviceConfig
-				if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND tenant_id = ?", configID, tenant).Take(&config).Error; err != nil {
+				if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, tenant_id, device_type, device_template_id, protocol_type, protocol_config, additional_info, other_config").Where("id = ? AND tenant_id = ?", configID, tenant).Take(&config).Error; err != nil {
 					return "", nil, CommandFingerprintSnapshot{}, err
 				}
 				configsByID[configID] = config
@@ -169,7 +169,7 @@ func ReadDownlinkFingerprint(ctx context.Context, tx *gorm.DB, tenant, logicalDe
 					}
 					seen[*parent] = true
 					var ancestor model.Device
-					if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("id=? AND tenant_id=?", *parent, tenant).Take(&ancestor).Error; err != nil {
+					if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, tenant_id, parent_id, sub_device_addr, device_number, is_enabled, activate_flag").Where("id=? AND tenant_id=?", *parent, tenant).Take(&ancestor).Error; err != nil {
 						return "", nil, CommandFingerprintSnapshot{}, err
 					}
 					if ancestor.IsEnabled != "enabled" || ancestor.ActivateFlag != "active" {
@@ -247,7 +247,7 @@ func ReadDownlinkFingerprint(ctx context.Context, tx *gorm.DB, tenant, logicalDe
 	sort.Strings(templateIDs)
 	for _, templateID := range templateIDs {
 		var definitions []model.DeviceModelCommand
-		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("device_template_id = ? AND tenant_id = ?", templateID, tenant).Order("id ASC").Find(&definitions).Error; err != nil {
+		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, device_template_id, data_identifier, data_name, params, additional_info, tenant_id").Where("device_template_id = ? AND tenant_id = ?", templateID, tenant).Order("id ASC").Find(&definitions).Error; err != nil {
 			return "", nil, CommandFingerprintSnapshot{}, err
 		}
 		for _, definition := range definitions {
@@ -260,7 +260,7 @@ func ReadDownlinkFingerprint(ctx context.Context, tx *gorm.DB, tenant, logicalDe
 	rootDevice := snapshot.Devices[len(snapshot.Devices)-1]
 	var scripts []model.DataScript
 	if rootDevice.DeviceConfigID != nil && *rootDevice.DeviceConfigID != "" {
-		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("device_config_id = ? AND script_type = ?", *rootDevice.DeviceConfigID, scriptType).Order("id ASC").Find(&scripts).Error; err != nil {
+		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id, device_config_id, script_type, enable_flag, content").Where("device_config_id = ? AND script_type = ?", *rootDevice.DeviceConfigID, scriptType).Order("id ASC").Find(&scripts).Error; err != nil {
 			return "", nil, CommandFingerprintSnapshot{}, err
 		}
 	}

@@ -50,7 +50,7 @@ func Resolve(tx *gorm.DB, device *model.Device) (*Route, error) {
 			return nil, nil
 		}
 		var config model.DeviceConfig
-		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id=? AND tenant_id=?", *device.DeviceConfigID, device.TenantID).Take(&config).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("protocol_type").Where("id=? AND tenant_id=?", *device.DeviceConfigID, device.TenantID).Take(&config).Error; err != nil {
 			return nil, err
 		}
 		if config.ProtocolType == nil || *config.ProtocolType == "" || strings.EqualFold(*config.ProtocolType, "MQTT") {

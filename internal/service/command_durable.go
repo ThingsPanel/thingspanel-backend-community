@@ -74,7 +74,7 @@ func ValidateDurableCommandCaller(ctx context.Context, tx *gorm.DB, row brokerco
 		return fmt.Errorf("%w: caller has no supported auditable authorization policy", brokercommands.ErrRejected)
 	}
 	var user model.User
-	if err := tx.WithContext(ctx).Where("id = ?", row.CallerID).Take(&user).Error; err != nil {
+	if err := tx.WithContext(ctx).Select("tenant_id, status").Where("id = ?", row.CallerID).Take(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("%w: command caller no longer exists", brokercommands.ErrRejected)
 		}

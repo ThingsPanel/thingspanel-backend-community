@@ -30,7 +30,7 @@ func validateControlCaller(ctx context.Context, tx *gorm.DB, tenant, caller, rou
 		return brokercommands.ErrRejected
 	}
 	var u model.User
-	if err := tx.WithContext(ctx).Where("id=?", caller).Take(&u).Error; err != nil {
+	if err := tx.WithContext(ctx).Select("tenant_id, status").Where("id=?", caller).Take(&u).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return brokercommands.ErrRejected
 		}
@@ -59,17 +59,15 @@ func validateExpectedDownlinkCaller(ctx context.Context, tx *gorm.DB, row broker
 	if _, _, err := expectedDownlinkType(kind); err != nil {
 		return err
 	}
-	var saved struct {
-		ExpectedID, TenantID, DeviceID, CallerID, SendType, PayloadSHA256 string
-	}
-	if err := tx.WithContext(ctx).Table("broker_expected_context").Where("expected_id=?", row.IdempotencyKey).Take(&saved).Error; err != nil {
+	var saved expectedContext
+	if err := tx.WithContext(ctx).Table("broker_expected_context").Select("tenant_id, device_id, caller_id, send_type, payload_sha256").Where("expected_id=?", row.IdempotencyKey).Take(&saved).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return brokercommands.ErrRejected
 		}
 		return err
 	}
 	var ed model.ExpectedData
-	if err := tx.WithContext(ctx).Where("id=? AND tenant_id=?", row.IdempotencyKey, row.TenantID).Take(&ed).Error; err != nil {
+	if err := tx.WithContext(ctx).Select("id, device_id, send_type, payload, status, expiry_time").Where("id=? AND tenant_id=?", row.IdempotencyKey, row.TenantID).Take(&ed).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return brokercommands.ErrRejected
 		}
@@ -196,7 +194,7 @@ func submitStandardControl(ctx context.Context, caller, deviceID, kind, value st
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var user model.User
-	if err := global.DB.WithContext(ctx).Where("id=?", caller).Take(&user).Error; err != nil {
+	if err := global.DB.WithContext(ctx).Select("tenant_id").Where("id=?", caller).Take(&user).Error; err != nil {
 		return "", brokercommands.ErrRejected
 	}
 	if user.TenantID == nil {
