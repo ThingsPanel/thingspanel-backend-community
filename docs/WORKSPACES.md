@@ -170,3 +170,4 @@
 Codex 在 /tmp/tp-fix1222/backend 使用 codex/notify-runtime-1222，负责通知插件服务部署与复测。
 
 - 2026-12-22 | P10 | .claude/worktrees/P10 | wp/P10-uplink | Codex | 遥测可靠性和自动化吞吐 | 合入后待确认清理
+- 2026-12-24 | GINE17 | 前后端 .claude/worktrees/GINE17-device | wp/GINE17-device | Codex | 设备模板市场 | 合入当天经确认清理
