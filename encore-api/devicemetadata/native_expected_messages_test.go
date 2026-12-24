@@ -56,3 +56,39 @@ func TestExpectedMessageScope(t *testing.T) {
 		t.Fatal(err, page)
 	}
 }
+
+func TestScopedCommandReceipt(t *testing.T) {
+	ctx := context.Background()
+	if _, err := (scopedReceiptReader{}).GetCommandStatus(ctx, "short-id"); err != pgx.ErrNoRows {
+		t.Fatal(err)
+	}
+	dsn := os.Getenv("TP_READINGS_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires an empty isolated PostgreSQL database")
+	}
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	const id = "11111111-1111-4111-8111-111111111111"
+	_, err = tx.Exec(ctx, `CREATE TABLE public.broker_command_requests(id uuid,tenant_id text,device_id text,state text,last_error text,intent text,idempotency_key text);
+ INSERT INTO public.broker_command_requests VALUES('11111111-1111-4111-8111-111111111111','t','d','device_succeeded','','expected.command','queue-id');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []scopedReceiptReader{{tx, "other", "d"}, {tx, "t", "other"}} {
+		if _, err := r.GetCommandStatus(ctx, id); err != pgx.ErrNoRows {
+			t.Fatal(err)
+		}
+	}
+	row, err := (scopedReceiptReader{tx, "t", "d"}).GetCommandStatus(ctx, id)
+	if err != nil || row.ExpectedID != "queue-id" || row.Status != "device_succeeded" {
+		t.Fatal(row, err)
+	}
+}
