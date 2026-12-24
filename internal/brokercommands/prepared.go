@@ -2,7 +2,7 @@ package brokercommands
 
 import (
 	"project/internal/brokerroute"
-	"project/internal/downlink"
+	downlink "project/internal/downlink/message"
 )
 
 // PreparedCommand freezes the resolved downlink and encoded protocol bytes at

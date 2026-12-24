@@ -1,6 +1,8 @@
 package processor
 
-import "time"
+import (
+	"project/internal/processor/encode"
+)
 
 // DataType 数据类型
 type DataType string
@@ -19,12 +21,12 @@ const (
 
 // ScriptType 脚本类型（数据库中的脚本类型标识）
 const (
-	ScriptTypeTelemetryUplink   = "A" // 遥测上报预处理
-	ScriptTypeTelemetryDownlink = "B" // 遥测下发预处理
-	ScriptTypeAttributeUplink   = "C" // 属性上报预处理
-	ScriptTypeAttributeDownlink = "D" // 属性下发预处理
-	ScriptTypeCommand           = "E" // 命令
-	ScriptTypeEvent             = "F" // 事件
+	ScriptTypeTelemetryUplink   = "A"                                // 遥测上报预处理
+	ScriptTypeTelemetryDownlink = encode.ScriptTypeTelemetryDownlink // 遥测下发预处理
+	ScriptTypeAttributeUplink   = "C"                                // 属性上报预处理
+	ScriptTypeAttributeDownlink = encode.ScriptTypeAttributeDownlink // 属性下发预处理
+	ScriptTypeCommand           = encode.ScriptTypeCommand           // 命令
+	ScriptTypeEvent             = "F"                                // 事件
 )
 
 // DataType 到 ScriptType 的映射关系
@@ -45,12 +47,12 @@ func GetScriptType(dataType DataType) (string, bool) {
 
 // 执行引擎配置常量
 const (
-	ScriptTimeout        = 3 * time.Second  // 脚本执行超时时间：3秒
-	ScriptMaxMemory      = 50 * 1024 * 1024 // 脚本最大内存：50MB
-	ScriptMaxOpsCount    = 100000           // 脚本最大操作数：10万次
-	CacheKeyPrefix       = ""               // 缓存 key 前缀（可根据需要添加）
-	EnableFlagEnabled    = "Y"              // 脚本启用标识
-	ScriptNotFoundMarker = "__NOT_FOUND__"  // 脚本不存在的标记（用于缓存）
+	ScriptTimeout        = encode.ScriptTimeout     // 脚本执行超时时间：3秒
+	ScriptMaxMemory      = 50 * 1024 * 1024         // 脚本最大内存：50MB
+	ScriptMaxOpsCount    = 100000                   // 脚本最大操作数：10万次
+	CacheKeyPrefix       = ""                       // 缓存 key 前缀（可根据需要添加）
+	EnableFlagEnabled    = encode.EnableFlagEnabled // 脚本启用标识
+	ScriptNotFoundMarker = "__NOT_FOUND__"          // 脚本不存在的标记（用于缓存）
 )
 
 // GetCacheKey 生成脚本缓存 key
