@@ -485,14 +485,13 @@ func dispatchNativeCommand(ctx context.Context, identity nativeDeviceWriteIdenti
 	var messageID string
 	var submitErr error
 	if accepted.deliveryMode == "when_online" {
-		var record communityclient.ExpectedRecord
-		record, submitErr = nativeRuntimeClient().CreateExpectedCommand(ctx, accepted.runtimeID, accepted.identifier, runtimeParametersText(accepted.parameters), accepted.expiresAt, accepted.label, accepted.timeoutSeconds)
-		messageID = expectedMessagePrefix + record.ID
+		submitErr = enqueueWhenOnline(ctx, identity, accepted)
+		messageID = expectedMessagePrefix + accepted.executionID
 	} else {
 		// The execution id is the runtime idempotency key, so repeating the call after an
 		// unclear failure cannot send the command twice.
 		for attempt := 0; attempt < 2; attempt++ {
-			messageID, submitErr = nativeRuntimeClient().SubmitCommand(ctx, accepted.runtimeID, accepted.identifier, runtimeParametersText(accepted.parameters), accepted.executionID, accepted.timeoutSeconds)
+			messageID, submitErr = submitImmediate(ctx, identity, accepted)
 			if submitErr == nil || errors.Is(submitErr, communityclient.ErrRejected) || ctx.Err() != nil {
 				break
 			}
@@ -529,10 +528,10 @@ func dispatchNativeCommand(ctx context.Context, identity nativeDeviceWriteIdenti
 // Confirmed states only move forward. An unknown receipt with a runtime ID can
 // recover from fresh runtime evidence. Runtime errors leave it untouched.
 func refreshNativeDeviceCommands(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, onlyID string) {
-	refreshNativeDeviceCommandsWithClient(ctx, identity, deviceID, onlyID, nativeRuntimeClient())
+	refreshFromScopedReceipts(ctx, identity, deviceID, onlyID)
 }
 
-func refreshNativeDeviceCommandsWithClient(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, onlyID string, client *communityclient.Client) {
+func refreshNativeDeviceCommandsWithClient(ctx context.Context, identity nativeDeviceReadIdentity, deviceID, onlyID string, client commandStatusReader) {
 	tenantID := identity.tenantID
 	tx, err := beginTenantScopedSQLTx(ctx, tenantID, true)
 	if err != nil {
@@ -567,8 +566,6 @@ func refreshNativeDeviceCommandsWithClient(ctx context.Context, identity nativeD
 	rows.Close()
 	_ = tx.Rollback()
 
-	var expected map[string]communityclient.ExpectedRecord
-	var expectedDeviceID string
 	for _, c := range candidates {
 		newState, reason := "", ""
 		switch {
@@ -578,26 +575,15 @@ func refreshNativeDeviceCommandsWithClient(ctx context.Context, identity nativeD
 			}
 			newState, reason = "unknown", "the submission outcome could not be confirmed"
 		case strings.HasPrefix(*c.messageID, expectedMessagePrefix):
-			if expected == nil {
-				legacyID, err := loadRuntimeDeviceID(ctx, identity, deviceID)
-				if err != nil {
-					continue
-				}
-				rows, err := client.ListExpectedCommands(ctx, legacyID, 1, 100)
-				if err != nil {
-					continue
-				}
-				expectedDeviceID = legacyID
-				expected = map[string]communityclient.ExpectedRecord{}
-				for _, row := range rows {
-					expected[row.ID] = row
-				}
-			}
-			status, found := expected[strings.TrimPrefix(*c.messageID, expectedMessagePrefix)]
-			if !found {
+			reader, ok := client.(scopedReceiptReader)
+			if !ok {
 				continue
 			}
-			newState, reason = resolveExpectedCommandStatus(ctx, client, expectedDeviceID, status)
+			row, err := reader.expected(ctx, strings.TrimPrefix(*c.messageID, expectedMessagePrefix))
+			if err != nil {
+				continue
+			}
+			newState, reason = resolveExpectedCommandStatus(ctx, client, reader.device, row)
 		default:
 			status, err := client.GetCommandStatus(ctx, *c.messageID)
 			if err != nil {
@@ -840,7 +826,7 @@ func (s *Service) SubmitNativeDeviceCommand(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if accepted != nil {
-		if err := dispatchNativeCommand(communityclient.WithAuthenticatedCommandRequest(r.Context(), r), identity, deviceID, accepted); err != nil {
+		if err := dispatchNativeCommand(r.Context(), identity, deviceID, accepted); err != nil {
 			writeNativeDeviceOperationError(w, r, requestID, err)
 			return
 		}
@@ -923,7 +909,7 @@ func (s *Service) GetNativeDeviceCommand(w http.ResponseWriter, r *http.Request)
 // An expected message is a queue receipt. Its sent state is not a device ACK.
 // Resolve only the durable command explicitly bound to this queue and device;
 // the runtime status endpoint independently scopes the lookup to the caller tenant.
-func resolveExpectedCommandStatus(ctx context.Context, client *communityclient.Client, deviceID string, row communityclient.ExpectedRecord) (string, string) {
+func resolveExpectedCommandStatus(ctx context.Context, client commandStatusReader, deviceID string, row communityclient.ExpectedRecord) (string, string) {
 	if row.DeviceID != deviceID || deviceID == "" {
 		return "", ""
 	}

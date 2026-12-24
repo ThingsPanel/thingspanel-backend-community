@@ -520,7 +520,7 @@ func checkDevicePair(tx *gorm.DB, tenant, logicalDeviceID, targetRootID string) 
 		}
 		visited[currentID] = struct{}{}
 		var current deviceRow
-		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ? AND tenant_id = ?", currentID, tenant).Take(&current).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id, is_enabled, parent_id").Where("id = ? AND tenant_id = ?", currentID, tenant).Take(&current).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("%w: logical device or ancestor unavailable in tenant", ErrRejected)
 			}
@@ -534,7 +534,7 @@ func checkDevicePair(tx *gorm.DB, tenant, logicalDeviceID, targetRootID string) 
 				// Only a registered plugin can own a logical child as its
 				// transport endpoint. Native MQTT children still require root.
 				var device model.Device
-				if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id=? AND tenant_id=?", current.ID, tenant).Take(&device).Error; err != nil {
+				if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("tenant_id, device_config_id, access_way, service_access_id").Where("id=? AND tenant_id=?", current.ID, tenant).Take(&device).Error; err != nil {
 					return err
 				}
 				route, err := brokerplugin.Resolve(tx, &device)
@@ -557,7 +557,7 @@ func checkDevicePair(tx *gorm.DB, tenant, logicalDeviceID, targetRootID string) 
 
 func activeBinding(tx *gorm.DB, tenant, device string) (bindingRow, error) {
 	var binding bindingRow
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND device_id = ?", tenant, device).Take(&binding).Error
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("broker_cell, route_epoch, phase").Where("tenant_id = ? AND device_id = ?", tenant, device).Take(&binding).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return bindingRow{}, ErrFenced
 	}

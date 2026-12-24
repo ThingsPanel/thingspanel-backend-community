@@ -29,7 +29,7 @@ func lockCommandIdentities(tx *gorm.DB, tenant, logical string) error {
 		}
 		seen[id] = true
 		var device deviceRow
-		e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id=? AND tenant_id=? AND is_enabled='enabled'", id, tenant).Take(&device).Error
+		e := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("parent_id").Where("id=? AND tenant_id=? AND is_enabled='enabled'", id, tenant).Take(&device).Error
 		if errors.Is(e, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("%w: command identity path is unavailable", ErrRejected)
 		}

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"encore.app/internal/communityclient"
 	"encore.app/internal/nativehttp"
 	"encore.dev"
 	"encore.dev/beta/errs"
 	"encore.dev/storage/sqldb"
+	"github.com/jackc/pgx/v5"
 )
 
 // Cancelling a command that is still queued in the Community expected-message queue.
@@ -41,7 +41,7 @@ func decodeNativeCancelReason(body []byte) (string, error) {
 	return reason, nil
 }
 
-func cancelNativeDeviceCommand(ctx context.Context, identity nativeDeviceWriteIdentity, deviceID, executionID, key string, body []byte, requestID string, requests ...*http.Request) (*metadataWriteResponse, error) {
+func cancelNativeDeviceCommand(ctx context.Context, identity nativeDeviceWriteIdentity, deviceID, executionID, key string, body []byte, requestID string) (*metadataWriteResponse, error) {
 	if !identity.permits(deviceID) {
 		return nil, &errs.Error{Code: errs.NotFound, Message: "device not found"}
 	}
@@ -81,24 +81,28 @@ func cancelNativeDeviceCommand(ctx context.Context, identity nativeDeviceWriteId
 			if err != nil {
 				return metadataWriteResponse{}, metadataWriteAudit{}, err
 			}
-			runtimeCtx := ctx
-			if len(requests) > 0 {
-				runtimeCtx = communityclient.WithAuthenticatedCommandCancellationRequest(ctx, requests[0], legacyID, expectedID)
+			raw, err := mustRawTenantID()
+			if err != nil || normalizePrincipalID(raw) != identity.tenantID {
+				return metadataWriteResponse{}, metadataWriteAudit{}, nativeCommandConflict("invalid tenant")
 			}
-			rows, err := nativeRuntimeClient().ListExpectedCommands(runtimeCtx, legacyID, 1, 100)
+			pool, err := expectedPool()
 			if err != nil {
 				return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
 			}
-			status := ""
-			for _, row := range rows {
-				if row.ID == expectedID {
-					status = row.Status
+			err = pgx.BeginFunc(ctx, pool, func(queue pgx.Tx) error {
+				var owned bool
+				if err := queue.QueryRow(ctx, "SELECT EXISTS(SELECT FROM public.devices WHERE tenant_id=$1 AND id=$2)", raw, legacyID).Scan(&owned); err != nil {
+					return err
 				}
-			}
-			if status != "pending" {
-				return metadataWriteResponse{}, metadataWriteAudit{}, nativeCommandConflict("the command is no longer queued in the device runtime")
-			}
-			if err := nativeRuntimeClient().DeleteExpected(runtimeCtx, expectedID); err != nil {
+				if !owned {
+					return nativeCommandConflict("device not found")
+				}
+				return cancelExpected(ctx, queue, raw, legacyID, expectedID)
+			})
+			if err != nil {
+				if errs.Code(err) == errs.NotFound || errs.Code(err) == errs.Aborted {
+					return metadataWriteResponse{}, metadataWriteAudit{}, nativeCommandConflict("command no longer queued")
+				}
 				return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
 			}
 			if _, err := tx.Exec(ctx, `UPDATE device_command_executions SET state='cancelled',reason=$4,updated_at=NOW()
@@ -158,7 +162,7 @@ func (s *Service) CancelNativeDeviceCommand(w http.ResponseWriter, r *http.Reque
 		writeGroupUpdateProblem(w, requestID, r.URL.Path, err, http.StatusBadRequest)
 		return
 	}
-	result, err := cancelNativeDeviceCommand(r.Context(), identity, deviceID, executionID, key, body, requestID, r)
+	result, err := cancelNativeDeviceCommand(r.Context(), identity, deviceID, executionID, key, body, requestID)
 	if err != nil {
 		writeNativeDeviceOperationError(w, r, requestID, err)
 		return
