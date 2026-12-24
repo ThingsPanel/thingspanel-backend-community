@@ -226,7 +226,7 @@ func TestRuntimeConfigurationMappingDeviceScope(t *testing.T) {
 	if err := validateNativeMQTTMappingScope("standalone", access, []accessconfig.TopicMapping{{Enabled: false, SourceTopic: "qa/shared/up"}}); err != nil {
 		t.Fatal("disabled historical mapping rejected", err)
 	}
-	if err := validateNativeMQTTMappingScope("gateway", access, []accessconfig.TopicMapping{{Enabled: true, SourceTopic: "qa/shared/up"}}); err != nil {
-		t.Fatal("unrelated scope changed", err)
+	if err := validateNativeMQTTMappingScope("gateway", access, []accessconfig.TopicMapping{{Enabled: true, SourceTopic: "qa/shared/up"}}); err == nil {
+		t.Fatal("gateway accepted an unscoped enabled mapping")
 	}
 }

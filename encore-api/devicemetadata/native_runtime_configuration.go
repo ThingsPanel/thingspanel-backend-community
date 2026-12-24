@@ -55,7 +55,7 @@ func freezeRuntimeConfigurationTx(ctx context.Context, tx dbx.Tx, tenantID, devi
 	if err != nil {
 		return nil, err
 	}
-	if kind != "standalone" {
+	if kind != "standalone" && kind != "gateway" {
 		return nil, nil
 	}
 	origin, err := scanNativeImportedAccess(tx.QueryRow(ctx, nativeImportedAccessQuery, tenantID, deviceID))
@@ -99,7 +99,10 @@ func freezeRuntimeConfigurationTx(ctx context.Context, tx dbx.Tx, tenantID, devi
 	if err := validateNativeMQTTMappingScope(kind, accessPolicy, mappings); err != nil {
 		return nil, err
 	}
-	document["deviceKind"] = json.RawMessage(`"standalone"`)
+	if kind == "gateway" && string(document["deviceKind"]) != `"gateway"` {
+		return nil, fmt.Errorf("gateway requires matching access template")
+	}
+	document["deviceKind"], _ = json.Marshal(kind)
 	if selection := document["model"]; len(selection) > 0 && string(selection) != "null" {
 		model, err := resolveAccessTemplateModelBindingTx(ctx, tx, tenantID, selection)
 		if err != nil {
@@ -236,7 +239,7 @@ func enqueueTemplateRuntimeConfigurationsTx(ctx context.Context, tx dbx.Tx, tena
 // Runtime capabilities are checked before saving a native MQTT access intent.
 // Unsupported settings must not become a permanently pending owner operation.
 func validateNativeMQTTRuntimeCapabilities(kind string, access accessconfig.AccessConfiguration) error {
-	if kind != "standalone" || access.Mode != "direct" || access.Protocol != "mqtt" {
+	if (kind != "standalone" && kind != "gateway") || access.Mode != "direct" || access.Protocol != "mqtt" {
 		return nil
 	}
 	if !emptyJSONObject(access.Parameters) {
@@ -257,7 +260,7 @@ func validateNativeMQTTRuntimeCapabilities(kind string, access accessconfig.Acce
 // Match the broker's device-scope prerequisite before an intent is persisted.
 // The mapping compiler remains authoritative for topic syntax and routing.
 func validateNativeMQTTMappingScope(kind string, access accessconfig.AccessConfiguration, mappings []accessconfig.TopicMapping) error {
-	if kind != "standalone" || access.Mode != "direct" || access.Protocol != "mqtt" || (len(access.ProviderID) > 0 && string(access.ProviderID) != "null") || (len(access.ServiceInstanceID) > 0 && string(access.ServiceInstanceID) != "null") {
+	if (kind != "standalone" && kind != "gateway") || access.Mode != "direct" || access.Protocol != "mqtt" || (len(access.ProviderID) > 0 && string(access.ProviderID) != "null") || (len(access.ServiceInstanceID) > 0 && string(access.ServiceInstanceID) != "null") {
 		return nil
 	}
 	for _, mapping := range mappings {

@@ -179,3 +179,5 @@ Codex 在 /tmp/tp-fix1222/backend 使用 codex/notify-runtime-1222，负责通�
 - 2026-12-24 | GINE16 | .claude/worktrees/GINE16-device | wp/GINE16-device | Codex | 设备运行状态 | 合入后待确认清理
 - 2026-12-24 | GINE17 | 前后端 .claude/worktrees/GINE17-device | wp/GINE17-device | Codex | 设备模板市场 | 合入当天经确认清理
 - 2026-12-24 | GINE19 | .claude/worktrees/GINE19-readings | wp/GINE19-readings | Codex | 未接入设备读数 | 合入当天经确认清理
+
+- 2026-12-24 GINE26 · .claude/worktrees/GINE26-finish · wp/GINE26-finish · Codex · 网关子设备与插件验收，集成后待确认清理。
