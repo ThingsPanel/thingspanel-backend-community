@@ -34,7 +34,7 @@ func confirmOwnedRuntimeActivation(ctx context.Context, tx dbx.Tx, tenant, devic
 	return requestRuntimeActivationConfirmation(ctx, tenant, device, event, change)
 }
 func requestRuntimeActivationConfirmation(ctx context.Context, tenant, device, event string, change credentialChangeDesired) (time.Time, error) {
-	endpoint := strings.TrimRight(os.Getenv("TP_COMMUNITY_BASE_URL"), "/")
+	endpoint := strings.TrimRight(os.Getenv("TP_RUNTIME_OWNER_URL"), "/")
 	parsed, err := url.Parse(endpoint)
 	token, deployment := os.Getenv("TP_AUTOMATION_SERVICE_TOKEN"), os.Getenv("TP_SOURCE_DEPLOYMENT_ID")
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || len(token) < 32 || deployment == "" {

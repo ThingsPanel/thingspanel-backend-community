@@ -49,7 +49,7 @@ func TestNativeRuntimeRegistrationRequiresOwnerConfirmation(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"deviceId": id, "eventId": body["eventId"], "activationState": "active", "activatedAt": "2026-11-01T00:00:00Z"}})
 	}))
 	defer server.Close()
-	t.Setenv("TP_COMMUNITY_BASE_URL", server.URL)
+	t.Setenv("TP_RUNTIME_OWNER_URL", server.URL)
 	t.Setenv("TP_AUTOMATION_SERVICE_TOKEN", strings.Repeat("x", 32))
 	t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
 	item := runtimeOutboxItem{EventID: uuid.NewString(), TenantID: tenant, DeviceID: id, Generation: 1}

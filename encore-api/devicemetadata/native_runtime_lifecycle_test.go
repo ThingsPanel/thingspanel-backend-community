@@ -53,7 +53,7 @@ func TestNativeLifecycleRequiresExactOwnerReceipt(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": data})
 			}))
 			defer server.Close()
-			t.Setenv("TP_COMMUNITY_BASE_URL", server.URL)
+			t.Setenv("TP_RUNTIME_OWNER_URL", server.URL)
 			t.Setenv("TP_AUTOMATION_SERVICE_TOKEN", strings.Repeat("x", 32))
 			t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
 			err := applyNativeRuntimeLifecycle(context.Background(), item, "new")

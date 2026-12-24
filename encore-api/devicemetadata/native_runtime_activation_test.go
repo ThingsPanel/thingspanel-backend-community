@@ -41,7 +41,7 @@ func TestRuntimeActivationRequiresBoundOwnerFacts(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": data})
 			}))
 			defer server.Close()
-			t.Setenv("TP_COMMUNITY_BASE_URL", server.URL)
+			t.Setenv("TP_RUNTIME_OWNER_URL", server.URL)
 			t.Setenv("TP_AUTOMATION_SERVICE_TOKEN", strings.Repeat("x", 32))
 			t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
 			_, err := requestRuntimeActivationConfirmation(context.Background(), "tenant", "device", "event", credentialChangeDesired{Change: "activation", CredentialID: "credential"})
@@ -116,7 +116,7 @@ func testInactiveOwnedRuntimeAdministrativeStateTransaction(t *testing.T, change
 	}))
 	defer server.Close()
 	t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
-	t.Setenv("TP_COMMUNITY_BASE_URL", server.URL)
+	t.Setenv("TP_RUNTIME_OWNER_URL", server.URL)
 	t.Setenv("TP_AUTOMATION_SERVICE_TOKEN", strings.Repeat("x", 32))
 	etag, err := nativeAdministrativeStateETag(NativeAdministrativeState{State: dev.AdministrativeState, ResourceVersion: dev.ResourceVersion})
 	if err != nil {

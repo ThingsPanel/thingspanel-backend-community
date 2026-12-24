@@ -61,7 +61,7 @@ func registerNativeMQTTRuntime(ctx context.Context, item runtimeOutboxItem, chan
 	if json.Unmarshal(raw, &access) != nil || access.Access.Mode != "direct" {
 		return fmt.Errorf("runtime registration requires direct MQTT")
 	}
-	endpoint := strings.TrimRight(os.Getenv("TP_COMMUNITY_BASE_URL"), "/")
+	endpoint := strings.TrimRight(os.Getenv("TP_RUNTIME_OWNER_URL"), "/")
 	parsed, e := url.Parse(endpoint)
 	token, deployment := os.Getenv("TP_AUTOMATION_SERVICE_TOKEN"), os.Getenv("TP_SOURCE_DEPLOYMENT_ID")
 	if e != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || len(token) < 32 || deployment == "" {
