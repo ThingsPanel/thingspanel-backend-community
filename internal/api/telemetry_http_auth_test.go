@@ -255,13 +255,12 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	}
 	fake := &telemetryCountingConn{}
 	// Other device data APIs must enforce the same tenant boundary before any
-	// attribute/event/command history query, including API-key synthetic claims.
-	attribute, event, command := &AttributeDataApi{}, &EventDataApi{}, &CommandSetLogApi{}
+	// attribute/command history query, including API-key synthetic claims.
+	attribute, command := &AttributeDataApi{}, &CommandSetLogApi{}
 	for _, ep := range []endpoint{
 		{"attributes", "/attributes/:id", "", attribute.HandleDataList},
 		{"attribute-key", "/attribute-key", "device_id=%s&key=temp", attribute.HandleAttributeDataByKey},
 		{"attribute-logs", "/attribute-logs", "device_id=%s&page=1&page_size=10", attribute.HandleAttributeSetLogsDataListByPage},
-		{"event-logs", "/event-logs", "device_id=%s&page=1&page_size=10", event.HandleEventDatasListByPage},
 		{"command-logs", "/command-logs", "device_id=%s&page=1&page_size=10", command.ServeSetLogsDataListByPage},
 	} {
 		for _, id := range []string{"foreign", "missing"} {

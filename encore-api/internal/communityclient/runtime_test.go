@@ -108,23 +108,6 @@ func TestGetTelemetryCurrentReadingsKeepsRawTokens(t *testing.T) {
 	}
 }
 
-func TestListEventDatas(t *testing.T) {
-	var query string
-	c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		query = r.URL.RawQuery
-		_, _ = w.Write([]byte(`{"code":200,"data":{"count":7,"list":[{"id":"e1","device_id":"d1","identify":"overheat","ts":"2026-10-28T01:02:03Z","data":"{\"a\":1}"}]}}`))
-	})
-	rows, total, err := c.ListEventDatas(context.Background(), "d1", "overheat", 2, 10)
-	if err != nil || total != 7 || len(rows) != 1 || rows[0].ID != "e1" || rows[0].Datum == nil {
-		t.Fatalf("rows=%v total=%d err=%v", rows, total, err)
-	}
-	for _, want := range []string{"device_id=d1", "identify=overheat", "page=2", "page_size=10"} {
-		if !contains(query, want) {
-			t.Fatalf("query %q missing %q", query, want)
-		}
-	}
-}
-
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
@@ -199,86 +182,6 @@ func TestListStatusHistory(t *testing.T) {
 	})
 	if _, _, err := bad.ListStatusHistory(context.Background(), "d1", 1, 20, nil, nil); err == nil {
 		t.Fatal("unknown status value must be rejected")
-	}
-}
-
-func TestDebugSwitchAndLogs(t *testing.T) {
-	var got string
-	c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got += r.Method + " " + r.URL.Path + "?" + r.URL.RawQuery + ";"
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/debug/logs"):
-			_, _ = w.Write([]byte(`{"code":200,"data":{"total":3,"offset":0,"limit":2,"list":[{"ts":"2026-10-28T01:02:03.5Z","device_id":"d1","direction":"uplink","action":"publish","outcome":"ok","payload":"secret"},{"ts":"2026-10-28T01:02:04Z","direction":"x","action":"auth","outcome":"error","error":"bad"}]}}`))
-		default:
-			_, _ = w.Write([]byte(`{"code":200,"data":{"enabled":true,"expire_at":1793145600,"remaining_seconds":5}}`))
-		}
-	})
-	st, err := c.SetDebug(context.Background(), "d1", true, 1793145600)
-	if err != nil || !st.Enabled || st.ExpireAt != 1793145600 {
-		t.Fatalf("%+v %v", st, err)
-	}
-	if _, err := c.GetDebugState(context.Background(), "d1"); err != nil {
-		t.Fatal(err)
-	}
-	rows, total, err := c.ListDebugLogs(context.Background(), "d1", 0, 2)
-	if err != nil || total != 3 || len(rows) != 2 || rows[0].Action != "publish" || rows[1].Error != "bad" {
-		t.Fatalf("%+v %d %v", rows, total, err)
-	}
-	if !strings.Contains(got, "/debug/logs?limit=2&offset=0") {
-		t.Fatal(got)
-	}
-	bad := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":200,"data":{"enabled":true}}`))
-	})
-	if _, err := bad.GetDebugState(context.Background(), "d1"); err == nil {
-		t.Fatal("status without expire_at must be rejected")
-	}
-}
-
-func TestExpectedCommands(t *testing.T) {
-	var gotBody, gotQuery string
-	c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			b := make([]byte, 512)
-			n, _ := r.Body.Read(b)
-			gotBody = string(b[:n])
-			_, _ = w.Write([]byte(`{"code":200,"data":{"id":"e1","status":"pending"}}`))
-			return
-		}
-		gotQuery = r.URL.RawQuery
-		_, _ = w.Write([]byte(`{"code":200,"data":{"total":1,"list":[{"id":"e1","status":"sent","device_id":"d1","message":"m1"}]}}`))
-	})
-	exp := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
-	label := "night"
-	rec, err := c.CreateExpectedCommand(context.Background(), "d1", "reboot", `{"a":1}`, &exp, &label)
-	if err != nil || rec.ID != "e1" || rec.Status != "pending" {
-		t.Fatalf("%+v %v", rec, err)
-	}
-	for _, want := range []string{`"send_type":"command"`, `"identify":"reboot"`, `"payload":"{\"a\":1}"`, `"expiry":"2026-10-29T00:00:00Z"`, `"label":"night"`} {
-		if !strings.Contains(gotBody, want) {
-			t.Fatalf("body %s lacks %s", gotBody, want)
-		}
-	}
-	rows, err := c.ListExpectedCommands(context.Background(), "d1", 1, 100)
-	if err != nil || len(rows) != 1 || rows[0].Status != "sent" || rows[0].DeviceID != "d1" || rows[0].MessageID != "m1" || !strings.Contains(gotQuery, "send_type=command") {
-		t.Fatalf("%+v %v %s", rows, err, gotQuery)
-	}
-}
-
-func TestDeleteExpected(t *testing.T) {
-	var method, path string
-	c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		method, path = r.Method, r.URL.Path
-		_, _ = w.Write([]byte(`{"code":200,"data":{}}`))
-	})
-	if err := c.DeleteExpected(context.Background(), "e 1"); err != nil || method != http.MethodDelete || path != "/api/v1/expected/data/e 1" {
-		t.Fatalf("%s %s %v", method, path, err)
-	}
-	failed := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":500,"data":null}`))
-	})
-	if err := failed.DeleteExpected(context.Background(), "e1"); err == nil {
-		t.Fatal("a non-200 envelope must be an error")
 	}
 }
 
@@ -385,26 +288,6 @@ func TestDeviceGoneOnlyTrueWhenCommunityDeniesTheDevice(t *testing.T) {
 	}
 }
 
-func TestSimulationSendNeverPassesBrokerTarget(t *testing.T) {
-	var path, body string
-	c := runtimeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		path, body = r.URL.Path, string(raw)
-		_, _ = w.Write([]byte(`{"code":200,"data":null}`))
-	})
-	if err := c.SimulationSend(context.Background(), "d1", `{"temp":1}`); err != nil {
-		t.Fatal(err)
-	}
-	if path != "/api/v1/telemetry/datas/simulation/send" || !strings.Contains(body, `"device_id":"d1"`) {
-		t.Fatalf("path=%s body=%s", path, body)
-	}
-	for _, forbidden := range []string{"server", "port", "topic"} {
-		if strings.Contains(body, `"`+forbidden+`"`) {
-			t.Fatalf("request must not carry %q: %s", forbidden, body)
-		}
-	}
-}
-
 func TestDeviceGoneDoesNotTreatDeniedOrUnknownAsMissing(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -446,19 +329,12 @@ func TestCommandAcknowledgementTimeoutTransport(t *testing.T) {
 			t.Errorf("timeout not forwarded: %v", body)
 		}
 		count++
-		if r.URL.Path == "/api/v1/expected/data" {
-			_, _ = w.Write([]byte(`{"code":200,"data":{"id":"queued","status":"pending"}}`))
-		} else {
-			_, _ = w.Write([]byte(`{"code":200,"data":{"message_id":"immediate"}}`))
-		}
+		_, _ = w.Write([]byte(`{"code":200,"data":{"message_id":"immediate"}}`))
 	})
 	if _, err := c.SubmitCommand(context.Background(), "device", "set", "{}", "key", 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.CreateExpectedCommand(context.Background(), "device", "set", "{}", nil, nil, 2); err != nil {
-		t.Fatal(err)
-	}
-	if count != 2 {
+	if count != 1 {
 		t.Fatalf("requests %d", count)
 	}
 }

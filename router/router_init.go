@@ -241,8 +241,6 @@ func RouterInit() *gin.Engine {
 
 			apps.Model.DashboardMenu.Init(v1) // 仪表盘菜单绑定
 
-			apps.Model.EventData.InitEventData(v1) // 事件数据
-
 			pluginidentity.RegisterAlgorithms(v1)
 			apps.Model.TelemetryData.InitTelemetryData(v1) // 遥测数据
 
@@ -282,8 +280,6 @@ func RouterInit() *gin.Engine {
 			apps.Model.SysFunction.Init(v1) // 功能设置
 
 			apps.Model.ServicePlugin.Init(v1) // 插件管理
-
-			apps.Model.ExpectedData.InitExpectedData(v1)
 
 			apps.Model.OpenAPIKey.InitOpenAPIKey(v1)
 

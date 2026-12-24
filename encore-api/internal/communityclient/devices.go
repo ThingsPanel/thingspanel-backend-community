@@ -191,20 +191,3 @@ func (c *Client) DeviceGone(ctx context.Context, deviceID string) (bool, error) 
 	_, err = decodeEnvelope(raw)
 	return false, err
 }
-
-// SimulationSend asks Community to publish one JSON message as the device on the
-// telemetry topic. No server, port or topic is passed on purpose: Community
-// publishes to its own configured broker with the device's own credential.
-func (c *Client) SimulationSend(ctx context.Context, deviceID, dataJSON string) error {
-	token, err := c.Login(ctx)
-	if err != nil {
-		return err
-	}
-	raw, err := c.doRaw(ctx, "POST", "/api/v1/telemetry/datas/simulation/send", token,
-		map[string]any{"device_id": deviceID, "data": dataJSON})
-	if err != nil {
-		return err
-	}
-	_, err = decodeEnvelope(raw)
-	return err
-}

@@ -14,13 +14,11 @@ type ServiceGroup struct {
 	Product
 	ProtocolPlugin
 	Device
-	DeviceDebug
 	DeviceModel
 	DeviceTemplate
 	DeviceGroup
 	UiElements
 	TelemetryData
-	EventData
 	AttributeData
 	CommandData
 	OperationLogs

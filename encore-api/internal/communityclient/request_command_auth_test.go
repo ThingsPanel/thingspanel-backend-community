@@ -36,7 +36,7 @@ func TestAuthenticatedCommandForwardsCallerAndExecutionKeyOnlyToCommandEndpoints
 	if err != nil || message != "message" {
 		t.Fatalf("command confirmation failed: %v", err)
 	}
-	for _, path := range []string{"/api/v1/device", "/api/v1/login", "/api/v1/command/datas/pub?override=true"} {
+	for _, path := range []string{"/api/v1/device", "/api/v1/login", "/api/v1/command/datas/pub?override=true", "/api/v1/expected/data"} {
 		if _, err := c.doRaw(ctx, "POST", path, "", nil); !errors.Is(err, ErrRequestAuthentication) {
 			t.Fatal("unrelated mutation allowed")
 		}

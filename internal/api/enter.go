@@ -18,13 +18,11 @@ type Controller struct {
 	UpLoadApi               // 上传
 	ProtocolPluginApi       // 协议插件
 	DeviceApi               // 设备
-	DeviceDebugApi          // 设备调试日志
 	DeviceModelApi          // 设备物模型
 	UiElementsApi           // UI元素控制
 	BoardApi                // 首页
 	TelemetryDataApi        // 遥测数据
 	AttributeDataApi        // 属性数据
-	EventDataApi            // 事件数据
 	CommandSetLogApi        // 命令下发记录
 	CommandPlanApi          // 持久命令计划的预览、授权和提交
 	OperationLogsApi        // 系统日志
@@ -43,7 +41,6 @@ type Controller struct {
 	VisPluginApi            // 可视化插件
 	ServicePluginApi        // 插件管理
 	ServiceAccessApi        // 服务接入管理
-	ExpectedDataApi         // 预期数据
 	OpenAPIKeyApi           // OpenAPI密钥
 	MessagePushApi
 	SystemMonitorApi

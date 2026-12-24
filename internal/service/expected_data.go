@@ -173,20 +173,6 @@ func (*ExpectedData) DeleteScoped(ctx context.Context, id string, claims *utils.
 	return deleteExpectedScoped(ctx, id, claims)
 }
 
-// 分页查询
-func (*ExpectedData) PageList(ctx context.Context, req *model.GetExpectedDataPageReq, userClaims *utils.UserClaims) (map[string]interface{}, error) {
-	total, list, err := dal.ExpectedDataDal{}.PageList(ctx, req, userClaims.TenantID)
-	if err != nil {
-		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
-	}
-	return map[string]interface{}{
-		"total": total,
-		"list":  list,
-	}, nil
-}
-
 // 发送预期数据
 func (*ExpectedData) Send(ctx context.Context, deviceID string) error {
 	if isIngressV1Commands() {
