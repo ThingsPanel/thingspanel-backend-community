@@ -170,7 +170,7 @@ func applyRegisteredNativeCredential(tx *gorm.DB, current *nativeRuntimeRegistra
 		return err
 	}
 	var existing model.Device
-	if err := tx.Where("id=? AND tenant_id=?", input.DeviceID, current.TenantID).Take(&existing).Error; err != nil {
+	if err := tx.Select("voucher").Where("id=? AND tenant_id=?", input.DeviceID, current.TenantID).Take(&existing).Error; err != nil {
 		return ErrNativeRegistrationConflict
 	}
 	sum := sha256.Sum256([]byte(existing.Voucher))

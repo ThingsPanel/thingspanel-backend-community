@@ -34,7 +34,7 @@ func ConfirmNativeRuntimeActivation(ctx context.Context, db *gorm.DB, tenant, de
 			return ErrNativeRegistrationConflict
 		}
 		var device model.Device
-		if err := tx.Where("id=? AND tenant_id=? AND activate_flag='active'", deviceID, owner.TenantID).Take(&device).Error; err != nil {
+		if err := tx.Select("voucher", "activate_at").Where("id=? AND tenant_id=? AND activate_flag='active'", deviceID, owner.TenantID).Take(&device).Error; err != nil {
 			return ErrNativeRegistrationConflict
 		}
 		// Reconstruct the original immutable event from the current owner voucher.
