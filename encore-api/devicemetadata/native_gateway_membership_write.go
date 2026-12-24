@@ -134,156 +134,169 @@ func setNativeGatewayMembership(
 		CanonicalBody: canonical,
 	}
 	result, err := runMetadataWriteTx(ctx, command, func(tx dbx.Tx) (metadataWriteResponse, metadataWriteAudit, error) {
-		// Same lock order as the membership trigger: tenant tree first, then rows.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('device-gateway-tree:' || $1::text,72311028))`, identity.tenantID); err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		return applyGatewayMembership(ctx, tx, identity, command, deviceID, ifMatch, input, false)
+
+	})
+	if err == nil && result != nil && !result.Replayed {
+		wakeRuntimeOutbox()
+	}
+	return result, mapNativeGatewayMembershipError(err)
+}
+
+func applyGatewayMembership(ctx context.Context, tx dbx.Tx, identity nativeDeviceWriteIdentity, command metadataWriteCommand, deviceID, ifMatch string, input nativeSetGatewayMembershipInput, attachOnly bool) (metadataWriteResponse, metadataWriteAudit, error) {
+	requestID := command.RequestID
+	// Same lock order as the membership trigger: tenant tree first, then rows.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('device-gateway-tree:' || $1::text,72311028))`, identity.tenantID); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	var lockedID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM devices WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`,
+		identity.tenantID, deviceID).Scan(&lockedID); err != nil {
+		if errors.Is(err, sqldb.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "device not found"}
 		}
-		var lockedID string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM devices WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`,
-			identity.tenantID, deviceID).Scan(&lockedID); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if err := requireNativeRuntimeManagementTx(ctx, tx, identity.tenantID, deviceID, "gateway membership"); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	device, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, deviceID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	current, err := loadNativeGatewayMembershipEncoreTx(ctx, tx, identity.tenantID, device)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	currentETag, err := nativeGatewayMembershipETag(current)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Internal, Message: "failed to encode gateway membership"}
+	}
+	if currentETag != ifMatch {
+		return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceStaleValidator("gateway membership has changed; read it again before updating")
+	}
+
+	if input.GatewayID != nil {
+		if *input.GatewayID == deviceID {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a device cannot be its own gateway")
+		}
+		if device.DeviceKind == "standalone" {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a standalone device cannot be a gateway child")
+		}
+		var gatewayKind string
+		if err := tx.QueryRow(ctx, `SELECT device_kind FROM devices WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`,
+			identity.tenantID, *input.GatewayID).Scan(&gatewayKind); err != nil {
 			if errors.Is(err, sqldb.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
-				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "device not found"}
+				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "gateway not found"}
 			}
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if err := requireNativeRuntimeManagementTx(ctx, tx, identity.tenantID, deviceID, "gateway membership"); err != nil {
+		if err := requireNativeRuntimeManagementTx(ctx, tx, identity.tenantID, *input.GatewayID, "gateway membership"); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		device, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, deviceID)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		if gatewayKind != "gateway" {
+			return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "must reference a gateway device")
 		}
-		current, err := loadNativeGatewayMembershipEncoreTx(ctx, tx, identity.tenantID, device)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		currentETag, err := nativeGatewayMembershipETag(current)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Internal, Message: "failed to encode gateway membership"}
-		}
-		if currentETag != ifMatch {
-			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceStaleValidator("gateway membership has changed; read it again before updating")
-		}
+	}
 
-		if input.GatewayID != nil {
-			if *input.GatewayID == deviceID {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a device cannot be its own gateway")
-			}
-			if device.DeviceKind == "standalone" {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "a standalone device cannot be a gateway child")
-			}
-			var gatewayKind string
-			if err := tx.QueryRow(ctx, `SELECT device_kind FROM devices WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`,
-				identity.tenantID, *input.GatewayID).Scan(&gatewayKind); err != nil {
-				if errors.Is(err, sqldb.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
-					return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.NotFound, Message: "gateway not found"}
-				}
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			if err := requireNativeRuntimeManagementTx(ctx, tx, identity.tenantID, *input.GatewayID, "gateway membership"); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			if gatewayKind != "gateway" {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("gatewayId", "must reference a gateway device")
-			}
-		}
+	if attachOnly && current.GatewayID != nil && *current.GatewayID != *input.GatewayID {
+		return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("child already belongs to another gateway")
+	}
+	unchanged := (input.GatewayID == nil && current.GatewayID == nil) ||
+		(input.GatewayID != nil && current.GatewayID != nil && *input.GatewayID == *current.GatewayID &&
+			current.SubdeviceAddress != nil && *input.SubdeviceAddress == *current.SubdeviceAddress)
+	digest := operationRequestDigest(command.Method, command.Path, ifMatch, command.CanonicalBody)
+	before := device.ResourceVersion
 
-		unchanged := (input.GatewayID == nil && current.GatewayID == nil) ||
-			(input.GatewayID != nil && current.GatewayID != nil && *input.GatewayID == *current.GatewayID &&
-				current.SubdeviceAddress != nil && *input.SubdeviceAddress == *current.SubdeviceAddress)
-		digest := operationRequestDigest(command.Method, path, ifMatch, canonical)
-		before := device.ResourceVersion
-
-		if unchanged {
-			operationID, err := createCompletedDeviceOperationTx(ctx, tx, identity.tenantID, identity.subjectID,
-				operationKindGatewayBinding, deviceID, command.Operation, requestID, digest)
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			operation, err := loadNativeOperationEncoreTx(ctx, tx, identity.tenantID, operationID)
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			response, err := operationAcceptedResponse(operation, operationID, requestID, currentETag)
-			if err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-			changes, _ := json.Marshal(map[string]any{"changed": false})
-			return response, metadataWriteAudit{
-				ResourceKind: "device", ResourceID: deviceID, BeforeVersion: &before, AfterVersion: &before,
-				RedactedChanges: changes,
-			}, nil
-		}
-
-		if before >= 9007199254740991 {
-			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device version is exhausted")
-		}
-		switch {
-		case input.GatewayID == nil:
-			if _, err := tx.Exec(ctx, `DELETE FROM gateway_memberships WHERE tenant_id=$1 AND child_device_id=$2`,
-				identity.tenantID, deviceID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		case current.GatewayID != nil:
-			if _, err := tx.Exec(ctx, `UPDATE gateway_memberships SET gateway_device_id=$3,subdevice_address=$4,updated_by=$5
-				WHERE tenant_id=$1 AND child_device_id=$2`,
-				identity.tenantID, deviceID, *input.GatewayID, *input.SubdeviceAddress, identity.subjectID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		default:
-			if _, err := tx.Exec(ctx, `INSERT INTO gateway_memberships(tenant_id,child_device_id,gateway_device_id,subdevice_address,updated_by)
-				VALUES($1,$2,$3,$4,$5)`,
-				identity.tenantID, deviceID, *input.GatewayID, *input.SubdeviceAddress, identity.subjectID); err != nil {
-				return metadataWriteResponse{}, metadataWriteAudit{}, err
-			}
-		}
-		// The device snapshot exposes gatewayId, so its version advances too.
-		if _, err := tx.Exec(ctx, `UPDATE devices SET resource_version=resource_version+1,updated_by=$4,updated_at=NOW()
-			WHERE tenant_id=$1 AND id=$2 AND resource_version=$3 AND deleted_at IS NULL`,
-			identity.tenantID, deviceID, before, identity.subjectID); err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		updatedDevice, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, deviceID)
+	if unchanged {
+		operationID, err := createCompletedDeviceOperationTx(ctx, tx, identity.tenantID, identity.subjectID,
+			operationKindGatewayBinding, deviceID, command.Operation, requestID, digest)
 		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if updatedDevice.ResourceVersion != before+1 {
-			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device changed concurrently; read it again before updating")
-		}
-		updated, err := loadNativeGatewayMembershipEncoreTx(ctx, tx, identity.tenantID, updatedDevice)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		nextETag, err := nativeGatewayMembershipETag(updated)
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Internal, Message: "failed to encode gateway membership"}
-		}
-		operationID, err := createDeviceOperationTx(ctx, tx, identity.tenantID, identity.subjectID,
-			operationKindGatewayBinding, deviceID, command.Operation, requestID, digest,
-			map[string]any{"awaiting": "runtime-application", "releaseTask": "DM-RT-007"})
-		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID,
-			operationKindGatewayBinding, updated.ResourceVersion,
-			map[string]any{"deviceId": deviceID, "gatewayId": updated.GatewayID, "subdeviceAddress": updated.SubdeviceAddress}); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
 		operation, err := loadNativeOperationEncoreTx(ctx, tx, identity.tenantID, operationID)
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		response, err := operationAcceptedResponse(operation, operationID, requestID, nextETag)
+		response, err := operationAcceptedResponse(operation, operationID, requestID, currentETag)
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		changes, _ := json.Marshal(map[string]any{"changed": true, "attached": updated.GatewayID != nil})
+		changes, _ := json.Marshal(map[string]any{"changed": false})
 		return response, metadataWriteAudit{
-			ResourceKind: "device", ResourceID: deviceID, BeforeVersion: &before, AfterVersion: &updated.ResourceVersion,
+			ResourceKind: "device", ResourceID: deviceID, BeforeVersion: &before, AfterVersion: &before,
 			RedactedChanges: changes,
 		}, nil
-	})
-	return result, mapNativeGatewayMembershipError(err)
+	}
+
+	if before >= 9007199254740991 {
+		return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device version is exhausted")
+	}
+	switch {
+	case input.GatewayID == nil:
+		if _, err := tx.Exec(ctx, `DELETE FROM gateway_memberships WHERE tenant_id=$1 AND child_device_id=$2`,
+			identity.tenantID, deviceID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	case current.GatewayID != nil:
+		if _, err := tx.Exec(ctx, `UPDATE gateway_memberships SET gateway_device_id=$3,subdevice_address=$4,updated_by=$5
+				WHERE tenant_id=$1 AND child_device_id=$2`,
+			identity.tenantID, deviceID, *input.GatewayID, *input.SubdeviceAddress, identity.subjectID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	default:
+		if _, err := tx.Exec(ctx, `INSERT INTO gateway_memberships(tenant_id,child_device_id,gateway_device_id,subdevice_address,updated_by)
+				VALUES($1,$2,$3,$4,$5)`,
+			identity.tenantID, deviceID, *input.GatewayID, *input.SubdeviceAddress, identity.subjectID); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+	}
+	// The device snapshot exposes gatewayId, so its version advances too.
+	if _, err := tx.Exec(ctx, `UPDATE devices SET resource_version=resource_version+1,updated_by=$4,updated_at=NOW()
+			WHERE tenant_id=$1 AND id=$2 AND resource_version=$3 AND deleted_at IS NULL`,
+		identity.tenantID, deviceID, before, identity.subjectID); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	updatedDevice, err := loadNativeDeviceEncoreTx(ctx, tx, identity.tenantID, deviceID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if updatedDevice.ResourceVersion != before+1 {
+		return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device changed concurrently; read it again before updating")
+	}
+	updated, err := loadNativeGatewayMembershipEncoreTx(ctx, tx, identity.tenantID, updatedDevice)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	nextETag, err := nativeGatewayMembershipETag(updated)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Internal, Message: "failed to encode gateway membership"}
+	}
+	operationID, err := createDeviceOperationTx(ctx, tx, identity.tenantID, identity.subjectID,
+		operationKindGatewayBinding, deviceID, command.Operation, requestID, digest,
+		map[string]any{"awaiting": "runtime-application", "releaseTask": "DM-RT-007"})
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID,
+		operationKindGatewayBinding, updated.ResourceVersion,
+		map[string]any{"deviceId": deviceID, "gatewayId": updated.GatewayID, "subdeviceAddress": updated.SubdeviceAddress,
+			"projectionVersion": 1, "previousGatewayId": current.GatewayID, "previousAddress": current.SubdeviceAddress}); err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	operation, err := loadNativeOperationEncoreTx(ctx, tx, identity.tenantID, operationID)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	response, err := operationAcceptedResponse(operation, operationID, requestID, nextETag)
+	if err != nil {
+		return metadataWriteResponse{}, metadataWriteAudit{}, err
+	}
+	changes, _ := json.Marshal(map[string]any{"changed": true, "attached": updated.GatewayID != nil})
+	return response, metadataWriteAudit{
+		ResourceKind: "device", ResourceID: deviceID, BeforeVersion: &before, AfterVersion: &updated.ResourceVersion,
+		RedactedChanges: changes,
+	}, nil
 }
 
 //encore:api auth raw method=PUT path=/api/v2/devices/:deviceID/gateway-membership
