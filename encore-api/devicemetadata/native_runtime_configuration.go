@@ -239,7 +239,7 @@ func enqueueTemplateRuntimeConfigurationsTx(ctx context.Context, tx dbx.Tx, tena
 // Runtime capabilities are checked before saving a native MQTT access intent.
 // Unsupported settings must not become a permanently pending owner operation.
 func validateNativeMQTTRuntimeCapabilities(kind string, access accessconfig.AccessConfiguration) error {
-	if (kind != "standalone" && kind != "gateway") || access.Mode != "direct" || access.Protocol != "mqtt" {
+	if (kind != "standalone" && kind != "gateway" && kind != "subdevice") || access.Mode != "direct" || access.Protocol != "mqtt" {
 		return nil
 	}
 	if !emptyJSONObject(access.Parameters) {

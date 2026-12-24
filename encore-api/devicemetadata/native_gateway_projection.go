@@ -12,15 +12,16 @@ import (
 )
 
 type gatewayIntent struct {
-	Register     bool     `json:"registerChild"`
-	Name, Number string   `json:"-"`
-	Version      int      `json:"projectionVersion"`
-	Child        string   `json:"deviceId"`
-	Parent       string   `json:"gatewayId"`
-	Address      string   `json:"subdeviceAddress"`
-	Previous     string   `json:"previousGatewayId"`
-	OldAddress   string   `json:"previousAddress"`
-	Operations   []string `json:"batchOperations"`
+	Config       *store.GatewayChildRegistration `json:"childConfiguration,omitempty"`
+	Register     bool                            `json:"registerChild"`
+	Name, Number string                          `json:"-"`
+	Version      int                             `json:"projectionVersion"`
+	Child        string                          `json:"deviceId"`
+	Parent       string                          `json:"gatewayId"`
+	Address      string                          `json:"subdeviceAddress"`
+	Previous     string                          `json:"previousGatewayId"`
+	OldAddress   string                          `json:"previousAddress"`
+	Operations   []string                        `json:"batchOperations"`
 }
 
 func applyRuntimeGateway(ctx context.Context, item runtimeOutboxItem) runtimeApplyOutcome {
@@ -138,7 +139,11 @@ func applyRuntimeGateway(ctx context.Context, item runtimeOutboxItem) runtimeApp
 				return failed("GATEWAY_SNAPSHOT_STALE")
 			}
 			registered = append(registered, v.Child)
-			move.Registration = &store.GatewayChildRegistration{Name: v.Name, Number: v.Number}
+			if v.Config == nil {
+				v.Config = &store.GatewayChildRegistration{}
+			}
+			v.Config.Name, v.Config.Number = v.Name, v.Number
+			move.Registration = v.Config
 		}
 		req.Moves = append(req.Moves, move)
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -16,8 +17,13 @@ import (
 var ErrGatewayProjection = errors.New("runtime gateway membership not confirmed")
 
 type GatewayChildRegistration struct {
-	Name   string `json:"name"`
-	Number string `json:"number"`
+	Mode       string  `json:"mode,omitempty"`
+	Timeout    int     `json:"timeout,omitempty"`
+	ModelID    *string `json:"modelId,omitempty"`
+	SnapshotID *string `json:"snapshotId,omitempty"`
+	Revision   *uint64 `json:"revision,omitempty"`
+	Name       string  `json:"name"`
+	Number     string  `json:"number"`
 }
 type GatewayMove struct {
 	Registration *GatewayChildRegistration `json:"registration,omitempty"`
@@ -192,7 +198,21 @@ func provisionGatewayChild(tx *gorm.DB, tenant string, m GatewayMove) error {
 		}
 		return nil
 	}
-	if err := tx.Exec(`INSERT INTO device_configs(id,tenant_id,name,device_type,protocol_type,native_binding_revision,created_at,updated_at) VALUES (?,?,?,'3','MQTT',0,now(),now())`, cfg, source, "native-child-"+m.Child).Error; err != nil {
+	heartbeat, timeout := 0, 0
+	if r.Mode != "" && (r.Timeout < 1 || r.Timeout > 86400) {
+		return ErrGatewayProjection
+	}
+	switch r.Mode {
+	case "heartbeat":
+		heartbeat = r.Timeout
+	case "activity":
+		timeout = r.Timeout
+	case "", "transport":
+	default:
+		return ErrGatewayProjection
+	}
+	other, _ := json.Marshal(map[string]int{"heartbeat": heartbeat, "online_timeout": timeout})
+	if err := tx.Exec(`INSERT INTO device_configs(id,tenant_id,name,device_type,protocol_type,native_binding_revision,created_at,updated_at,other_config,native_thing_model_id,native_thing_model_snapshot_id,native_thing_model_revision) VALUES (?,?,?,'3','MQTT',0,now(),now(),?,?,?,?)`, cfg, source, "native-child-"+m.Child, string(other), r.ModelID, r.SnapshotID, r.Revision).Error; err != nil {
 		return err
 	}
 	if err := tx.Exec(`INSERT INTO devices(id,tenant_id,name,device_number,device_config_id,is_enabled,activate_flag,activate_at,is_online,voucher,created_at,update_at) VALUES (?,?,?,?,?,'enabled','active',clock_timestamp(),0,?,now(),now())`, m.Child, source, r.Name, r.Number, cfg, marker).Error; err != nil {

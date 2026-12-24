@@ -6,9 +6,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"encore.app/devicemetadata/accessconfig"
 	"encore.app/pkg/dbx"
+	"encore.app/platformconfig/store"
 	"errors"
+	"github.com/google/uuid"
 	"net/http"
+	"os"
 	"strings"
 
 	"encore.dev/beta/errs"
@@ -278,10 +282,21 @@ func applyGatewayMembership(ctx context.Context, tx dbx.Tx, identity nativeDevic
 	if err != nil {
 		return metadataWriteResponse{}, metadataWriteAudit{}, err
 	}
+	desired := map[string]any{"deviceId": deviceID, "gatewayId": updated.GatewayID, "subdeviceAddress": updated.SubdeviceAddress,
+		"projectionVersion": 1, "previousGatewayId": current.GatewayID, "previousAddress": current.SubdeviceAddress}
+	if !attachOnly && current.GatewayID == nil && updated.GatewayID != nil && device.TemplateID != nil && device.RuntimeRef == nil && device.DeviceKind == "subdevice" && device.ActivationState == "inactive" && device.AdministrativeState == "enabled" {
+		reg, err := freezeFirstChild(ctx, tx, device, *updated.GatewayID)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if reg != nil {
+			desired["registerChild"] = true
+			desired["childConfiguration"] = reg
+		}
+	}
 	if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID,
 		operationKindGatewayBinding, updated.ResourceVersion,
-		map[string]any{"deviceId": deviceID, "gatewayId": updated.GatewayID, "subdeviceAddress": updated.SubdeviceAddress,
-			"projectionVersion": 1, "previousGatewayId": current.GatewayID, "previousAddress": current.SubdeviceAddress}); err != nil {
+		desired); err != nil {
 		return metadataWriteResponse{}, metadataWriteAudit{}, err
 	}
 	operation, err := loadNativeOperationEncoreTx(ctx, tx, identity.tenantID, operationID)
@@ -312,4 +327,55 @@ func (s *Service) SetNativeGatewayMembership(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeNativeDeviceMutationResponse(w, result)
+}
+
+// Freeze the first native MQTT attachment. Connector-owned devices keep their
+// own provisioning path and may never be claimed as direct MQTT children.
+func freezeFirstChild(ctx context.Context, tx dbx.Tx, d *NativeDevice, parent string) (*store.GatewayChildRegistration, error) {
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT configuration FROM device_access_templates WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL AND administrative_state='enabled' FOR SHARE`, *d.TemplateID, d.TenantID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Kind     string                           `json:"deviceKind"`
+		Access   accessconfig.AccessConfiguration `json:"access"`
+		Mappings []json.RawMessage                `json:"topicMappings"`
+		Scripts  []json.RawMessage                `json:"processingScripts"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
+	}
+	a := cfg.Access
+	if a.Mode != "direct" || a.Protocol != "mqtt" {
+		return nil, nil
+	}
+	if cfg.Kind != "subdevice" || a.ConnectionDirection != "device_to_platform" || len(cfg.Mappings)+len(cfg.Scripts) > 0 || len([]rune(d.DeviceNumber)) > 36 {
+		return nil, invalid("templateId", "unsupported gateway child template")
+	}
+	if err := validateNativeMQTTRuntimeCapabilities("subdevice", a); err != nil {
+		return nil, err
+	}
+	dep := os.Getenv("TP_SOURCE_DEPLOYMENT_ID")
+	provider := os.Getenv("TP_GATEWAY_RUNTIME_PROVIDER_ID")
+	if dep == "" || provider != uuid.NewSHA1(uuid.NameSpaceOID, []byte("thingspanel/community/runtime/"+dep)).String() {
+		return nil, nativeDeviceConflict("gateway runtime provider unavailable")
+	}
+	result, err := tx.Exec(ctx, `UPDATE device_access_bindings SET runtime_provider_id=$3,runtime_namespace='community',runtime_external_id=device_id::text
+ WHERE tenant_id=$1 AND device_id=$2 AND runtime_provider_id IS NULL AND runtime_namespace IS NULL AND runtime_external_id IS NULL
+ AND EXISTS (SELECT 1 FROM devices g JOIN device_access_bindings b ON g.id=b.device_id AND g.tenant_id=b.tenant_id
+ WHERE g.tenant_id=$1 AND g.id=$4 AND g.deleted_at IS NULL AND g.device_kind='gateway' AND g.administrative_state='enabled'
+ AND g.activation_state='active' AND b.runtime_provider_id=$3 AND b.runtime_namespace='community' AND b.runtime_external_id=g.id::text FOR SHARE OF g,b)`, d.TenantID, d.ID, provider, parent)
+	if err != nil {
+		return nil, err
+	}
+	if result.RowsAffected() != 1 {
+		return nil, nativeDeviceConflict("active native gateway required")
+	}
+	reg := &store.GatewayChildRegistration{Mode: a.OnlinePolicy.Mode, Timeout: a.OnlinePolicy.TimeoutSeconds}
+	if m := d.ModelBinding; m != nil {
+		reg.ModelID = &m.ModelID
+		reg.SnapshotID = &m.SnapshotID
+		reg.Revision = &m.PublishedRevision
+	}
+	return reg, nil
 }

@@ -65,7 +65,7 @@ func TestGatewayProjectionNewChildrenRollbackAndRetry(t *testing.T) {
 	_, err = pool.Exec(`
  CREATE TABLE users(tenant_id text);
  INSERT INTO users VALUES ('tenant');
- CREATE TABLE device_configs(id text primary key,tenant_id text,device_type text,protocol_type text,name text,native_binding_revision int,created_at timestamptz not null,updated_at timestamptz not null);
+ CREATE TABLE device_configs(id text primary key,tenant_id text,device_type text,protocol_type text,name text,native_binding_revision int,created_at timestamptz not null,updated_at timestamptz not null,other_config jsonb,native_thing_model_id text,native_thing_model_snapshot_id text,native_thing_model_revision bigint);
  INSERT INTO device_configs VALUES ('gc','tenant','2','MQTT','gateway',0,now(),now());
  CREATE TABLE device_id_reservations(id text primary key,tenant_id text,state text,created_at timestamptz not null,deleted_at timestamptz);
  CREATE TABLE devices(id text primary key,tenant_id text,device_config_id text,parent_id text,sub_device_addr text,is_enabled text,activate_flag text,is_online int,name text,device_number varchar(36) unique,voucher varchar(500) not null unique,created_at timestamptz,update_at timestamptz,activate_at timestamptz);
@@ -76,7 +76,7 @@ func TestGatewayProjectionNewChildrenRollbackAndRetry(t *testing.T) {
 	ctx := context.Background()
 	tenant := tenantidentity.NormalizePrincipalID("tenant")
 	moves := []GatewayMove{
-		{Child: "00000000-0000-4000-8000-000000000001", Parent: "g", Address: "1", Registration: &GatewayChildRegistration{Name: "one", Number: "one"}},
+		{Child: "00000000-0000-4000-8000-000000000001", Parent: "g", Address: "1", Registration: &GatewayChildRegistration{Name: "one", Number: "one", Mode: "activity", Timeout: 180}},
 		{Child: "00000000-0000-4000-8000-000000000002", Parent: "g", Address: "2", Registration: &GatewayChildRegistration{Name: "two", Number: "two"}},
 	}
 	if err = s.ApplyGatewayMoves(ctx, tenant, moves); !errors.Is(err, ErrGatewayProjection) {
@@ -98,6 +98,9 @@ func TestGatewayProjectionNewChildrenRollbackAndRetry(t *testing.T) {
 
 	if err = pool.QueryRow("SELECT count(*) FROM device_id_reservations WHERE state='active' AND tenant_id='tenant'").Scan(&n); err != nil || n != 2 {
 		t.Fatal("missing active reservations", err, n)
+	}
+	if err = pool.QueryRow("SELECT count(*) FROM device_configs WHERE other_config->>'online_timeout'='180'").Scan(&n); err != nil || n != 1 {
+		t.Fatal("missing child activity policy", err, n)
 	}
 	if _, err = pool.Exec("UPDATE device_id_reservations SET state='deleted',deleted_at=now() WHERE id=$1", moves[0].Child); err != nil {
 		t.Fatal(err)
