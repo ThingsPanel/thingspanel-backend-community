@@ -323,13 +323,24 @@ func validateBrokerIngressSchema(db *gorm.DB) error {
 }
 
 func validateBrokerTableColumns(db *gorm.DB, table string, required []string) error {
-	columns, err := db.Migrator().ColumnTypes(table)
+	// ColumnTypes on PostgreSQL also issues SELECT * LIMIT 1, which
+	// requires unrelated columns (including credentials) and fetches a row.
+	// Keep the startup check on the same connection and exact required fields.
+	if len(required) == 0 {
+		return fmt.Errorf("no ingress_v1 columns specified for %s", table)
+	}
+	rows, err := db.Table(table).Select(required).Limit(0).Rows()
+	if err != nil {
+		return fmt.Errorf("inspect ingress_v1 table %s: %w", table, err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
 	if err != nil {
 		return fmt.Errorf("inspect ingress_v1 table %s: %w", table, err)
 	}
 	found := make(map[string]bool, len(columns))
 	for _, column := range columns {
-		found[column.Name()] = true
+		found[column] = true
 	}
 	for _, name := range required {
 		if !found[name] {
