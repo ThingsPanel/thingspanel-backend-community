@@ -219,15 +219,8 @@ func (a communityRuntimeApplier) Apply(ctx context.Context, item runtimeOutboxIt
 		if plan.FailureCode != "" {
 			return runtimeApplyOutcome{FailureCode: plan.FailureCode, Retryable: plan.Retryable}
 		}
-		owned, ownershipErr := isOwnedNativeRuntime(ctx, item.TenantID, item.DeviceID)
-		if ownershipErr != nil {
-			return runtimeApplyOutcome{FailureCode: "RUNTIME_OWNERSHIP_UNAVAILABLE", Retryable: true}
-		}
-		if owned {
-			if err := registerNativeMQTTRuntime(ctx, item, change, plan.Voucher); err != nil {
-				return runtimeApplyOutcome{FailureCode: "RUNTIME_REGISTRATION_UNCONFIRMED", Retryable: true}
-			}
-			return runtimeApplyOutcome{Applied: true}
+		if result, handled := applyOwnerCredential(ctx, item, change, plan.Voucher); handled {
+			return result
 		}
 		err = a.client.SetDeviceVoucher(ctx, legacyID, plan.Voucher)
 	case operationKindGatewayBinding:
@@ -290,4 +283,25 @@ func DispatchDeviceRuntimeOutbox(ctx context.Context) error {
 		rlog.Info("device runtime outbox dispatched", "applied", summary.Applied, "failed", summary.Failed, "skipped", summary.Skipped)
 	}
 	return nil
+}
+
+// An identity-mode lookup supplies a read ID, never proof of ownership.
+// Initial registration rechecks the complete binding under the device lock.
+func applyOwnerCredential(ctx context.Context, item runtimeOutboxItem, change credentialChangeDesired, voucher string) (runtimeApplyOutcome, bool) {
+	owned, err := isOwnedNativeRuntime(ctx, item.TenantID, item.DeviceID)
+	if err != nil {
+		return runtimeApplyOutcome{FailureCode: "RUNTIME_OWNERSHIP_UNAVAILABLE", Retryable: true}, true
+	}
+	if !owned {
+		if os.Getenv("TP_RUNTIME_OWNER_URL") == "" && os.Getenv("TP_AUTOMATION_MODE") != "native" {
+			return runtimeApplyOutcome{}, false
+		}
+		if change.Change != "activation" {
+			return runtimeApplyOutcome{FailureCode: "RUNTIME_NOT_OWNED"}, true
+		}
+	}
+	if err := registerNativeMQTTRuntime(ctx, item, change, voucher); err != nil {
+		return runtimeApplyOutcome{FailureCode: "RUNTIME_REGISTRATION_UNCONFIRMED", Retryable: true}, true
+	}
+	return runtimeApplyOutcome{Applied: true}, true
 }

@@ -54,17 +54,31 @@ func TestNativeRuntimeRegistrationRequiresOwnerConfirmation(t *testing.T) {
 	t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
 	item := runtimeOutboxItem{EventID: uuid.NewString(), TenantID: tenant, DeviceID: id, Generation: 1}
 	change := credentialChangeDesired{Change: "activation", CredentialID: uuid.NewString()}
-	if err := registerNativeMQTTRuntime(ctx, item, change, `{"username":"secret"}`); err == nil {
-		t.Fatal("unconfirmed owner response succeeded")
+	t.Setenv(runtimeIdentityModeEnv, "identity")
+	if got, err := lookupRuntimeDeviceID(ctx, tenant, id); err != nil || got != id {
+		t.Fatal("identity lookup failed", err)
+	}
+	for _, kind := range []string{"rotation", "revocation"} {
+		if result, handled := applyOwnerCredential(ctx, item, credentialChangeDesired{Change: kind}, ""); !handled || result.FailureCode != "RUNTIME_NOT_OWNED" {
+			t.Fatalf("unowned %s escaped native dispatch: %+v", kind, result)
+		}
+	}
+	if result, handled := applyOwnerCredential(ctx, item, change, `{"username":"secret"}`); !handled || result.FailureCode != "RUNTIME_REGISTRATION_UNCONFIRMED" || !result.Retryable {
+		t.Fatalf("unconfirmed activation: %+v", result)
 	}
 	var count int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM device_access_bindings WHERE tenant_id=$1 AND device_id=$2 AND runtime_namespace IS NOT NULL`, tenant, id).Scan(&count); err != nil || count != 0 {
 		t.Fatal("unconfirmed runtimeRef written", err)
 	}
 	confirm = true
-	if err := registerNativeMQTTRuntime(ctx, item, change, `{"username":"secret"}`); err != nil {
-		t.Fatal(err)
+	if result, handled := applyOwnerCredential(ctx, item, change, `{"username":"secret"}`); !handled || !result.Applied {
+		t.Fatalf("first activation failed: %+v", result)
 	}
+	t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "other")
+	if result, handled := applyOwnerCredential(ctx, item, change, `{"username":"secret"}`); !handled || result.FailureCode != "RUNTIME_REGISTRATION_UNCONFIRMED" {
+		t.Fatalf("foreign deployment replaced identity: %+v", result)
+	}
+	t.Setenv("TP_SOURCE_DEPLOYMENT_ID", "dep")
 	if err := registerNativeMQTTRuntime(ctx, item, change, `{"username":"secret"}`); err != nil {
 		t.Fatalf("confirmed registration retry failed: %v", err)
 	}
