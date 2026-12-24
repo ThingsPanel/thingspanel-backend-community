@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"encore.app/internal/communityclient"
 	"encore.app/internal/nativehttp"
 	"encore.dev"
 	"encore.dev/beta/errs"
@@ -103,7 +102,7 @@ func decodeNativeDebugSessionRequest(body []byte) (int, error) {
 
 // debugLogFromEntry converts a Community entry. The message never carries the raw
 // payload; level is derived from the Community outcome.
-func debugLogFromEntry(deviceID string, entry communityclient.DebugEntry) NativeDebugLog {
+func debugLogFromEntry(deviceID string, entry deviceDebugEntry) NativeDebugLog {
 	sum := sha256.Sum256([]byte(entry.Raw))
 	level := "info"
 	switch strings.ToLower(strings.TrimSpace(entry.Outcome)) {
@@ -170,12 +169,12 @@ func createNativeDebugSession(ctx context.Context, identity nativeDeviceWriteIde
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
 		expireAt := time.Now().Unix() + int64(seconds)
-		state, err := nativeRuntimeClient().SetDebug(ctx, legacyID, true, expireAt)
+		store, err := ownedDebugStore(ctx, identity.tenantID, legacyID)
 		if err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if !state.Enabled || state.ExpireAt != expireAt {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "device runtime did not confirm the debug session"}
+		if err = enableDeviceDebug(ctx, store, legacyID, expireAt); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
 		}
 		sessionID := debugSessionID(deviceID, expireAt)
 		encoded, err := json.Marshal(NativeDebugSessionResponse{
@@ -214,7 +213,11 @@ func stopNativeDebugSession(ctx context.Context, identity nativeDeviceWriteIdent
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		current, err := nativeRuntimeClient().GetDebugState(ctx, legacyID)
+		store, err := ownedDebugStore(ctx, identity.tenantID, legacyID)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		current, raw, err := readDeviceDebug(ctx, store, legacyID)
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
 		}
@@ -223,11 +226,11 @@ func stopNativeDebugSession(ctx context.Context, identity nativeDeviceWriteIdent
 		}
 		state := "expired"
 		if current.Enabled && time.Now().Unix() <= current.ExpireAt {
-			off, err := nativeRuntimeClient().SetDebug(ctx, legacyID, false, 0)
+			removed, err := stopDebugIfUnchanged.Run(ctx, store, []string{debugConfigPrefix + legacyID}, raw).Int()
 			if err != nil {
 				return metadataWriteResponse{}, metadataWriteAudit{}, runtimeUpstreamError(err)
 			}
-			if off.Enabled {
+			if removed != 1 {
 				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "device runtime did not confirm the debug session stop"}
 			}
 			state = "stopped"
@@ -257,7 +260,11 @@ func listNativeDebugLogs(ctx context.Context, identity nativeDeviceReadIdentity,
 	if err != nil {
 		return nil, err
 	}
-	rows, total, err := nativeRuntimeClient().ListDebugLogs(ctx, legacyID, (page-1)*pageSize, pageSize)
+	store, err := ownedDebugStore(ctx, identity.tenantID, legacyID)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := deviceDebugEntries(ctx, store, legacyID, int64(page-1)*int64(pageSize), int64(pageSize))
 	if err != nil {
 		return nil, runtimeUpstreamError(err)
 	}
@@ -295,7 +302,7 @@ func (s *Service) CreateNativeDeviceDebugSession(w http.ResponseWriter, r *http.
 		writeGroupUpdateProblem(w, requestID, r.URL.Path, err, http.StatusBadRequest)
 		return
 	}
-	result, err := createNativeDebugSession(communityclient.WithAuthenticatedDiagnosticRequest(r.Context(), r), identity, deviceID, key, body, requestID)
+	result, err := createNativeDebugSession(r.Context(), identity, deviceID, key, body, requestID)
 	if err != nil {
 		writeNativeDeviceOperationError(w, r, requestID, err)
 		return
@@ -330,7 +337,7 @@ func (s *Service) StopNativeDeviceDebugSession(w http.ResponseWriter, r *http.Re
 		writeGroupUpdateProblem(w, requestID, r.URL.Path, err, http.StatusBadRequest)
 		return
 	}
-	result, err := stopNativeDebugSession(communityclient.WithAuthenticatedDiagnosticRequest(r.Context(), r), identity, deviceID, sessionID, key, requestID)
+	result, err := stopNativeDebugSession(r.Context(), identity, deviceID, sessionID, key, requestID)
 	if err != nil {
 		writeNativeDeviceOperationError(w, r, requestID, err)
 		return
@@ -365,10 +372,51 @@ func (s *Service) ListNativeDeviceDebugLogs(w http.ResponseWriter, r *http.Reque
 		nativehttp.WriteProblem(w, requestID, r.URL.Path, err, 0, true)
 		return
 	}
-	response, err := listNativeDebugLogs(nativeRuntimeReadContext(r), identity.nativeDeviceReadIdentity, deviceID, page, pageSize, requestID)
+	response, err := listNativeDebugLogs(r.Context(), identity.nativeDeviceReadIdentity, deviceID, page, pageSize, requestID)
 	if err != nil {
 		nativehttp.WriteProblem(w, requestID, r.URL.Path, err, 0, true)
 		return
 	}
 	nativehttp.WriteJSON(w, requestID, r.URL.Path, http.StatusOK, "", response)
+}
+
+//encore:api auth raw method=GET path=/api/v2/devices/:deviceID/debug-session
+func (s *Service) CurrentNativeDeviceDebugSession(w http.ResponseWriter, r *http.Request) {
+	requestID := newID()
+	fail := func(err error) { nativehttp.WriteProblem(w, requestID, r.URL.Path, err, 0, true) }
+	identity, err := currentNativeDeviceControlIdentity()
+	if err != nil {
+		fail(err)
+		return
+	}
+	if _, err = parseNativeReadValues(r, nil); err != nil {
+		fail(err)
+		return
+	}
+	id, err := nativeReadUUID(encore.CurrentRequest().PathParams.Get("deviceID"))
+	if err != nil {
+		fail(err)
+		return
+	}
+	legacyID, err := loadRuntimeDeviceID(r.Context(), identity.nativeDeviceReadIdentity, id)
+	if err != nil {
+		fail(err)
+		return
+	}
+	store, err := ownedDebugStore(r.Context(), identity.tenantID, legacyID)
+	if err != nil {
+		fail(err)
+		return
+	}
+	current, _, err := readDeviceDebug(r.Context(), store, legacyID)
+	if err != nil {
+		fail(runtimeUpstreamError(err))
+		return
+	}
+	var session *NativeDebugSession
+	if current.Enabled && current.ExpireAt > time.Now().Unix() {
+		session = &NativeDebugSession{ID: debugSessionID(id, current.ExpireAt), DeviceID: id, State: "active", ExpiresAt: rfc3339Millis(time.Unix(current.ExpireAt, 0))}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	nativehttp.WriteJSON(w, requestID, r.URL.Path, http.StatusOK, "", map[string]any{"data": session, "meta": RequestMeta{RequestID: requestID}})
 }
