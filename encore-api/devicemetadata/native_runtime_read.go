@@ -52,6 +52,8 @@ func nativeRuntimeReadContext(r *http.Request) context.Context {
 	return communityclient.WithAuthenticatedReadRequest(r.Context(), r)
 }
 
+var errRuntimeUnregistered = &errs.Error{Code: errs.Unavailable, Message: "device has no registered runtime identity"}
+
 // resolveRuntimeDeviceID picks the Community device ID for a native device:
 //  1. a runtimeRef in the configured Community namespace is the provider-confirmed
 //     identity and wins;
@@ -68,6 +70,9 @@ func resolveRuntimeDeviceID(ref *RuntimeRef, nativeID string) (string, error) {
 	}
 	if strings.TrimSpace(os.Getenv(runtimeIdentityModeEnv)) == "identity" {
 		return nativeID, nil
+	}
+	if ref == nil {
+		return "", errRuntimeUnregistered
 	}
 	return "", &errs.Error{Code: errs.Unavailable, Message: "device has no Community runtime identity: bind a runtimeRef in namespace " + namespace + " or set " + runtimeIdentityModeEnv + "=identity"}
 }
@@ -131,11 +136,14 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 		return nil, err
 	}
 	connectivity, err := readNativeConnectivity(ctx, identity, deviceID)
+	unregistered := err == errRuntimeUnregistered
 	unsupported := errors.Is(err, errConnectivityUnsupported)
-	if unsupported {
+	if unregistered || unsupported {
 		connectivity = "unknown"
-	} else if err != nil {
+	} else if errors.Is(err, errBrokerEvidence) {
 		return nil, runtimeUpstreamError(err)
+	} else if err != nil {
+		return nil, err
 	}
 	state := NativeRuntimeState{
 		DeviceID:                       deviceID,
@@ -143,7 +151,9 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 		DesiredConfigurationGeneration: binding.Data.ConfigurationGeneration,
 		Reason:                         stringPointer("Current broker state evidence; device observation time and applied generation are unavailable"),
 	}
-	if unsupported {
+	if unregistered {
+		state.Reason = stringPointer("runtime_unregistered")
+	} else if unsupported {
 		state.Reason = stringPointer("Current broker profile does not support connectivity evidence")
 	} else if connectivity == "unknown" {
 		state.Reason = stringPointer("Current broker state evidence is stale or indeterminate")
@@ -169,6 +179,17 @@ func (s *Service) GetNativeDeviceRuntimeState(w http.ResponseWriter, r *http.Req
 		return
 	}
 	response, err := readNativeRuntimeState(nativeRuntimeReadContext(r), identity, deviceID, requestID)
+	if errors.Is(err, errBrokerConfig) {
+		// Expose only the configuration category, never endpoint or credential details.
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.Header().Set("X-Request-Id", requestID)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(nativehttp.Problem{
+			Type: "about:blank", Title: http.StatusText(http.StatusServiceUnavailable), Status: http.StatusServiceUnavailable,
+			Detail: "Device status service configuration unavailable", Instance: r.URL.Path, Code: "runtime_configuration_unavailable", RequestID: requestID,
+		})
+		return
+	}
 	if err != nil {
 		nativehttp.WriteProblem(w, requestID, r.URL.Path, err, 0, false)
 		return

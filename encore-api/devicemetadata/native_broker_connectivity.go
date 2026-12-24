@@ -15,15 +15,16 @@ import (
 )
 
 var errConnectivityUnsupported = errors.New("broker connectivity evidence unsupported")
+var errBrokerConfig = errors.New("broker evidence configuration unavailable")
 var errBrokerEvidence = errors.New("broker evidence unavailable")
 
 func nativeBrokerConnectivity(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (string, error) {
 	switch os.Getenv("TP_MQTT_INPUT_PROFILE") {
-	case "", "legacy":
+	case "legacy":
 		return "", errConnectivityUnsupported
 	case "ingress_v1":
 	default:
-		return "", errBrokerEvidence
+		return "", errBrokerConfig
 	}
 	tenant := identity.rawTenant
 	if !communityclient.HasAuthenticatedRead(ctx) || tenant == "" || normalizePrincipalID(tenant) != identity.tenantID {
@@ -41,7 +42,10 @@ func requestBrokerEvidence(ctx context.Context, tenant, device string) (string, 
 		Fresh                  *bool
 		AsOf                   time.Time
 	}
-	if err != nil || json.Unmarshal(raw, &e) != nil || e.Tenant != tenant || e.Device != device || e.Fresh == nil || time.Since(e.AsOf) > 10*time.Second || time.Until(e.AsOf) > 5*time.Second {
+	if err != nil {
+		return "", err
+	}
+	if json.Unmarshal(raw, &e) != nil || e.Tenant != tenant || e.Device != device || e.Fresh == nil || time.Since(e.AsOf) > 10*time.Second || time.Until(e.AsOf) > 5*time.Second {
 		return "", errBrokerEvidence
 	}
 	switch e.Status {
@@ -65,7 +69,7 @@ func brokerEvidenceRequest(ctx context.Context, path string, payload any, limit 
 		token = dedicated
 	}
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || len(token) < 32 || (u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) {
-		return nil, errBrokerEvidence
+		return nil, errBrokerConfig
 	}
 	u.Path = path
 	body, err := json.Marshal(payload)
