@@ -20,7 +20,7 @@ type countingSender struct {
 	data  []string
 }
 
-func (c *countingSender) Send(_ context.Context, _, _ string, data string) error {
+func (c *countingSender) Send(_ context.Context, _, _, _ string, data string) error {
 	c.calls++
 	c.data = append(c.data, data)
 	return c.fail[c.calls]
@@ -225,6 +225,11 @@ func TestNativeSimulatorConfigRequiresDiagnoseAndNeverLeaksSecrets(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	restricted := identity
+	restricted.deviceIDs = []string{uuid.NewString()}
+	if _, err := readNativeSimulatorConfig(ctx, restricted, true, deviceID, "cfg-scope"); errs.Code(err) != errs.NotFound {
+		t.Fatalf("outside device scope: %v", err)
+	}
 	if _, err := readNativeSimulatorConfig(ctx, identity, false, deviceID, "cfg-denied"); errs.Code(err) != errs.PermissionDenied {
 		t.Fatalf("without device:diagnose: %v", err)
 	}
@@ -240,11 +245,49 @@ func TestNativeSimulatorConfigRequiresDiagnoseAndNeverLeaksSecrets(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Data.DeviceID != deviceID || config.Data.Connection.Protocol != "mqtt" || config.Data.ModelBinding != nil || len(config.Data.Topics) != 0 {
+	if config.Data.Connection.MQTTTopics != nil || config.Data.Connection.Endpoint == nil || *config.Data.Connection.Endpoint != "mqtts://iot.example.test:8883" || config.Data.DeviceID != deviceID || config.Data.Connection.Protocol != "mqtt" || config.Data.ModelBinding != nil || len(config.Data.Topics) != 0 {
 		t.Fatalf("unexpected config: %+v", config.Data)
 	}
 	encoded, _ := json.Marshal(config)
 	if strings.Contains(string(encoded), "must-not-leak") || !strings.Contains(string(encoded), `"topics":[]`) {
 		t.Fatalf("config leaked a secret or omitted topics: %s", encoded)
+	}
+}
+
+func TestSimulationTopics(t *testing.T) {
+	t.Setenv("TP_SIMULATOR_TELEMETRY_TOPIC", "devices/telemetry")
+	for kind, prefix := range map[string]string{"attribute": "devices/attributes/", "event": "devices/event/", "telemetry": "devices/telemetry"} {
+		topic, err := simulationTopic(kind)
+		if err != nil || !strings.HasPrefix(topic, prefix) {
+			t.Fatalf("%s: %s %v", kind, topic, err)
+		}
+		if kind != "telemetry" {
+			if _, err := uuid.Parse(strings.TrimPrefix(topic, prefix)); err != nil {
+				t.Fatal(err)
+			}
+			next, _ := simulationTopic(kind)
+			if next == topic {
+				t.Fatal("reused message ID")
+			}
+		}
+	}
+	if _, err := simulationTopic("devices/command"); err == nil {
+		t.Fatal("accepted arbitrary topic")
+	}
+	if _, err := decodeUpdateSimulatorProfile([]byte(`{"kind":"event","payload":{},"topicPurpose":"attribute","intervalSeconds":5,"messageLimit":1}`)); err == nil {
+		t.Fatal("accepted mismatched profile")
+	}
+}
+
+func TestSimulatorPublicEndpoint(t *testing.T) {
+	for _, raw := range []string{"mqtt://name:secret@host", "mqtt://host?token=secret", "host:1883/path", "host#secret", ""} {
+		if simulatorPublicEndpoint(raw) != nil {
+			t.Fatal("exposed a non-public endpoint")
+		}
+	}
+	for _, raw := range []string{"mqtts://iot.example.test:8883", "localhost:1883", "[::1]:1883"} {
+		if e := simulatorPublicEndpoint(raw); e == nil || *e != raw {
+			t.Errorf("unexpected endpoint for %s", raw)
+		}
 	}
 }

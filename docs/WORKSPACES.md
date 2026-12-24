@@ -8,6 +8,7 @@
 主目录：`/Users/junhong/Downloads/code/thingspanel-backend-community`，**detached 在 develop（49b7f278）**，不在这里改代码。
 
 | 路径 | 分支 | 任务 | 负责人 | 状态 / 处置 |
+| .claude/worktrees/GINE23-runtime | wp/GINE23-runtime | GINE23 设备模拟器 | Codex | 2026-12-24 登记，验收后经确认删除 |
 |---|---|---|---|---|
 | .claude/worktrees/GINE76-stable（前后端） | wp/GINE76-stable | GINE76 已验收范围独立集成与回归 | Codex | 本地候选，暂停项另存 |
 | tp-settings-api-1222 | codex/dynamic-auth-settings | 登录与认证动态配置 | Codex | 上线验收后归档 |
