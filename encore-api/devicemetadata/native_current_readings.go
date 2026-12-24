@@ -40,9 +40,26 @@ type currentReading struct {
 	Value       json.RawMessage
 }
 
-// loadRuntimeDeviceID must first authorize the native device and resolve its
-// provider binding. Never retry a failed or denied database read via HTTP.
-func currentReadings(ctx context.Context, tenant, device, kind string) ([]currentReading, error) {
+// A missing runtime registration is normal only for latest telemetry on
+// an authorized, inactive device without a binding. Identity mode still
+// needs to look up the native ID because real readings may exist.
+func loadReadingTarget(ctx context.Context, identity nativeDeviceReadIdentity, id string, latestTelemetry bool) (string, bool, error) {
+	device, err := loadRuntimeDevice(ctx, identity, id)
+	if err != nil {
+		return "", false, err
+	}
+	allowMissing := latestTelemetry && device.RuntimeRef == nil && device.ActivationState == "inactive"
+	external, err := resolveRuntimeDeviceID(device.RuntimeRef, id)
+	if allowMissing && err == errRuntimeUnregistered {
+		return "", true, nil
+	}
+	return external, allowMissing, err
+}
+
+func currentReadings(ctx context.Context, tenant, device, kind string, allowMissing bool) ([]currentReading, error) {
+	if allowMissing && device == "" {
+		return []currentReading{}, nil
+	}
 	if os.Getenv(readingsDSN) == "" || kind == "latest-telemetry" && os.Getenv(postgresHistoryEnv) != "on" {
 		return nil, runtimeUpstreamError(nil)
 	}
@@ -61,14 +78,25 @@ func currentReadings(ctx context.Context, tenant, device, kind string) ([]curren
 		return nil, runtimeUpstreamError(err)
 	}
 	defer tx.Rollback(ctx)
-	return readCurrentSnapshot(ctx, tx, raw, device, kind)
+	return readCurrentSnapshot(ctx, tx, raw, device, kind, allowMissing)
 }
 
-func readCurrentSnapshot(ctx context.Context, tx pgx.Tx, tenant, device, kind string) ([]currentReading, error) {
+func readCurrentSnapshot(ctx context.Context, tx pgx.Tx, tenant, device, kind string, allowMissing bool) ([]currentReading, error) {
 	var owner string
 	err := tx.QueryRow(ctx, "SELECT tenant_id FROM public.devices WHERE id=$1 AND tenant_id=$2", device, tenant).Scan(&owner)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, runtimeUpstreamError(err)
+	}
+	if allowMissing && errors.Is(err, pgx.ErrNoRows) {
+		// Check existence only, in the same snapshot. A foreign owner must
+		// retain the original not-found response.
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM public.devices WHERE id=$1)", device).Scan(&exists); err != nil {
+			return nil, runtimeUpstreamError(err)
+		}
+		if !exists {
+			return []currentReading{}, nil
+		}
 	}
 	if strings.TrimSpace(owner) == "" || owner != tenant {
 		return nil, &errs.Error{Code: errs.NotFound, Message: "device not found"}
@@ -184,11 +212,11 @@ func latestTelemetrySample(r *http.Request) (*NativeReading, error) {
 	if err != nil {
 		return nil, err
 	}
-	device, err := loadRuntimeDeviceID(r.Context(), identity, id)
+	device, allowMissing, err := loadReadingTarget(r.Context(), identity, id, true)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := currentReadings(r.Context(), identity.tenantID, device, "latest-telemetry")
+	rows, err := currentReadings(r.Context(), identity.tenantID, device, "latest-telemetry", allowMissing)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}

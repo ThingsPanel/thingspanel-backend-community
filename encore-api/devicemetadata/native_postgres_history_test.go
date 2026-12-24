@@ -38,7 +38,7 @@ func TestPostgresHistorySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest, err := readCurrentSnapshot(ctx, tx, "63a4b529", "dev", "latest-telemetry")
+	latest, err := readCurrentSnapshot(ctx, tx, "63a4b529", "dev", "latest-telemetry", true)
 	if err != nil || len(latest) != 1 || latest[0].Ts.UnixMilli() != 1003 || string(latest[0].Value) != "30" {
 		t.Fatalf("latest: %v %v", latest, err)
 	}

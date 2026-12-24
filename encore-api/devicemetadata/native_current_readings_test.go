@@ -51,11 +51,22 @@ func TestCurrentReadingsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	tenant := "63a4b529"
-	rows, err := readCurrentSnapshot(ctx, tx, tenant, "d", "telemetry")
+	for _, kind := range []string{"telemetry", "latest-telemetry"} {
+		if rows, err := readCurrentSnapshot(ctx, tx, tenant, "missing", kind, true); err != nil || len(rows) != 0 {
+			t.Fatalf("%s missing: %v %v", kind, rows, err)
+		}
+		if _, err := readCurrentSnapshot(ctx, tx, tenant, "missing", kind, false); errs.Code(err) != errs.NotFound {
+			t.Fatalf("%s registered: %v", kind, err)
+		}
+		if _, err := readCurrentSnapshot(ctx, tx, "d616bcbb", "d", kind, true); errs.Code(err) != errs.NotFound {
+			t.Fatalf("%s foreign: %v", kind, err)
+		}
+	}
+	rows, err := readCurrentSnapshot(ctx, tx, tenant, "d", "telemetry", true)
 	if err != nil || len(rows) != 3 || rows[0].Label != "温度" || rows[0].Unit != "°C" || rows[0].Ts.Nanosecond() != 123456000 || string(rows[0].Value) != "0" || string(rows[1].Value) != "false" || string(rows[2].Value) != `"42"` {
 		t.Fatalf("%v %v", rows, err)
 	}
-	rows, err = readCurrentSnapshot(ctx, tx, tenant, "d", "attribute")
+	rows, err = readCurrentSnapshot(ctx, tx, tenant, "d", "attribute", false)
 	if err != nil || len(rows) != 1 || rows[0].Label != "开关" || rows[0].Unit != "" || rows[0].AttributeID == nil || *rows[0].AttributeID != "attr" || string(rows[0].Value) != "true" {
 		t.Fatalf("%v %v", rows, err)
 	}
@@ -64,7 +75,7 @@ func TestCurrentReadingsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"telemetry", "attribute"} {
-		values, err := readCurrentSnapshot(ctx, tx, tenant, "d", kind)
+		values, err := readCurrentSnapshot(ctx, tx, tenant, "d", kind, false)
 		if err != nil || len(values) == 0 {
 			t.Fatalf("%s: %v", kind, err)
 		}
@@ -79,17 +90,17 @@ func TestCurrentReadingsPostgres(t *testing.T) {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := readCurrentSnapshot(ctx, tx, tenant, "d", "telemetry")
+		rows, err := readCurrentSnapshot(ctx, tx, tenant, "d", "telemetry", false)
 		if err != nil || len(rows) != 3 || rows[0].Label != "" || rows[0].Unit != "" {
 			t.Fatalf("unexpected template metadata %v %v", rows, err)
 		}
 	}
 	// A UUID spelling of the native owner is not the raw community tenant.
-	if _, err := readCurrentSnapshot(ctx, tx, tenantidentity.NormalizePrincipalID(tenant), "d", "telemetry"); errs.Code(err) != errs.NotFound {
+	if _, err := readCurrentSnapshot(ctx, tx, tenantidentity.NormalizePrincipalID(tenant), "d", "telemetry", true); errs.Code(err) != errs.NotFound {
 		t.Fatalf("raw tenant alias accepted: %v", err)
 	}
 	for _, id := range []string{"d", "missing"} {
-		_, err = readCurrentSnapshot(ctx, tx, "d616bcbb", id, "telemetry")
+		_, err = readCurrentSnapshot(ctx, tx, "d616bcbb", id, "telemetry", false)
 		if errs.Code(err) != errs.NotFound {
 			t.Fatalf("foreign device: %v", err)
 		}

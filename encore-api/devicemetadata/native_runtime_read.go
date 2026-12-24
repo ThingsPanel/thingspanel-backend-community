@@ -359,7 +359,7 @@ func decodeNativeReadingQuery(values map[string][]string) (nativeReadingQuery, e
 func rfc3339Millis(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, query nativeReadingQuery, deviceID, requestID string) (*NativeReadingPageResponse, error) {
-	legacyID, err := loadRuntimeDeviceID(ctx, identity, deviceID)
+	legacyID, allowMissing, err := loadReadingTarget(ctx, identity, deviceID, query.kind == "telemetry" && query.latestOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +405,7 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 			}
 			break
 		}
-		rows, err := currentReadings(ctx, identity.tenantID, legacyID, query.kind)
+		rows, err := currentReadings(ctx, identity.tenantID, legacyID, query.kind, allowMissing)
 		if err != nil {
 			return nil, err
 		}

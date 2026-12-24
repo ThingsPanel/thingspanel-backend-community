@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"encore.app/internal/communityclient"
+	"encore.dev/beta/errs"
 	"github.com/google/uuid"
 )
 
@@ -40,6 +41,26 @@ func TestNativeRuntimeStateAndDiagnosticsUseSameEvidencePostgres(t *testing.T) {
 	const secret = "fixture-evidence-service-token-for-test-only"
 	t.Setenv("TP_MQTT_INPUT_PROFILE", "ingress_v1")
 	t.Setenv("TP_BROKER_EVIDENCE_TOKEN", secret)
+	t.Run("latest telemetry without binding", func(t *testing.T) {
+		t.Setenv(runtimeIdentityModeEnv, "")
+		q := nativeReadingQuery{kind: "telemetry", latestOnly: true, page: 1, pageSize: 10}
+		got, err := readNativeReadings(ctx, identity, q, device, "latest")
+		if err != nil || got.Data.Items == nil || len(got.Data.Items) != 0 || got.Data.Total != 0 ||
+			got.Data.Page != 1 || got.Data.PageSize != 10 || got.Meta.RequestID != "latest" {
+			t.Fatalf("page=%+v err=%v", got, err)
+		}
+		if _, err := readNativeReadings(ctx, nativeDeviceReadIdentity{tenantID: testTenantID()}, q, device, "foreign"); errs.Code(err) != errs.NotFound {
+			t.Fatalf("foreign device: %v", err)
+		}
+		q.kind = "attribute"
+		if _, err := readNativeReadings(ctx, identity, q, device, "attribute"); err != errRuntimeUnregistered {
+			t.Fatalf("attribute: %v", err)
+		}
+		t.Setenv(runtimeIdentityModeEnv, "identity")
+		if id, allowMissing, err := loadReadingTarget(ctx, identity, device, true); err != nil || !allowMissing || id != device {
+			t.Fatalf("identity lookup: %q %v %v", id, allowMissing, err)
+		}
+	})
 	t.Run("unregistered and unavailable are distinct", func(t *testing.T) {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("Authorization", "Bearer fixture-token")

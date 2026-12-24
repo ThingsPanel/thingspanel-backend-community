@@ -10,11 +10,11 @@ func TestResolveRuntimeDeviceID(t *testing.T) {
 	t.Setenv(runtimeNamespaceEnv, "")
 	t.Setenv(runtimeIdentityModeEnv, "")
 
-	if _, err := resolveRuntimeDeviceID(nil, nativeID); err == nil {
+	if _, err := resolveRuntimeDeviceID(nil, nativeID); err != errRuntimeUnregistered {
 		t.Fatal("a device without a Community identity must be refused by default")
 	}
 	other := &RuntimeRef{ProviderID: "p", Namespace: "mqtt-broker", ExternalID: "x"}
-	if _, err := resolveRuntimeDeviceID(other, nativeID); err == nil {
+	if _, err := resolveRuntimeDeviceID(other, nativeID); err == nil || err == errRuntimeUnregistered {
 		t.Fatal("a runtimeRef in another namespace must not be used as the Community ID")
 	}
 	ref := &RuntimeRef{ProviderID: "p", Namespace: "community", ExternalID: "legacy-42"}
