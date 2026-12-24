@@ -363,7 +363,6 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 	if err != nil {
 		return nil, err
 	}
-	cli := nativeRuntimeClient()
 	page := NativeReadingPage{Items: []NativeReading{}, Page: query.page, PageSize: query.pageSize}
 	switch query.kind {
 	case "telemetry", "attribute":
@@ -426,7 +425,7 @@ func readNativeReadings(ctx context.Context, identity nativeDeviceReadIdentity, 
 			})
 		}
 	case "event":
-		rows, total, err := cli.ListEventDatas(ctx, legacyID, query.identifier, query.page, query.pageSize)
+		rows, total, err := eventPage(ctx, identity.tenantID, legacyID, query.identifier, query.page, query.pageSize)
 		if err != nil {
 			return nil, err
 		}
