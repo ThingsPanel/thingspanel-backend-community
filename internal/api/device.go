@@ -10,14 +10,14 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DeviceApi struct{}
 
 // CreateDevice 创建设备
 // @Router   /api/v1/device [post]
-func (*DeviceApi) CreateDevice(c *gin.Context) {
+func (*DeviceApi) CreateDevice(c *endpoint.Call) {
 	var req model.CreateDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -34,7 +34,7 @@ func (*DeviceApi) CreateDevice(c *gin.Context) {
 
 // 服务接入点批量创建设备
 // /api/v1/device/service/access/batch [post]
-func (*DeviceApi) CreateDeviceBatch(c *gin.Context) {
+func (*DeviceApi) CreateDeviceBatch(c *endpoint.Call) {
 	var req model.BatchCreateDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -50,7 +50,7 @@ func (*DeviceApi) CreateDeviceBatch(c *gin.Context) {
 
 // DeleteDevice 删除设备
 // @Router   /api/v1/device/{id} [delete]
-func (*DeviceApi) DeleteDevice(c *gin.Context) {
+func (*DeviceApi) DeleteDevice(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	err := service.GroupApp.Device.DeleteDevice(id, userClaims)
@@ -63,7 +63,7 @@ func (*DeviceApi) DeleteDevice(c *gin.Context) {
 
 // UpdateDevice 更新设备
 // @Router   /api/v1/device [put]
-func (*DeviceApi) UpdateDevice(c *gin.Context) {
+func (*DeviceApi) UpdateDevice(c *endpoint.Call) {
 	var req model.UpdateDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -80,7 +80,7 @@ func (*DeviceApi) UpdateDevice(c *gin.Context) {
 
 // ActiveDevice 激活设备
 // @Router   /api/v1/device/active [put]
-func (*DeviceApi) ActiveDevice(c *gin.Context) {
+func (*DeviceApi) ActiveDevice(c *endpoint.Call) {
 	var req model.ActiveDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -97,7 +97,7 @@ func (*DeviceApi) ActiveDevice(c *gin.Context) {
 
 // GetDevice 设备详情
 // @Router   /api/v1/device/detail/{id} [get]
-func (*DeviceApi) HandleDeviceByID(c *gin.Context) {
+func (*DeviceApi) HandleDeviceByID(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	device, err := service.GroupApp.Device.GetDeviceByIDV1(id, userClaims)
@@ -111,7 +111,7 @@ func (*DeviceApi) HandleDeviceByID(c *gin.Context) {
 
 // GetDeviceListByPage 分页查询设备
 // @Router   /api/v1/device [get]
-func (*DeviceApi) HandleDeviceListByPage(c *gin.Context) {
+func (*DeviceApi) HandleDeviceListByPage(c *endpoint.Call) {
 	var req model.GetDeviceListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -127,7 +127,7 @@ func (*DeviceApi) HandleDeviceListByPage(c *gin.Context) {
 
 // @Tags     设备管理
 // @Router   /api/v1/device/check/{deviceNumber} [get]
-func (*DeviceApi) CheckDeviceNumber(c *gin.Context) {
+func (*DeviceApi) CheckDeviceNumber(c *endpoint.Call) {
 	deviceNumber := c.Param("deviceNumber")
 	ok, _ := service.GroupApp.Device.CheckDeviceNumber(deviceNumber)
 	data := map[string]interface{}{"is_available": ok}
@@ -136,7 +136,7 @@ func (*DeviceApi) CheckDeviceNumber(c *gin.Context) {
 
 // CreateDeviceTemplate 创建设备模版
 // @Router   /api/v1/device/template [post]
-func (*DeviceApi) CreateDeviceTemplate(c *gin.Context) {
+func (*DeviceApi) CreateDeviceTemplate(c *endpoint.Call) {
 	var req model.CreateDeviceTemplateReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -153,7 +153,7 @@ func (*DeviceApi) CreateDeviceTemplate(c *gin.Context) {
 
 // UpdateDeviceTemplate 更新设备模版
 // @Router   /api/v1/device/template [put]
-func (*DeviceApi) UpdateDeviceTemplate(c *gin.Context) {
+func (*DeviceApi) UpdateDeviceTemplate(c *endpoint.Call) {
 	var req model.UpdateDeviceTemplateReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -170,7 +170,7 @@ func (*DeviceApi) UpdateDeviceTemplate(c *gin.Context) {
 
 // GetDeviceTemplateListByPage 分页获取设备模版
 // @Router   /api/v1/device/template [get]
-func (*DeviceApi) HandleDeviceTemplateListByPage(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateListByPage(c *endpoint.Call) {
 	var req model.GetDeviceTemplateListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -194,7 +194,7 @@ func (*DeviceApi) HandleDeviceTemplateListByPage(c *gin.Context) {
 }
 
 // @Router   /api/v1/device/template/menu [get]
-func (*DeviceApi) HandleDeviceTemplateMenu(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateMenu(c *endpoint.Call) {
 	var req model.GetDeviceTemplateMenuReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -211,7 +211,7 @@ func (*DeviceApi) HandleDeviceTemplateMenu(c *gin.Context) {
 
 // HandleDeviceTemplateStats 获取设备物模型统计信息
 // @Router   /api/v1/device/template/stats [get]
-func (*DeviceApi) HandleDeviceTemplateStats(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateStats(c *endpoint.Call) {
 	var req model.GetDeviceTemplateStatsReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -228,7 +228,7 @@ func (*DeviceApi) HandleDeviceTemplateStats(c *gin.Context) {
 
 // HandleDeviceTemplateSelector 获取设备物模型选择器
 // @Router   /api/v1/device/template/selector [get]
-func (*DeviceApi) HandleDeviceTemplateSelector(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateSelector(c *endpoint.Call) {
 	var req model.GetDeviceTemplateSelectorReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -245,7 +245,7 @@ func (*DeviceApi) HandleDeviceTemplateSelector(c *gin.Context) {
 
 // DeleteDeviceTemplate 删除设备模版
 // @Router   /api/v1/device/template/{id} [delete]
-func (*DeviceApi) DeleteDeviceTemplate(c *gin.Context) {
+func (*DeviceApi) DeleteDeviceTemplate(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	err := service.GroupApp.DeviceTemplate.DeleteDeviceTemplate(id, userClaims)
@@ -258,7 +258,7 @@ func (*DeviceApi) DeleteDeviceTemplate(c *gin.Context) {
 
 // GetDeviceTemplate 获取设备模版详情
 // @Router   /api/v1/device/template/detail/{id} [get]
-func (*DeviceApi) HandleDeviceTemplateById(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateById(c *endpoint.Call) {
 	id := c.Param("id")
 	data, err := service.GroupApp.DeviceTemplate.GetDeviceTemplateById(id)
 	if err != nil {
@@ -277,7 +277,7 @@ func (*DeviceApi) HandleDeviceTemplateById(c *gin.Context) {
 
 // 根据设备id获取设备模板详情
 // @Router   /api/v1/device/template/chart [get]
-func (*DeviceApi) HandleDeviceTemplateByDeviceId(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateByDeviceId(c *endpoint.Call) {
 	deviceId := c.Query("device_id")
 	if deviceId == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -296,7 +296,7 @@ func (*DeviceApi) HandleDeviceTemplateByDeviceId(c *gin.Context) {
 
 // MarketLogin 登录市场获取 Token
 // @Router   /api/v1/device/template/market/login [post]
-func (*DeviceApi) MarketLogin(c *gin.Context) {
+func (*DeviceApi) MarketLogin(c *endpoint.Call) {
 	var req model.MarketLoginReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -314,7 +314,7 @@ func (*DeviceApi) MarketLogin(c *gin.Context) {
 
 // MarketRefresh refreshes an expired market access token.
 // @Router   /api/v1/device/template/market/refresh [post]
-func (*DeviceApi) MarketRefresh(c *gin.Context) {
+func (*DeviceApi) MarketRefresh(c *endpoint.Call) {
 	var req struct {
 		RefreshToken string `json:"refresh_token" binding:"required"`
 	}
@@ -331,7 +331,7 @@ func (*DeviceApi) MarketRefresh(c *gin.Context) {
 
 // PublishToMarket 发布模板到市场
 // @Router   /api/v1/device/template/market/publish [post]
-func (*DeviceApi) PublishToMarket(c *gin.Context) {
+func (*DeviceApi) PublishToMarket(c *endpoint.Call) {
 	var req model.PublishToMarketReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -355,7 +355,7 @@ func (*DeviceApi) PublishToMarket(c *gin.Context) {
 
 // ListMarketTemplates 获取市场模板列表
 // @Router   /api/v1/device/template/market/list [get]
-func (*DeviceApi) ListMarketTemplates(c *gin.Context) {
+func (*DeviceApi) ListMarketTemplates(c *endpoint.Call) {
 	var req model.MarketTemplateListReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -391,7 +391,7 @@ func (*DeviceApi) ListMarketTemplates(c *gin.Context) {
 
 // GetMarketTemplateDetail 获取市场模板详情
 // @Router   /api/v1/device/template/market/detail/:market_id [get]
-func (*DeviceApi) GetMarketTemplateDetail(c *gin.Context) {
+func (*DeviceApi) GetMarketTemplateDetail(c *endpoint.Call) {
 	marketID := c.Param("market_id")
 	if marketID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "market_id is required"))
@@ -411,7 +411,7 @@ func (*DeviceApi) GetMarketTemplateDetail(c *gin.Context) {
 
 // InstallFromMarket 从市场安装模板
 // @Router   /api/v1/device/template/market/install [post]
-func (*DeviceApi) InstallFromMarket(c *gin.Context) {
+func (*DeviceApi) InstallFromMarket(c *endpoint.Call) {
 	var req model.InstallFromMarketReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -428,7 +428,7 @@ func (*DeviceApi) InstallFromMarket(c *gin.Context) {
 
 // communitySessionAuthorization forwards the authenticated Community session
 // credential to native APIs. The market access token is deliberately unrelated.
-func communitySessionAuthorization(c *gin.Context) string {
+func communitySessionAuthorization(c *endpoint.Call) string {
 	if token := strings.TrimSpace(c.GetHeader("x-token")); token != "" {
 		if strings.HasPrefix(strings.ToLower(token), "bearer ") {
 			return token
@@ -444,7 +444,7 @@ func communitySessionAuthorization(c *gin.Context) string {
 
 // CreateDeviceGroup 创建设备分组
 // @Router   /api/v1/device/group [post]
-func (*DeviceApi) CreateDeviceGroup(c *gin.Context) {
+func (*DeviceApi) CreateDeviceGroup(c *endpoint.Call) {
 	var req model.CreateDeviceGroupReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -460,7 +460,7 @@ func (*DeviceApi) CreateDeviceGroup(c *gin.Context) {
 
 // DeleteDeviceGroup 删除设备分组
 // @Router   /api/v1/device/group/{id} [delete]
-func (*DeviceApi) DeleteDeviceGroup(c *gin.Context) {
+func (*DeviceApi) DeleteDeviceGroup(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	err := service.GroupApp.DeviceGroup.DeleteDeviceGroup(id, userClaims)
@@ -473,7 +473,7 @@ func (*DeviceApi) DeleteDeviceGroup(c *gin.Context) {
 
 // UpdateDeviceGroup 修改设备分组
 // @Router   /api/v1/device/group [put]
-func (*DeviceApi) UpdateDeviceGroup(c *gin.Context) {
+func (*DeviceApi) UpdateDeviceGroup(c *endpoint.Call) {
 	var req model.UpdateDeviceGroupReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -489,7 +489,7 @@ func (*DeviceApi) UpdateDeviceGroup(c *gin.Context) {
 
 // GetDeviceGroupByPage 分页获取设备分组
 // @Router   /api/v1/device/group [get]
-func (*DeviceApi) HandleDeviceGroupByPage(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupByPage(c *endpoint.Call) {
 	var req model.GetDeviceGroupsListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -505,7 +505,7 @@ func (*DeviceApi) HandleDeviceGroupByPage(c *gin.Context) {
 
 // GetDeviceGroupByTree 获取设备分组树
 // @Router   /api/v1/device/group/tree [get]
-func (*DeviceApi) HandleDeviceGroupByTree(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupByTree(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	data, err := service.GroupApp.DeviceGroup.GetDeviceGroupByTree(userClaims)
 	if err != nil {
@@ -517,7 +517,7 @@ func (*DeviceApi) HandleDeviceGroupByTree(c *gin.Context) {
 
 // HandleDeviceGroupCounts 获取租户设备总数和未分组设备数
 // @Router   /api/v1/device/group/counts [get]
-func (*DeviceApi) HandleDeviceGroupCounts(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupCounts(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	data, err := service.GroupApp.DeviceGroup.GetDeviceGroupCounts(userClaims)
 	if err != nil {
@@ -529,7 +529,7 @@ func (*DeviceApi) HandleDeviceGroupCounts(c *gin.Context) {
 
 // GetDeviceGroupByDetail 获取设备分组详情
 // @Router   /api/v1/device/group/detail/{id} [get]
-func (*DeviceApi) HandleDeviceGroupByDetail(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupByDetail(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	data, err := service.GroupApp.DeviceGroup.GetDeviceGroupDetail(id, userClaims)
@@ -542,7 +542,7 @@ func (*DeviceApi) HandleDeviceGroupByDetail(c *gin.Context) {
 
 // CreateDeviceGroupRelation 创建设备分组关系
 // @Router   /api/v1/device/group/relation [post]
-func (*DeviceApi) CreateDeviceGroupRelation(c *gin.Context) {
+func (*DeviceApi) CreateDeviceGroupRelation(c *endpoint.Call) {
 	var req model.CreateDeviceGroupRelationReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -558,7 +558,7 @@ func (*DeviceApi) CreateDeviceGroupRelation(c *gin.Context) {
 
 // DeleteDeviceGroupRelation 删除设备分组关系
 // @Router   /api/v1/device/group/relation [delete]
-func (*DeviceApi) DeleteDeviceGroupRelation(c *gin.Context) {
+func (*DeviceApi) DeleteDeviceGroupRelation(c *endpoint.Call) {
 	var req model.DeleteDeviceGroupRelationReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -574,7 +574,7 @@ func (*DeviceApi) DeleteDeviceGroupRelation(c *gin.Context) {
 
 // GetDeviceGroupRelation 获取设备分组关系
 // @Router   /api/v1/device/group/relation/list [get]
-func (*DeviceApi) HandleDeviceGroupRelation(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupRelation(c *endpoint.Call) {
 	var req model.GetDeviceListByGroup
 	if !BindAndValidate(c, &req) {
 		return
@@ -590,7 +590,7 @@ func (*DeviceApi) HandleDeviceGroupRelation(c *gin.Context) {
 
 // GetDeviceGroupListByDeviceId 获取设备所属分组列表
 // @Router   /api/v1/device/group/relation [get]
-func (*DeviceApi) HandleDeviceGroupListByDeviceId(c *gin.Context) {
+func (*DeviceApi) HandleDeviceGroupListByDeviceId(c *endpoint.Call) {
 	var req model.GetDeviceGroupListByDeviceIdReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -606,7 +606,7 @@ func (*DeviceApi) HandleDeviceGroupListByDeviceId(c *gin.Context) {
 
 // 移除子设备
 // /api/v1/device/sub-remove
-func (*DeviceApi) RemoveSubDevice(c *gin.Context) {
+func (*DeviceApi) RemoveSubDevice(c *endpoint.Call) {
 	var req model.RemoveSonDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -625,7 +625,7 @@ func (*DeviceApi) RemoveSubDevice(c *gin.Context) {
 // @DATE: 2024-04-06 18:04
 // @DESCRIPTIONS: 获得租户下设备列表
 // /api/v1/device/tenant/list [get]
-func (*DeviceApi) HandleTenantDeviceList(c *gin.Context) {
+func (*DeviceApi) HandleTenantDeviceList(c *endpoint.Call) {
 	var req model.GetDeviceMenuReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -644,7 +644,7 @@ func (*DeviceApi) HandleTenantDeviceList(c *gin.Context) {
 // @DATE: 2024-04-07 17:04
 // @DESCRIPTIONS: 获得未绑定的设备列表（支持网关设备和子设备，可通过device_type参数过滤）
 // /api/v1/device/list [get]
-func (*DeviceApi) HandleDeviceList(c *gin.Context) {
+func (*DeviceApi) HandleDeviceList(c *endpoint.Call) {
 	var req model.GetUnboundGatewaySubDeviceReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -663,7 +663,7 @@ func (*DeviceApi) HandleDeviceList(c *gin.Context) {
 // @DATE: 2024-04-07 17:04
 // @DESCRIPTIONS: 添加子设备
 // /api/v1/device/son/add
-func (*DeviceApi) CreateSonDevice(c *gin.Context) {
+func (*DeviceApi) CreateSonDevice(c *endpoint.Call) {
 	var param model.CreateSonDeviceRes
 	if !BindAndValidate(c, &param) {
 		return
@@ -682,7 +682,7 @@ func (*DeviceApi) CreateSonDevice(c *gin.Context) {
 // @DATE: 2024-04-08 20:04
 // @DESCRIPTIONS: 连接-凭单
 // /api/v1/device/connect/form
-func (*DeviceApi) DeviceConnectForm(c *gin.Context) {
+func (*DeviceApi) DeviceConnectForm(c *endpoint.Call) {
 	var param model.DeviceConnectFormReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -700,7 +700,7 @@ func (*DeviceApi) DeviceConnectForm(c *gin.Context) {
 // @DATE: 2024-04-09 16:04
 // @DESCRIPTIONS: 连接
 // /api/v1/device/connect/info
-func (*DeviceApi) DeviceConnect(c *gin.Context) {
+func (*DeviceApi) DeviceConnect(c *endpoint.Call) {
 	var param model.DeviceConnectFormReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -724,7 +724,7 @@ func (*DeviceApi) DeviceConnect(c *gin.Context) {
 // @DATE: 2024-04-15 16:04
 // @DESCRIPTIONS: 更新
 // /api/v1/device/update/voucher [post]
-func (*DeviceApi) UpdateDeviceVoucher(c *gin.Context) {
+func (*DeviceApi) UpdateDeviceVoucher(c *endpoint.Call) {
 	var param model.UpdateDeviceVoucherReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -742,7 +742,7 @@ func (*DeviceApi) UpdateDeviceVoucher(c *gin.Context) {
 // @DATE: 2024-03-15 16:04
 // @DESCRIPTIONS: 更新
 // /api/v1/device/sub-list/{id}
-func (*DeviceApi) HandleSubList(c *gin.Context) {
+func (*DeviceApi) HandleSubList(c *endpoint.Call) {
 	var req model.PageReq
 	parant_id := c.Param("id")
 	if parant_id == "" {
@@ -767,7 +767,7 @@ func (*DeviceApi) HandleSubList(c *gin.Context) {
 }
 
 // /api/v1/device/metrics/{id}
-func (*DeviceApi) HandleMetrics(c *gin.Context) {
+func (*DeviceApi) HandleMetrics(c *endpoint.Call) {
 	id := c.Param("id")
 	list, err := service.GroupApp.Device.GetMetrics(c.Request.Context(), id, c.MustGet("claims").(*utils.UserClaims), communitySessionAuthorization(c))
 	if err != nil {
@@ -780,7 +780,7 @@ func (*DeviceApi) HandleMetrics(c *gin.Context) {
 // GetActionByDeviceID
 // 单设备动作选择下拉菜单
 // /api/v1/device/metrics/menu [get]
-func (*DeviceApi) HandleActionByDeviceID(c *gin.Context) {
+func (*DeviceApi) HandleActionByDeviceID(c *endpoint.Call) {
 	var param model.GetActionByDeviceIDReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -796,7 +796,7 @@ func (*DeviceApi) HandleActionByDeviceID(c *gin.Context) {
 // GetConditionByDeviceID
 // 单设备动作选择下拉菜单
 // /api/v1/device/metrics/condition/menu [get]
-func (*DeviceApi) HandleConditionByDeviceID(c *gin.Context) {
+func (*DeviceApi) HandleConditionByDeviceID(c *endpoint.Call) {
 	var param model.GetActionByDeviceIDReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -810,7 +810,7 @@ func (*DeviceApi) HandleConditionByDeviceID(c *gin.Context) {
 }
 
 // /api/v1/device/map/telemetry/{id}
-func (*DeviceApi) HandleMapTelemetry(c *gin.Context) {
+func (*DeviceApi) HandleMapTelemetry(c *endpoint.Call) {
 	id := c.Param("id")
 	if !authorizeHTTPDeviceReads(c, []string{id}) {
 		return
@@ -825,7 +825,7 @@ func (*DeviceApi) HandleMapTelemetry(c *gin.Context) {
 
 // 有模板且有图表配置的设备下拉列表
 // /api/v1/device/template/chart/select
-func (*DeviceApi) HandleDeviceTemplateChartSelect(c *gin.Context) {
+func (*DeviceApi) HandleDeviceTemplateChartSelect(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	list, err := service.GroupApp.Device.GetDeviceTemplateChartSelect(userClaims)
 	if err != nil {
@@ -837,7 +837,7 @@ func (*DeviceApi) HandleDeviceTemplateChartSelect(c *gin.Context) {
 
 // 更换设备配置UpdateDeviceConfig
 // /api/v1/device/update/config [put]
-func (*DeviceApi) UpdateDeviceConfig(c *gin.Context) {
+func (*DeviceApi) UpdateDeviceConfig(c *endpoint.Call) {
 	var param model.ChangeDeviceConfigReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -851,7 +851,7 @@ func (*DeviceApi) UpdateDeviceConfig(c *gin.Context) {
 }
 
 // /api/v1/device/online/status/{id} [get]
-func (*DeviceApi) HandleDeviceOnlineStatus(c *gin.Context) {
+func (*DeviceApi) HandleDeviceOnlineStatus(c *endpoint.Call) {
 	id := c.Param("id")
 	data, err := service.GroupApp.Device.GetDeviceOnlineStatus(id)
 	if err != nil {
@@ -861,7 +861,7 @@ func (*DeviceApi) HandleDeviceOnlineStatus(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceApi) GatewayRegister(c *gin.Context) {
+func (*DeviceApi) GatewayRegister(c *endpoint.Call) {
 	var req model.GatewayRegisterReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -875,7 +875,7 @@ func (*DeviceApi) GatewayRegister(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceApi) GatewaySubRegister(c *gin.Context) {
+func (*DeviceApi) GatewaySubRegister(c *endpoint.Call) {
 	var req model.DeviceRegisterReq
 	if !BindAndValidate(c, &req) {
 		logrus.Warningf("GatewaySubRegister:%#v", req)
@@ -893,7 +893,7 @@ func (*DeviceApi) GatewaySubRegister(c *gin.Context) {
 
 // 设备单指标图表数据查询
 // /api/v1/device/metrics/chart [get]
-func (*DeviceApi) HandleDeviceMetricsChart(c *gin.Context) {
+func (*DeviceApi) HandleDeviceMetricsChart(c *endpoint.Call) {
 	var param model.GetDeviceMetricsChartReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -914,7 +914,7 @@ func (*DeviceApi) HandleDeviceMetricsChart(c *gin.Context) {
 
 // 设备选择器
 // /api/v1/device/selector [get]
-func (*DeviceApi) HandleDeviceSelector(c *gin.Context) {
+func (*DeviceApi) HandleDeviceSelector(c *endpoint.Call) {
 	var req model.DeviceSelectorReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -931,7 +931,7 @@ func (*DeviceApi) HandleDeviceSelector(c *gin.Context) {
 
 // 获取租户下最近上报数据的三个设备的遥测数据
 // /api/v1/device/telemetry/latest [get]
-func (*DeviceApi) HandleTenantTelemetryData(c *gin.Context) {
+func (*DeviceApi) HandleTenantTelemetryData(c *endpoint.Call) {
 	value, exists := c.Get("claims")
 	userClaims, ok := value.(*utils.UserClaims)
 	if !exists || !ok || userClaims == nil {
@@ -949,7 +949,7 @@ func (*DeviceApi) HandleTenantTelemetryData(c *gin.Context) {
 
 // GetDeviceDiagnostics 获取设备诊断数据
 // @Router   /api/v1/devices/{device_id}/diagnostics [get]
-func (*DeviceApi) GetDeviceDiagnostics(c *gin.Context) {
+func (*DeviceApi) GetDeviceDiagnostics(c *endpoint.Call) {
 	deviceID := c.Param("device_id")
 	if deviceID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "device_id is required"))
@@ -986,7 +986,7 @@ func (*DeviceApi) GetDeviceDiagnostics(c *gin.Context) {
 
 // GetDeviceStatusHistory 获取设备状态历史记录
 // @Router   /api/v1/device/status/history [get]
-func (*DeviceApi) GetDeviceStatusHistory(c *gin.Context) {
+func (*DeviceApi) GetDeviceStatusHistory(c *endpoint.Call) {
 	var req model.GetDeviceStatusHistoryReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -1002,7 +1002,7 @@ func (*DeviceApi) GetDeviceStatusHistory(c *gin.Context) {
 
 // PublishBundleDraft 发布 Bundle 草稿到市场
 // @Router   /api/v1/device/market/bundles/publish-draft [post]
-func (*DeviceApi) PublishBundleDraft(c *gin.Context) {
+func (*DeviceApi) PublishBundleDraft(c *endpoint.Call) {
 	var req model.PublishDraftRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1015,7 +1015,7 @@ func (*DeviceApi) PublishBundleDraft(c *gin.Context) {
 	if err != nil {
 		// 如果有预检报告，返回预检报告而不是直接报错
 		if precheckReport != nil && !precheckReport.Passed {
-			c.Set("data", gin.H{
+			c.Set("data", map[string]any{
 				"precheckReport": precheckReport,
 			})
 			c.Set("code", errcode.CodeParamError)
@@ -1025,7 +1025,7 @@ func (*DeviceApi) PublishBundleDraft(c *gin.Context) {
 		return
 	}
 
-	c.Set("data", gin.H{
+	c.Set("data", map[string]any{
 		"bundleKey":      response.BundleKey,
 		"version":        response.Version,
 		"contentHash":    response.ContentHash,
@@ -1038,7 +1038,7 @@ func (*DeviceApi) PublishBundleDraft(c *gin.Context) {
 
 // AnalyzeDashboardBundle 分析一个看板引用的真实设备及字段
 // @Router /api/v1/device/market/dashboard-bundles/analyze [post]
-func (*DeviceApi) AnalyzeDashboardBundle(c *gin.Context) {
+func (*DeviceApi) AnalyzeDashboardBundle(c *endpoint.Call) {
 	var req model.AnalyzeDashboardBundleRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1069,7 +1069,7 @@ func (*DeviceApi) AnalyzeDashboardBundle(c *gin.Context) {
 
 // PublishDashboardBundle 发布一个看板商品并进入人工审核
 // @Router /api/v1/device/market/dashboard-bundles [post]
-func (*DeviceApi) PublishDashboardBundle(c *gin.Context) {
+func (*DeviceApi) PublishDashboardBundle(c *endpoint.Call) {
 	var req model.PublishDashboardBundleRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1100,7 +1100,7 @@ func (*DeviceApi) PublishDashboardBundle(c *gin.Context) {
 
 // InstallBundleFromMarket 从市场安装 Bundle
 // @Router   /api/v1/device/market/bundles/install [post]
-func (*DeviceApi) InstallBundleFromMarket(c *gin.Context) {
+func (*DeviceApi) InstallBundleFromMarket(c *endpoint.Call) {
 	var req model.InstallBundleRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1119,7 +1119,7 @@ func (*DeviceApi) InstallBundleFromMarket(c *gin.Context) {
 // DownloadDashboardTemplateFromMarket downloads reusable templates and their
 // device-template dependencies without creating runtime dashboards.
 // @Router /api/v1/device/market/bundles/download [post]
-func (*DeviceApi) DownloadDashboardTemplateFromMarket(c *gin.Context) {
+func (*DeviceApi) DownloadDashboardTemplateFromMarket(c *endpoint.Call) {
 	var req model.DownloadDashboardTemplateRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1135,7 +1135,7 @@ func (*DeviceApi) DownloadDashboardTemplateFromMarket(c *gin.Context) {
 
 // ListLocalDashboardTemplates lists tenant-owned reusable dashboard templates.
 // @Router /api/v1/device/dashboard-templates [get]
-func (*DeviceApi) ListLocalDashboardTemplates(c *gin.Context) {
+func (*DeviceApi) ListLocalDashboardTemplates(c *endpoint.Call) {
 	var req model.ListLocalDashboardTemplatesRequest
 	if !BindAndValidate(c, &req) {
 		return
@@ -1152,7 +1152,7 @@ func (*DeviceApi) ListLocalDashboardTemplates(c *gin.Context) {
 // ListDashboardTemplateCompatibleDevices resolves compatible real devices from
 // the locally installed device template IDs.
 // @Router /api/v1/device/dashboard-templates/:id/compatible-devices [get]
-func (*DeviceApi) ListDashboardTemplateCompatibleDevices(c *gin.Context) {
+func (*DeviceApi) ListDashboardTemplateCompatibleDevices(c *endpoint.Call) {
 	templateID := c.Param("id")
 	if templateID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "dashboard template ID is required"))
@@ -1174,7 +1174,7 @@ func (*DeviceApi) ListDashboardTemplateCompatibleDevices(c *gin.Context) {
 // CreateDashboardFromLocalTemplate binds compatible real devices and creates a
 // concrete ThingsVis dashboard.
 // @Router /api/v1/device/dashboard-templates/:id/instances [post]
-func (*DeviceApi) CreateDashboardFromLocalTemplate(c *gin.Context) {
+func (*DeviceApi) CreateDashboardFromLocalTemplate(c *endpoint.Call) {
 	templateID := c.Param("id")
 	if templateID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "dashboard template ID is required"))
@@ -1209,7 +1209,7 @@ func (*DeviceApi) CreateDashboardFromLocalTemplate(c *gin.Context) {
 // @Router   /api/v1/device/market/bundles/install/:id [get]
 // ListMarketBundles lists published dashboard templates from Horizon.
 // @Router /api/v1/device/market/bundles [get]
-func (*DeviceApi) ListMarketBundles(c *gin.Context) {
+func (*DeviceApi) ListMarketBundles(c *endpoint.Call) {
 	var req model.MarketBundleListQuery
 	if !BindAndValidate(c, &req) {
 		return
@@ -1224,7 +1224,7 @@ func (*DeviceApi) ListMarketBundles(c *gin.Context) {
 
 // GetMarketBundleDetail returns a safe dashboard-template catalog projection.
 // @Router /api/v1/device/market/bundles/:bundleKey [get]
-func (*DeviceApi) GetMarketBundleDetail(c *gin.Context) {
+func (*DeviceApi) GetMarketBundleDetail(c *endpoint.Call) {
 	bundleKey := c.Param("bundleKey")
 	if bundleKey == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "bundle key is required"))
@@ -1240,7 +1240,7 @@ func (*DeviceApi) GetMarketBundleDetail(c *gin.Context) {
 
 // GetMarketBundlePrecheck returns device roles and compatibility requirements.
 // @Router /api/v1/device/market/bundles/:bundleKey/precheck [get]
-func (*DeviceApi) GetMarketBundlePrecheck(c *gin.Context) {
+func (*DeviceApi) GetMarketBundlePrecheck(c *endpoint.Call) {
 	bundleKey := c.Param("bundleKey")
 	if bundleKey == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "bundle key is required"))
@@ -1254,7 +1254,7 @@ func (*DeviceApi) GetMarketBundlePrecheck(c *gin.Context) {
 	c.Set("data", result)
 }
 
-func (*DeviceApi) GetBundleInstallStatus(c *gin.Context) {
+func (*DeviceApi) GetBundleInstallStatus(c *endpoint.Call) {
 	installID := c.Param("id")
 	if installID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "installation ID is required"))
@@ -1273,7 +1273,7 @@ func (*DeviceApi) GetBundleInstallStatus(c *gin.Context) {
 
 // UpdateBundleBinding 更新 Bundle 设备绑定
 // @Router   /api/v1/device/market/bundles/install/:id/bindings [put]
-func (*DeviceApi) UpdateBundleBinding(c *gin.Context) {
+func (*DeviceApi) UpdateBundleBinding(c *endpoint.Call) {
 	installID := c.Param("id")
 	if installID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "installation ID is required"))
@@ -1293,12 +1293,12 @@ func (*DeviceApi) UpdateBundleBinding(c *gin.Context) {
 		return
 	}
 
-	c.Set("data", gin.H{"message": "binding updated"})
+	c.Set("data", map[string]any{"message": "binding updated"})
 }
 
 // RetryBundleInstall 重试失败的 Bundle 安装
 // @Router   /api/v1/device/market/bundles/install/:id/retry [post]
-func (*DeviceApi) RetryBundleInstall(c *gin.Context) {
+func (*DeviceApi) RetryBundleInstall(c *endpoint.Call) {
 	installID := c.Param("id")
 	if installID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "installation ID is required"))
@@ -1323,7 +1323,7 @@ func (*DeviceApi) RetryBundleInstall(c *gin.Context) {
 
 // CompensateBundleInstall 补偿（清理）失败的 Bundle 安装
 // @Router   /api/v1/device/market/bundles/install/:id/compensate [post]
-func (*DeviceApi) CompensateBundleInstall(c *gin.Context) {
+func (*DeviceApi) CompensateBundleInstall(c *endpoint.Call) {
 	installID := c.Param("id")
 	if installID == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, "installation ID is required"))
@@ -1338,12 +1338,12 @@ func (*DeviceApi) CompensateBundleInstall(c *gin.Context) {
 		return
 	}
 
-	c.Set("data", gin.H{"message": "compensation completed"})
+	c.Set("data", map[string]any{"message": "compensation completed"})
 }
 
 // ListBundleInstallations 列出租户的 Bundle 安装记录
 // @Router   /api/v1/device/market/bundles/installations [get]
-func (*DeviceApi) ListBundleInstallations(c *gin.Context) {
+func (*DeviceApi) ListBundleInstallations(c *endpoint.Call) {
 	var req model.ListInstallationsRequest
 	if !BindAndValidate(c, &req) {
 		return

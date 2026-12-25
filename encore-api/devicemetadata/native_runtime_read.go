@@ -179,6 +179,22 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 	} else if connectivity == "unknown" {
 		state.Reason = stringPointer("Current broker state evidence is stale or indeterminate")
 	}
+	if !unregistered && binding.Data.TemplateID != nil {
+		var applied bool
+		err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM device_runtime_outbox
+			WHERE tenant_id=$1 AND device_id=$2 AND kind='device_activation'
+			AND generation=$3 AND state='applied')`, identity.tenantID, deviceID, binding.Data.ConfigurationGeneration).Scan(&applied)
+		if err != nil {
+			return nil, runtimeUpstreamError(err)
+		}
+		if applied {
+			state.AppliedConfigurationGeneration = &binding.Data.ConfigurationGeneration
+			state.AppliedTemplateID = binding.Data.TemplateID
+			if connectivity != "unknown" {
+				state.Reason = nil
+			}
+		}
+	}
 	return &NativeRuntimeStateResponse{Data: state, Meta: RequestMeta{RequestID: requestID}}, nil
 }
 

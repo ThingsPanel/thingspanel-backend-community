@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -62,8 +62,8 @@ func TestManaged(t *testing.T) {
 	go srv.Serve(listener)
 	defer srv.Close()
 	claims := utils.UserClaims{ID: "tester", TenantID: "a", Authority: "TENANT_ADMIN"}
-	r := gin.New()
-	r.Use(func(c *gin.Context) { c.Set("claims", &claims) })
+	r := endpoint.NewCatalog()
+	r.Use(func(c *endpoint.Call) { c.Set("claims", &claims) })
 	r.POST("/session", Entry)
 	r.POST("/install", Entry)
 	r.POST("/upgrade", Entry)

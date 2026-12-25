@@ -19,12 +19,12 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 // Real PostgreSQL (TEST_PG_SCHEMA_DSN: a database built by sql/1.sql..33.sql, see scripts/dev-databases.sh).
@@ -32,7 +32,7 @@ import (
 type pluginIDEnv struct {
 	t       *testing.T
 	db      *gorm.DB
-	engine  *gin.Engine
+	engine  *endpoint.Catalog
 	tenantA string
 	tenantB string
 	service string
@@ -83,7 +83,6 @@ func newPluginIDEnv(t *testing.T) *pluginIDEnv {
 	global.REDIS = redis.NewClient(&redis.Options{Addr: redisAddr})
 	global.REDIS.FlushDB(context.Background())
 	query.SetDefault(db)
-	gin.SetMode(gin.TestMode)
 
 	suffix := uuid.NewString()[:8]
 	e := &pluginIDEnv{t: t, db: db, tenantA: "tnA" + suffix, tenantB: "tnB" + suffix, service: "svc_" + suffix,
@@ -120,10 +119,10 @@ func newPluginIDEnv(t *testing.T) *pluginIDEnv {
 		DeviceNumber: "noother" + suffix, DeviceConfigID: &otherCfg, CreatedAt: &now})
 	e.voucher["other"] = "vother" + suffix
 
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	// The user-authenticated identity routes read administrator claims; the test supplies them from headers (the real
 	// router uses JWT middleware).
-	asAdmin := func(c *gin.Context) {
+	asAdmin := func(c *endpoint.Call) {
 		if c.GetHeader("X-Test-Platform-Admin") == "true" {
 			c.Set("claims", &utils.UserClaims{Authority: "SYS_ADMIN"})
 		} else if tenant := c.GetHeader("X-Test-Admin-Tenant"); tenant != "" {
@@ -132,12 +131,12 @@ func newPluginIDEnv(t *testing.T) *pluginIDEnv {
 			c.Set("claims", &utils.UserClaims{TenantID: tenant, Authority: "TENANT_USER"})
 		}
 	}
-	respond := func(c *gin.Context) {
+	respond := func(c *endpoint.Call) {
 		if c.IsAborted() {
 			return
 		}
 		data, _ := c.Get("data")
-		c.JSON(http.StatusOK, gin.H{"code": 200, "data": data})
+		c.JSON(http.StatusOK, map[string]any{"code": 200, "data": data})
 	}
 	guard := middleware.RequireManagedPluginRuntime()
 	pp, sp, sa := &ProtocolPluginApi{}, &ServicePluginApi{}, &ServiceAccessApi{}

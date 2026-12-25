@@ -6,13 +6,13 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type SysFunctionApi struct{}
 
 // /api/v1/sys_function GET
-func (*SysFunctionApi) HandleSysFcuntion(c *gin.Context) {
+func (*SysFunctionApi) HandleSysFcuntion(c *endpoint.Call) {
 	lang := c.GetHeader("Accept-Language")
 	date, err := service.GroupApp.SysFunction.GetSysFuncion(lang, c.Query("display") == "authentication")
 	if err != nil {
@@ -23,7 +23,7 @@ func (*SysFunctionApi) HandleSysFcuntion(c *gin.Context) {
 }
 
 // /api/v1/sys_function/{function_id} PUT
-func (*SysFunctionApi) UpdateSysFcuntion(c *gin.Context) {
+func (*SysFunctionApi) UpdateSysFcuntion(c *endpoint.Call) {
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	if userClaims.Authority != dal.SYS_ADMIN {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{

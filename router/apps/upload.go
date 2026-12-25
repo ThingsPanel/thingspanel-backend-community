@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type UpLoad struct{}
 
-func (*UpLoad) Init(Router *gin.RouterGroup) {
+func (*UpLoad) Init(Router *endpoint.Scope) {
 	uploadapi := Router.Group("file")
 	{
 		// 文件上传

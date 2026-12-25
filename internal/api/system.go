@@ -9,13 +9,13 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type SystemApi struct{}
 
 // /api/v1/systime
-func (*SystemApi) HandleSystime(c *gin.Context) {
+func (*SystemApi) HandleSystime(c *endpoint.Call) {
 	c.Set("data", map[string]interface{}{"systime": utils.GetSecondTimestamp()})
 }
 
@@ -54,22 +54,22 @@ func HealthProbes() []health.Probe {
 }
 
 // 健康检查 /health
-func (*SystemApi) HealthCheck(c *gin.Context) {
+func (*SystemApi) HealthCheck(c *endpoint.Call) {
 	c.Set("data", nil)
 }
 
 // 获取系统版本 /api/v1/sys_version
-func (*SystemApi) HandleSysVersion(c *gin.Context) {
+func (*SystemApi) HandleSysVersion(c *endpoint.Call) {
 	c.Set("data", map[string]interface{}{"version": global.SYSTEM_VERSION})
 }
 
 // SystemHealthStatus only exposes the last sanitized sample to a direct platform administrator.
-func SystemHealthStatus(c *gin.Context) {
+func SystemHealthStatus(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	v, _ := c.Get("claims")
 	claims, _ := v.(*utils.UserClaims)
 	if claims == nil || claims.Authority != "SYS_ADMIN" || claims.Delegated {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": 403, "message": "Forbidden"})
+		c.AbortWithStatusJSON(http.StatusForbidden, map[string]any{"code": 403, "message": "Forbidden"})
 		return
 	}
 	c.Set("data", health.Current(time.Now()))

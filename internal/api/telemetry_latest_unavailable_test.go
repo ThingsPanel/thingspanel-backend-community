@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
@@ -18,6 +17,7 @@ import (
 	"project/internal/model"
 	"project/internal/query"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/errcode"
 	"project/pkg/global"
 	"project/pkg/utils"
@@ -26,9 +26,7 @@ import (
 )
 
 func TestTenantLatestTelemetryProfileAndScope(t *testing.T) {
-	previousMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { gin.SetMode(previousMode) })
+
 	recorder := &wsAuthSQLRecorder{Interface: logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Info})}
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: recorder})
 	if err != nil {
@@ -71,9 +69,9 @@ func TestTenantLatestTelemetryProfileAndScope(t *testing.T) {
 					} else if dbType != "" && dbType != "NONE" {
 						expectedCode, wantSQL = errcode.CodeServiceUnavailable, 0
 					}
-					r := gin.New()
+					r := endpoint.NewCatalog()
 					r.Use(handler.Middleware())
-					r.Use(func(c *gin.Context) {
+					r.Use(func(c *endpoint.Call) {
 						c.Set("claims", &utils.UserClaims{ID: "fixture-user", TenantID: tenant, Authority: "TENANT_ADMIN"})
 						c.Next()
 					})

@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Logo struct {
 }
 
-func (*Logo) Init(Router *gin.RouterGroup) {
+func (*Logo) Init(Router *endpoint.Scope) {
 	url := Router.Group("logo")
 	{
 		// 改

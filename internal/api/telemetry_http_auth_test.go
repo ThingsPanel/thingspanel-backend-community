@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
@@ -26,6 +25,7 @@ import (
 	"project/internal/middleware/response"
 	"project/internal/model"
 	"project/internal/query"
+	web "project/pkg/endpoint"
 	"project/pkg/errcode"
 	"project/pkg/global"
 	"project/pkg/utils"
@@ -128,9 +128,7 @@ func TestTelemetryHTTPDeviceAuthorizationPostgres(t *testing.T) {
 }
 
 func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
-	oldMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { gin.SetMode(oldMode) })
+
 	redisClient := startWSAuthTestRedis(t)
 	t.Setenv("TP_AUTH_OWNER", "")
 	recorder := &wsAuthSQLRecorder{Interface: logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Info})}
@@ -203,7 +201,7 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	telemetry, device := &TelemetryDataApi{}, &DeviceApi{}
 	type endpoint struct {
 		name, path, query string
-		handler           gin.HandlerFunc
+		handler           web.Handler
 	}
 	endpoints := []endpoint{
 		{"current", "/current/:id", "", telemetry.HandleCurrentData},
@@ -220,9 +218,9 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	claims := &utils.UserClaims{ID: "user-a", TenantID: "tenant-a", Authority: "TENANT_ADMIN"}
 	call := func(ep endpoint, id string, who *utils.UserClaims, key bool) (int, []string) {
 		t.Helper()
-		r := gin.New()
+		r := web.NewCatalog()
 		r.Use(handler.Middleware())
-		r.Use(func(c *gin.Context) {
+		r.Use(func(c *web.Call) {
 			if key || (who != nil && who.Authority == "SYS_ADMIN") {
 				middleware.JWTAuth()(c)
 				return
@@ -403,9 +401,9 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	}
 	batch := endpoint{"batch", "/batch", "", telemetry.ServeStatisticDataByDeviceId}
 	for _, ids := range []string{"device_ids=own&device_ids=foreign&keys=a&keys=b", "device_ids=own&device_ids=missing&keys=a&keys=b"} {
-		r := gin.New()
+		r := web.NewCatalog()
 		r.Use(handler.Middleware())
-		r.Use(func(c *gin.Context) { c.Set("claims", claims); c.Next() })
+		r.Use(func(c *web.Call) { c.Set("claims", claims); c.Next() })
 		r.GET(batch.path, batch.handler)
 		out := httptest.NewRecorder()
 		recorder.reset()
@@ -435,9 +433,9 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 		}
 	}
 	// Duplicate device IDs are retained because each position carries a distinct key.
-	r := gin.New()
+	r := web.NewCatalog()
 	r.Use(handler.Middleware())
-	r.Use(func(c *gin.Context) { c.Set("claims", claims); c.Next() })
+	r.Use(func(c *web.Call) { c.Set("claims", claims); c.Next() })
 	r.GET(batch.path, batch.handler)
 	out := httptest.NewRecorder()
 	recorder.reset()

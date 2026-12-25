@@ -6,14 +6,14 @@ import (
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type UiElementsApi struct{}
 
 // CreateUiElements 创建ui元素控制
 // @Router   /api/v1/ui_elements [post]
-func (*UiElementsApi) CreateUiElements(c *gin.Context) {
+func (*UiElementsApi) CreateUiElements(c *endpoint.Call) {
 	var req model.CreateUiElementsReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -29,7 +29,7 @@ func (*UiElementsApi) CreateUiElements(c *gin.Context) {
 
 // UpdateUiElements 更新ui元素控制
 // @Router   /api/v1/ui_elements [put]
-func (*UiElementsApi) UpdateUiElements(c *gin.Context) {
+func (*UiElementsApi) UpdateUiElements(c *endpoint.Call) {
 	var req model.UpdateUiElementsReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -53,7 +53,7 @@ func (*UiElementsApi) UpdateUiElements(c *gin.Context) {
 
 // DeleteUiElements 删除ui元素控制
 // @Router   /api/v1/ui_elements/{id} [delete]
-func (*UiElementsApi) DeleteUiElements(c *gin.Context) {
+func (*UiElementsApi) DeleteUiElements(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.UiElements.DeleteUiElements(id)
 	if err != nil {
@@ -65,7 +65,7 @@ func (*UiElementsApi) DeleteUiElements(c *gin.Context) {
 
 // ServeUiElementsListByPage ui元素控制分页查询
 // @Router   /api/v1/ui_elements [get]
-func (*UiElementsApi) ServeUiElementsListByPage(c *gin.Context) {
+func (*UiElementsApi) ServeUiElementsListByPage(c *endpoint.Call) {
 	var req model.ServeUiElementsListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -81,7 +81,7 @@ func (*UiElementsApi) ServeUiElementsListByPage(c *gin.Context) {
 
 // ServeUiElementsListByPage 根据用户权限查询ui元素
 // @Router   /api/v1/ui_elements/menu [get]
-func (*UiElementsApi) ServeUiElementsListByAuthority(c *gin.Context) {
+func (*UiElementsApi) ServeUiElementsListByAuthority(c *endpoint.Call) {
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 
 	uiElementsList, err := service.GroupApp.UiElements.ServeUiElementsListByAuthority(userClaims)
@@ -94,7 +94,7 @@ func (*UiElementsApi) ServeUiElementsListByAuthority(c *gin.Context) {
 
 // 菜单权限配置表单
 // /api/v1/ui_elements/select/form GET
-func (*UiElementsApi) ServeUiElementsListByTenant(c *gin.Context) {
+func (*UiElementsApi) ServeUiElementsListByTenant(c *endpoint.Call) {
 	uiElementsList, err := service.GroupApp.UiElements.GetTenantUiElementsList()
 	if err != nil {
 		c.Error(err)

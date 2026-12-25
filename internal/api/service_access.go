@@ -8,8 +8,8 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 type ServiceAccessApi struct{}
@@ -25,7 +25,7 @@ func pluginIdentityCanAccessTenant(identity *middleware.PluginRuntimeIdentity, t
 }
 
 // /api/v1/service/access [post]
-func (*ServiceAccessApi) Create(c *gin.Context) {
+func (*ServiceAccessApi) Create(c *endpoint.Call) {
 	var req model.CreateAccessReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -48,7 +48,7 @@ func (*ServiceAccessApi) Create(c *gin.Context) {
 }
 
 // /api/v1/service/access/operations/:key [get]
-func (*ServiceAccessApi) HandleCreateOperation(c *gin.Context) {
+func (*ServiceAccessApi) HandleCreateOperation(c *endpoint.Call) {
 	claimsValue, _ := c.Get("claims")
 	claims, _ := claimsValue.(*utils.UserClaims)
 	observation, err := service.GroupApp.ServiceAccess.GetCreateOperation(c.Request.Context(), c.Param("key"), claims)
@@ -60,7 +60,7 @@ func (*ServiceAccessApi) HandleCreateOperation(c *gin.Context) {
 }
 
 // /api/v1/service/access/list
-func (*ServiceAccessApi) HandleList(c *gin.Context) {
+func (*ServiceAccessApi) HandleList(c *endpoint.Call) {
 	var req model.GetServiceAccessByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -76,7 +76,7 @@ func (*ServiceAccessApi) HandleList(c *gin.Context) {
 }
 
 // /api/v1/service/access [put]
-func (*ServiceAccessApi) Update(c *gin.Context) {
+func (*ServiceAccessApi) Update(c *endpoint.Call) {
 	var req model.UpdateAccessReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -92,7 +92,7 @@ func (*ServiceAccessApi) Update(c *gin.Context) {
 }
 
 // /api/v1/service/access/:id [delete]
-func (*ServiceAccessApi) Delete(c *gin.Context) {
+func (*ServiceAccessApi) Delete(c *endpoint.Call) {
 	id := c.Param("id")
 	claimsValue, _ := c.Get("claims")
 	claims, _ := claimsValue.(*utils.UserClaims)
@@ -106,7 +106,7 @@ func (*ServiceAccessApi) Delete(c *gin.Context) {
 
 // /api/v1/service/access/voucher/form [get]
 // 服务接入点凭证表单查询
-func (*ServiceAccessApi) HandleVoucherForm(c *gin.Context) {
+func (*ServiceAccessApi) HandleVoucherForm(c *endpoint.Call) {
 	var req model.GetServiceAccessVoucherFormReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -121,7 +121,7 @@ func (*ServiceAccessApi) HandleVoucherForm(c *gin.Context) {
 
 // /api/v1/service/access/device/list
 // 三方服务设备列表查询
-func (*ServiceAccessApi) HandleDeviceList(c *gin.Context) {
+func (*ServiceAccessApi) HandleDeviceList(c *endpoint.Call) {
 	var req model.ServiceAccessDeviceListReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -137,7 +137,7 @@ func (*ServiceAccessApi) HandleDeviceList(c *gin.Context) {
 
 // /api/v1/plugin/service/access/list
 // 服务接入点插件列表查询
-func (*ServiceAccessApi) HandlePluginServiceAccessList(c *gin.Context) {
+func (*ServiceAccessApi) HandlePluginServiceAccessList(c *endpoint.Call) {
 	logrus.Info("get plugin list")
 	var req model.GetPluginServiceAccessListReq
 	if !BindAndValidate(c, &req) {
@@ -170,7 +170,7 @@ func (*ServiceAccessApi) HandlePluginServiceAccessList(c *gin.Context) {
 }
 
 // /api/v1/pugin/service/access
-func (*ServiceAccessApi) HandlePluginServiceAccess(c *gin.Context) {
+func (*ServiceAccessApi) HandlePluginServiceAccess(c *endpoint.Call) {
 	var req model.GetPluginServiceAccessReq
 	if !BindAndValidate(c, &req) {
 		return

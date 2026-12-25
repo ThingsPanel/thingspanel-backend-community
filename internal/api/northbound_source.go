@@ -11,7 +11,7 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // NorthboundSourceApi exposes the Community-side view of the northbound
@@ -33,7 +33,7 @@ func northboundRoleAllowed(authority string) bool {
 
 // HandleSourceStatus 返回北向源端（社区运行侧）的登记与交接状态
 // @Router   /api/v1/northbound-source/status [get]
-func (*NorthboundSourceApi) HandleSourceStatus(c *gin.Context) {
+func (*NorthboundSourceApi) HandleSourceStatus(c *endpoint.Call) {
 	claims, ok := c.Get("claims")
 	if !ok {
 		c.Error(errcode.New(errcode.CodeUnauthorized))
@@ -45,7 +45,7 @@ func (*NorthboundSourceApi) HandleSourceStatus(c *gin.Context) {
 		return
 	}
 	if !northboundRoleAllowed(userClaims.Authority) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "当前角色不能查看数据转发"})
+		c.JSON(http.StatusForbidden, map[string]any{"error": "当前角色不能查看数据转发"})
 		return
 	}
 	c.Set("data", northbound.LoadSourceStatus(c.Request.Context(), global.DB, userClaims.TenantID))
@@ -57,17 +57,17 @@ func (*NorthboundSourceApi) HandleSourceStatus(c *gin.Context) {
 // 认证与授权引擎做唯一判定。代理只做两件事：解决浏览器同源问题，以及把社区习惯的
 // x-token 头翻译成北向服务认证处理器读取的 Authorization 头。
 // @Router   /api/v1/northbound/{path} [any]
-func (*NorthboundSourceApi) HandleProxy(c *gin.Context) {
+func (*NorthboundSourceApi) HandleProxy(c *endpoint.Call) {
 	cfg := northbound.Current()
 	if cfg.EncoreBaseURL == "" {
-		c.JSON(http.StatusServiceUnavailable, gin.H{
+		c.JSON(http.StatusServiceUnavailable, map[string]any{
 			"error": "数据转发服务未配置：northbound.encore_base_url 为空",
 		})
 		return
 	}
 	target, err := url.Parse(strings.TrimRight(cfg.EncoreBaseURL, "/"))
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "数据转发服务地址无效"})
+		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "数据转发服务地址无效"})
 		return
 	}
 
@@ -80,7 +80,7 @@ func (*NorthboundSourceApi) HandleProxy(c *gin.Context) {
 		callerToken = strings.TrimSpace(c.GetHeader("Authorization"))
 	}
 	if callerToken == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "缺少访问令牌"})
+		c.JSON(http.StatusUnauthorized, map[string]any{"error": "缺少访问令牌"})
 		return
 	}
 	if !strings.HasPrefix(strings.ToLower(callerToken), "bearer ") {

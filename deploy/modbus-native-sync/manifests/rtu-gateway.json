@@ -1,0 +1,35 @@
+{
+  "formatVersion": 1,
+  "providerId": "2c257765-0a99-41f2-9c1d-749bb10bff9f",
+  "name": "Modbus RTU（网关）",
+  "version": "${PROVIDER_VERSION}",
+  "artifactDigest": "${ARTIFACT_DIGEST}",
+  "protocols": [
+    "MODBUS_RTU"
+  ],
+  "deviceKinds": [
+    "gateway"
+  ],
+  "configurationSchema": {
+    "type": "object",
+    "x-access-mode": "protocol_connector",
+    "x-connection-direction": "device_to_platform",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "deviceParameterSchema": {
+    "type": "object",
+    "properties": {
+      "reg_pkg": {
+        "type": "string",
+        "title": "注册包",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "reg_pkg"
+    ]
+  }
+}

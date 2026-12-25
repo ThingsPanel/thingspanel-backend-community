@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Dict struct {
 }
 
-func (*Dict) InitDict(Router *gin.RouterGroup) {
+func (*Dict) InitDict(Router *endpoint.Scope) {
 	dictapi := Router.Group("dict")
 	{
 		// 新增字典列

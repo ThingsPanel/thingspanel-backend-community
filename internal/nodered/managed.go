@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -28,7 +28,7 @@ func issue(key []byte, instance, subject string) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(gin.H{"aud": instance, "sub": subject, "exp": time.Now().Unix() + 45, "jti": hex.EncodeToString(nonce)})
+	b, err := json.Marshal(map[string]any{"aud": instance, "sub": subject, "exp": time.Now().Unix() + 45, "jti": hex.EncodeToString(nonce)})
 	if err != nil {
 		return "", err
 	}
@@ -43,9 +43,9 @@ func instanceID(tenant string) string {
 	return fmt.Sprintf("tp-nr-%x", sha256.Sum256([]byte(tenant)))[:22]
 }
 
-func managed(c *gin.Context, user *utils.UserClaims, editor string) {
-	fail := func(status int) { c.JSON(status, gin.H{"code": status, "message": http.StatusText(status)}) }
-	ok := func(data any) { c.JSON(200, gin.H{"code": 200, "message": "success", "data": data}) }
+func managed(c *endpoint.Call, user *utils.UserClaims, editor string) {
+	fail := func(status int) { c.JSON(status, map[string]any{"code": status, "message": http.StatusText(status)}) }
+	ok := func(data any) { c.JSON(200, map[string]any{"code": 200, "message": "success", "data": data}) }
 
 	u, err := url.Parse(editor)
 	if err != nil || !validEditor(editor) || u.Path != "" && u.Path != "/" {
@@ -84,7 +84,7 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 				fail(503)
 				return
 			}
-			ok(gin.H{"editorUrl": strings.TrimRight(editor, "/") + "/tp-login/#ticket=" + ticket})
+			ok(map[string]any{"editorUrl": strings.TrimRight(editor, "/") + "/tp-login/#ticket=" + ticket})
 			return
 		}
 		switch {
@@ -102,7 +102,7 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 			var req struct {
 				KeepData bool `json:"keepData"`
 			}
-			if c.ShouldBindJSON(&req) != nil || !req.KeepData {
+			if c.DecodeJSON(&req) != nil || !req.KeepData {
 				fail(400)
 				return
 			}
@@ -117,7 +117,7 @@ func managed(c *gin.Context, user *utils.UserClaims, editor string) {
 		var body struct {
 			Enabled *bool `json:"enabled"`
 		}
-		if c.ShouldBindJSON(&body) != nil || body.Enabled == nil {
+		if c.DecodeJSON(&body) != nil || body.Enabled == nil {
 			fail(400)
 			return
 		}

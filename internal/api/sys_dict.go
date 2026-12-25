@@ -8,8 +8,8 @@ import (
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 type DictApi struct{}
@@ -17,20 +17,20 @@ type DictApi struct{}
 // Keep the established implementation available until common acceptance permits
 // final cleanup. Selecting the native owner closes every old entry before it can
 // parse input, consult claims or reach legacy SQL; failures never fall back.
-func dictionaryLegacyAvailable(c *gin.Context) bool {
+func dictionaryLegacyAvailable(c *endpoint.Call) bool {
 	switch os.Getenv("TP_PLATFORMCONFIG_OWNER") {
 	case "", "disabled":
 		return true
 	default:
 		c.Header("Cache-Control", "no-store")
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": errcode.CodeServiceUnavailable, "message": "服务暂时不可用"})
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, map[string]any{"code": errcode.CodeServiceUnavailable, "message": "服务暂时不可用"})
 		return false
 	}
 }
 
 // CreateDictColumn 创建字典列
 // @Router   /api/v1/dict/column [post]
-func (*DictApi) CreateDictColumn(c *gin.Context) {
+func (*DictApi) CreateDictColumn(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -52,7 +52,7 @@ func (*DictApi) CreateDictColumn(c *gin.Context) {
 
 // CreateDictColumn 创建字典多语言
 // @Router   /api/v1/dict/language [post]
-func (*DictApi) CreateDictLanguage(c *gin.Context) {
+func (*DictApi) CreateDictLanguage(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -73,7 +73,7 @@ func (*DictApi) CreateDictLanguage(c *gin.Context) {
 
 // DeleteDictColumn 删除字典列
 // @Router   /api/v1/dict/column/{id} [delete]
-func (*DictApi) DeleteDictColumn(c *gin.Context) {
+func (*DictApi) DeleteDictColumn(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -89,7 +89,7 @@ func (*DictApi) DeleteDictColumn(c *gin.Context) {
 
 // DeleteDictLanguage 删除字典多语言Handle
 // @Router   /api/v1/dict/language/{id} [delete]
-func (*DictApi) DeleteDictLanguage(c *gin.Context) {
+func (*DictApi) DeleteDictLanguage(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -105,7 +105,7 @@ func (*DictApi) DeleteDictLanguage(c *gin.Context) {
 
 // CreateDictColumn 枚举查询接口
 // @Router   /api/v1/dict/enum [get]
-func (*DictApi) HandleDict(c *gin.Context) {
+func (*DictApi) HandleDict(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -125,7 +125,7 @@ func (*DictApi) HandleDict(c *gin.Context) {
 
 // 协议服务下拉菜单查询接口
 // /api/v1/dict/protocol/service [get]
-func (*DictApi) HandleProtocolAndService(c *gin.Context) {
+func (*DictApi) HandleProtocolAndService(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -143,7 +143,7 @@ func (*DictApi) HandleProtocolAndService(c *gin.Context) {
 
 // GetDictLanguage 字典多语言查询
 // @Router   /api/v1/dict/language/{id} [get]
-func (*DictApi) HandleDictLanguage(c *gin.Context) {
+func (*DictApi) HandleDictLanguage(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}
@@ -159,7 +159,7 @@ func (*DictApi) HandleDictLanguage(c *gin.Context) {
 
 // GetDictLisyByPage 字典列表分页查询
 // @Router   /api/v1/dict [get]
-func (*DictApi) HandleDictLisyByPage(c *gin.Context) {
+func (*DictApi) HandleDictLisyByPage(c *endpoint.Call) {
 	if !dictionaryLegacyAvailable(c) {
 		return
 	}

@@ -5,13 +5,13 @@ import (
 
 	"project/pkg/errcode"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // The platform credential and the ThingsVis public-session credential are
 // independent. Missing ThingsVis authorization must not select the client's
 // internal shared-token fallback.
-func dashboardExportAuthorization(c *gin.Context) (string, error) {
+func dashboardExportAuthorization(c *endpoint.Call) (string, error) {
 	authorization := strings.TrimSpace(c.GetHeader("X-ThingsVis-Authorization"))
 	if authorization == "" {
 		// Preserve the existing explicit two-header client contract: the

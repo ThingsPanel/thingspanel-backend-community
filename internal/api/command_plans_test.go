@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/brokercommands"
 	"project/internal/brokersemantic"
+	"project/pkg/endpoint"
 )
 
 func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	for _, tc := range []struct {
 		name string
 		body string
@@ -23,8 +23,8 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 		{name: "trailing-value", body: `{"device_id":"d","identify":"power"} {}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := gin.New()
-			r.POST("/", func(c *gin.Context) {
+			r := endpoint.NewCatalog()
+			r.POST("/", func(c *endpoint.Call) {
 				var req struct {
 					DeviceID string  `json:"device_id"`
 					Identify string  `json:"identify"`
@@ -45,8 +45,8 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 		})
 	}
 	t.Run("too-large", func(t *testing.T) {
-		r := gin.New()
-		r.POST("/", func(c *gin.Context) {
+		r := endpoint.NewCatalog()
+		r.POST("/", func(c *endpoint.Call) {
 			var req map[string]any
 			decodeCommandPlanBody(c, &req)
 		})
@@ -59,8 +59,8 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 }
 
 func TestCommandPlanHumanSessionAndSafeErrorCategories(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
+
+	r := endpoint.NewCatalog()
 	r.POST("/plans/preview", (CommandPlanApi{}).Preview)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("POST", "/plans/preview", strings.NewReader(`{}`)))

@@ -17,11 +17,11 @@ import (
 	"project/internal/query"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 // Needs a real PostgreSQL: P2_TEST_PG_DSN must point at a throwaway database
@@ -81,17 +81,17 @@ func TestVoucherNeverLeaksIntoLogsURLsOrOperationLogs(t *testing.T) {
 	prevLevel := logrus.GetLevel()
 	logrus.SetOutput(&logs)
 	logrus.SetLevel(logrus.DebugLevel)
-	prevGin := gin.DefaultWriter
-	gin.DefaultWriter = &logs
-	defer func() { logrus.SetOutput(prevOut); logrus.SetLevel(prevLevel); gin.DefaultWriter = prevGin }()
+	prevGin := endpoint.AccessLog
+	endpoint.AccessLog = &logs
+	defer func() { logrus.SetOutput(prevOut); logrus.SetLevel(prevLevel); endpoint.AccessLog = prevGin }()
 
 	handler, err := response.NewHandler("../../configs/messages.yaml", "../../configs/messages_str.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := gin.New()
-	engine.Use(middleware.AccessLogger(), gin.Recovery())
-	engine.Use(func(c *gin.Context) {
+	engine := endpoint.NewCatalog()
+	engine.Use(middleware.AccessLogger(), endpoint.Recover())
+	engine.Use(func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: "user-1", TenantID: "tenant-1", Authority: "TENANT_ADMIN"})
 	})
 	engine.Use(middleware.OperationLogs())

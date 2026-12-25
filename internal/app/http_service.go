@@ -87,8 +87,13 @@ func (s *HTTPService) Start() error {
 		WriteTimeout: s.config.WriteTimeout,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancelMonitor = cancel
+	s.cancelMonitor = StartHealthMonitor(context.Background())
+	return s.listen(host, port)
+}
+
+// StartHealthMonitor is shared by the standalone server and the Encore service.
+func StartHealthMonitor(parent context.Context) context.CancelFunc {
+	ctx, cancel := context.WithCancel(parent)
 	monitor := health.Monitor{
 		DB:       global.DB,
 		Reliable: viper.GetString("mqtt.input_profile") == "ingress_v1",
@@ -115,6 +120,10 @@ func (s *HTTPService) Start() error {
 		},
 	}
 	go monitor.Run(ctx)
+	return cancel
+}
+
+func (s *HTTPService) listen(host, port string) error {
 
 	// 异步启动服务器
 	go func() {

@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DashboardMenu struct{}
 
-func (*DashboardMenu) Init(Router *gin.RouterGroup) {
+func (*DashboardMenu) Init(Router *endpoint.Scope) {
 	url := Router.Group("dashboard-menu")
 	{
 		url.GET(":dashboardId", api.Controllers.DashboardMenuApi.GetDashboardMenu)

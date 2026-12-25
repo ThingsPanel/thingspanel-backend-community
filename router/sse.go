@@ -3,10 +3,10 @@ package router
 import (
 	sseapi "project/internal/api/sseapi"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
-func SSERouter(Router *gin.RouterGroup) {
+func SSERouter(Router *endpoint.Scope) {
 	var sseApi sseapi.SSEApi
 	sa := Router.Group("events")
 	{

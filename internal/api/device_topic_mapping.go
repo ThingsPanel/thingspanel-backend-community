@@ -5,14 +5,14 @@ import (
 	service "project/internal/service"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DeviceTopicMappingApi struct{}
 
 // CreateDeviceTopicMapping 创建主题转换规则
 // @Router   /api/v1/device/topic-mappings [post]
-func (*DeviceTopicMappingApi) CreateDeviceTopicMapping(c *gin.Context) {
+func (*DeviceTopicMappingApi) CreateDeviceTopicMapping(c *endpoint.Call) {
 	var req model.CreateDeviceTopicMappingReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -30,7 +30,7 @@ func (*DeviceTopicMappingApi) CreateDeviceTopicMapping(c *gin.Context) {
 
 // GetDeviceTopicMappings 获取主题转换列表
 // @Router   /api/v1/device/topic-mappings [get]
-func (*DeviceTopicMappingApi) GetDeviceTopicMappings(c *gin.Context) {
+func (*DeviceTopicMappingApi) GetDeviceTopicMappings(c *endpoint.Call) {
 	var req model.ListDeviceTopicMappingReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -47,7 +47,7 @@ func (*DeviceTopicMappingApi) GetDeviceTopicMappings(c *gin.Context) {
 
 // UpdateDeviceTopicMapping 更新主题转换
 // @Router   /api/v1/device/topic-mappings/{id} [put]
-func (*DeviceTopicMappingApi) UpdateDeviceTopicMapping(c *gin.Context) {
+func (*DeviceTopicMappingApi) UpdateDeviceTopicMapping(c *endpoint.Call) {
 	var req model.UpdateDeviceTopicMappingReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -64,7 +64,7 @@ func (*DeviceTopicMappingApi) UpdateDeviceTopicMapping(c *gin.Context) {
 
 // DeleteDeviceTopicMapping 删除主题转换
 // @Router   /api/v1/device/topic-mappings/{id} [delete]
-func (*DeviceTopicMappingApi) DeleteDeviceTopicMapping(c *gin.Context) {
+func (*DeviceTopicMappingApi) DeleteDeviceTopicMapping(c *endpoint.Call) {
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	if err := service.GroupApp.DeviceTopicMapping.DeleteDeviceTopicMapping(c.Param("id"), userClaims); err != nil {
 		c.Error(err)

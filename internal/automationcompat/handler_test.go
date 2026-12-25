@@ -15,7 +15,7 @@ import (
 
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ type harness struct {
 
 func newHarness(t *testing.T, sunset time.Time) *harness {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
+
 	core := newFakeCore()
 	coreSrv := httptest.NewServer(core)
 	t.Cleanup(coreSrv.Close)
@@ -220,10 +220,10 @@ func newHarness(t *testing.T, sunset time.Time) *harness {
 		Sunset: sunset,
 		Now:    func() time.Time { return *clockPtr },
 	})
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	// Stands in for the console's JWT middleware: the real one puts the claims in
 	// the context before the handler runs.
-	r.Use(func(c *gin.Context) {
+	r.Use(func(c *endpoint.Call) {
 		if tenant := c.GetHeader("X-Test-Tenant"); tenant != "" {
 			c.Set("claims", &utils.UserClaims{ID: "user-1", TenantID: tenant})
 		}

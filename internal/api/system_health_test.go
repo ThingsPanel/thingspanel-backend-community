@@ -6,7 +6,7 @@ import (
 
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestSystemHealthStatusRoles(t *testing.T) {
@@ -17,7 +17,7 @@ func TestSystemHealthStatusRoles(t *testing.T) {
 		{"", false, false}, {"TENANT_ADMIN", false, false}, {"TENANT_USER", false, false}, {"SYS_ADMIN", true, false}, {"SYS_ADMIN", false, true},
 	} {
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c := endpoint.NewCall(w, nil)
 		if tc.role != "" {
 			c.Set("claims", &utils.UserClaims{Authority: tc.role, Delegated: tc.delegated})
 		}

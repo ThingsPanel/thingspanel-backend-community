@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt"
 	"github.com/spf13/viper"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"project/internal/dal"
 	"project/internal/middleware"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 	"testing"
@@ -32,8 +32,8 @@ func TestAppPushSessionRefreshAndRevocation(t *testing.T) {
 	global.REDIS.Set(ctx, token, "1", time.Minute)
 	marker := dal.AppPushSessionKey(token)
 	global.REDIS.Set(ctx, marker, "1", time.Minute)
-	engine := gin.New()
-	engine.GET("/session", middleware.JWTAuth(), func(c *gin.Context) { c.Status(204) })
+	engine := endpoint.NewCatalog()
+	engine.GET("/session", middleware.JWTAuth(), func(c *endpoint.Call) { c.Status(204) })
 	request := func(value string) int {
 		r := httptest.NewRequest("GET", "/session", nil)
 		r.Header.Set("x-token", value)
@@ -62,7 +62,7 @@ func TestAppPushSessionRefreshAndRevocation(t *testing.T) {
 
 func TestAppDirectoryRequiresScopedCredential(t *testing.T) {
 	reader := NewNotificationMemberReader(NotificationMemberReaderConfig{Token: "fixture-token-at-least-32-characters", AllowedDeploymentIDs: []string{"source"}})
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.GET("/devices/:id", reader.GetAppDevice)
 	for _, tc := range []struct {
 		token, deployment, query string

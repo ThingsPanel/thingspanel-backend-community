@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -26,7 +26,7 @@ func TestNodeRedNotificationScope(t *testing.T) {
 		{"tenant", "demo", "group2", "hello", 503},
 	} {
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c := endpoint.NewCall(w, nil)
 		c.Set("claims", &utils.UserClaims{ID: "sender", TenantID: tc.tenant, Authority: "TENANT_ADMIN"})
 		c.Request = httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"subject":%q,"text":"demo","eventId":"id","groupId":%q}`, tc.subject, tc.group)))
 		c.Request.Header.Set("x-api-key", tc.key)

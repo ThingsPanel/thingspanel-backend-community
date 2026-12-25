@@ -23,7 +23,6 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -31,6 +30,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 type notificationSessionHelperHandshake struct {
@@ -84,12 +84,12 @@ func TestNotificationSessionHTTPSubprocessHelper(t *testing.T) {
 		t.Fatal("listen on an owned random loopback address")
 	}
 	defer listener.Close()
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+
+	engine := endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/session-context", middleware.JWTAuth(), (&NotificationIdentityApi{}).SessionContext)
 	stop := make(chan struct{})
 	var stopOnce sync.Once
-	engine.POST("/__test/session-control", func(c *gin.Context) {
+	engine.POST("/__test/session-control", func(c *endpoint.Call) {
 		if c.ClientIP() != "127.0.0.1" || c.GetHeader("Authorization") != "Bearer "+controlKey {
 			c.Status(http.StatusUnauthorized)
 			return
@@ -186,8 +186,8 @@ func TestNotificationSessionContextChecksLiveJWTRedisAndUserState(t *testing.T) 
 	if err := db.Exec(`INSERT INTO users (id, tenant_id, status, authority) VALUES (?, ?, ?, ?)`, "identity-user", "tenant-identity", "N", "TENANT_ADMIN").Error; err != nil {
 		t.Fatal("seed isolated identity user")
 	}
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+
+	engine := endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/session-context", middleware.JWTAuth(), (&NotificationIdentityApi{}).SessionContext)
 	server := httptest.NewServer(engine)
 	t.Cleanup(server.Close)

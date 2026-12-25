@@ -1,0 +1,41 @@
+{
+  "metadata": {
+    "app_id": "tp-community",
+    "env_name": "community-test",
+    "env_type": "development",
+    "cloud": "local",
+    "base_url": "http://127.0.0.1:9999"
+  },
+  "hosted_services": [
+    "community"
+  ],
+  "hosted_gateways": [
+    "api-gateway"
+  ],
+  "cors": {
+    "allow_origins_without_credentials": [
+      "*"
+    ],
+    "allow_headers": [
+      "X-Token",
+      "Authorization",
+      "X-Request-ID",
+      "Idempotency-Key",
+      "If-Match",
+      "Access-Token",
+      "X-API-Key"
+    ],
+    "expose_headers": [
+      "Content-Length",
+      "New-Token",
+      "New-Expires-At",
+      "ETag"
+    ]
+  },
+  "graceful_shutdown": {
+    "total": 30,
+    "shutdown_hooks": 12,
+    "handlers": 15
+  },
+  "log_config": "info"
+}

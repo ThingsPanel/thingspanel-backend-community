@@ -15,10 +15,10 @@ import (
 	"project/internal/query"
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 // Exercises the shared HTTP routes with a real local SQL store, without Redis,
@@ -62,10 +62,10 @@ func TestLegacyPluginCompatibilityAndHAFencing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	guard := middleware.ManagedPluginRuntimeOrLegacy()
 	sp, sa := &ServicePluginApi{}, &ServiceAccessApi{}
-	respond := func(c *gin.Context) {
+	respond := func(c *endpoint.Call) {
 		if !c.IsAborted() {
 			data, _ := c.Get("data")
 			c.JSON(200, data)
@@ -74,22 +74,22 @@ func TestLegacyPluginCompatibilityAndHAFencing(t *testing.T) {
 	r.POST("/heartbeat", guard, sp.Heartbeat, respond)
 	r.POST("/access/list", guard, sa.HandlePluginServiceAccessList, respond)
 	r.POST("/access", guard, sa.HandlePluginServiceAccess, respond)
-	r.POST("/devices", guard, func(c *gin.Context) {
+	r.POST("/devices", guard, func(c *endpoint.Call) {
 		var req model.GetDevicesByProtocolPluginReq
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.DecodeJSON(&req); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := requirePluginService(c, req.ServiceIdentifier); ok {
-			c.JSON(200, gin.H{})
+			c.JSON(200, map[string]any{})
 		}
 	})
-	r.POST("/device/config", guard, func(c *gin.Context) {
+	r.POST("/device/config", guard, func(c *endpoint.Call) {
 		var req model.GetDeviceConfigReq
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.DecodeJSON(&req); err != nil {
 			t.Fatal(err)
 		}
 		if pluginMayReadDevice(c, req) {
-			c.JSON(200, gin.H{})
+			c.JSON(200, map[string]any{})
 		}
 	})
 	request := func(path, body, auth string, want int) string {

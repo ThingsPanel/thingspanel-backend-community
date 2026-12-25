@@ -8,13 +8,33 @@ PM='/root/.local/share/pnpm/pm2'
 SHA=sys.argv[1]
 if not re.fullmatch('[0-9a-f]{40}',SHA):raise SystemExit('Invalid source revision')
 os.umask(0o077);ROOT.mkdir(mode=0o700,exist_ok=True)
-# Only the coordinated deployer may switch Gin. Reuse its open file
+# Only the coordinated deployer may switch the community HTTP owner. Reuse its open file
 # description so the parent retains the lock across both deployments.
 if len(sys.argv)!=3:raise SystemExit('Use the coordinated release entry point')
 lock=int(sys.argv[2])
 if not os.path.samestat(os.fstat(lock),(ROOT/'deployment.lock').stat()):
  raise SystemExit('Invalid deployment lock')
 fcntl.flock(lock,fcntl.LOCK_EX)
+
+def verify_community_owner(target,expected):
+ with urllib.request.urlopen('http://127.0.0.1:9999/__encore/healthz',timeout=10) as response:
+  if response.status!=200 or json.load(response).get('code')!='ok':
+   raise RuntimeError('Community Encore health check failed')
+ owners=[p for p in json.loads(subprocess.check_output([PM,'jlist'],timeout=60))
+         if p['name']=='thingspanel-backend-community']
+ if len(owners)!=1 or owners[0]['pm2_env']['status']!='online':
+  raise RuntimeError('Expected one online community owner')
+ process=owners[0]
+ exe=pathlib.Path('/proc')/str(process['pid'])/'exe'
+ if process['pm2_env']['pm_exec_path']!=str(target) or not exe.samefile(target):
+  raise RuntimeError('Community executable differs from installed file')
+ digest=hashlib.sha256()
+ with exe.open('rb') as binary:
+  for block in iter(lambda:binary.read(1024*1024),b''):digest.update(block)
+ if digest.hexdigest()!=expected:
+  raise RuntimeError('Running community executable differs from verified artifact')
+ print('Community Encore verified: '+digest.hexdigest(),flush=True)
+
 release=ROOT/'backend-releases'/SHA
 if release.exists():
  receipt=release/'result.json'
@@ -27,6 +47,7 @@ if release.exists():
   if (result.get('commit')==SHA and result.get('status')=='deployed'
       and running.get('data',{}).get('version')=='dev-'+SHA
       and hashlib.sha256(target.read_bytes()).hexdigest()==checksums.get('ThingsPanel-Go')):
+   verify_community_owner(target,checksums['ThingsPanel-Go'])
    print(json.dumps({'status':'already-deployed','commit':SHA}));raise SystemExit(0)
  raise SystemExit('Incomplete or changed prior backend release; inspect private failure log')
 release.mkdir(parents=True,mode=0o700)
@@ -46,13 +67,15 @@ with tarfile.open(str(package)) as tf:
  tf.extractall(str(release))
 manifest=json.loads((release/'manifest.json').read_text())
 if manifest['commit']!=SHA:raise RuntimeError('Revision mismatch')
+if not {'ThingsPanel-Go','configs/community-encore.json'} <= set(manifest['sha256']):
+ raise RuntimeError('Community Encore bundle is incomplete')
 for name,expected in manifest['sha256'].items():
  p=release/name
  if p.resolve().parent!=release.resolve() and not str(p.resolve()).startswith(str(release.resolve())+'/'):raise RuntimeError('Unsafe checksum path')
  if hashlib.sha256(p.read_bytes()).hexdigest()!=expected:raise RuntimeError('Checksum mismatch: '+name)
 binary=release/'ThingsPanel-Go';binary.chmod(0o755)
 version='dev-'+SHA
-if run([str(binary),'--version'])!=version:raise RuntimeError('Build version mismatch')
+if run(['env','ENCORE_INFRA_CONFIG_PATH='+str(release/'configs/community-encore.json'),str(binary),'--version'])!=version:raise RuntimeError('Build version mismatch')
 config=APP/'configs/conf.yml'
 if not config.is_file():raise RuntimeError('Existing private runtime configuration required')
 config_sha=hashlib.sha256(config.read_bytes()).hexdigest()
@@ -98,7 +121,7 @@ if relational.get('driver')=='postgres':
 
 target=APP/'thingspanel-backend-community'
 shutil.copy2(str(target),str(release/'backend.before'))
-resources=['sql','static','configs/casbin.conf','configs/messages.yaml','configs/messages_str.yaml']
+resources=['sql','static','configs/community-encore.json','configs/casbin.conf','configs/messages.yaml','configs/messages_str.yaml']
 before=release/'resources.before';before.mkdir()
 existing=[]
 for name in resources:
@@ -128,7 +151,7 @@ def wait_version(expected):
   except Exception:pass
   time.sleep(1)
  raise RuntimeError('Running version did not match deployed source')
-old_version=run([str(target),'--version'])
+old_version=run(['env','ENCORE_INFRA_CONFIG_PATH='+str(APP/'configs/community-encore.json'),str(target),'--version'])
 from broker_upgrade import upgrade_broker
 broker_env=upgrade_broker(ROOT, release, SHA, run)
 notification_env=prepare_notification_identity(pathlib.Path('/opt/tp-community-main-20261028'))
@@ -136,7 +159,12 @@ notification_env.update(broker_env)
 processes=json.loads(run([PM,'jlist']))
 process=next(p for p in processes if p['name']=='thingspanel-backend-community')
 ecosystem=release/'backend.ecosystem.private.json'
-private_json(ecosystem,{'apps':[backend_process_spec(process,notification_env)]})
+notification_env.update(ENCORE_INFRA_CONFIG_PATH=str(APP/'configs/community-encore.json'), ENCORE_LISTEN_ADDR='0.0.0.0:9999', TP_COMMUNITY_CONFIG_FILE=str(config))
+spec=backend_process_spec(process,notification_env)
+spec['kill_timeout']=35000
+private_json(ecosystem,{'apps':[spec]})
+previous_ecosystem=release/'backend-before.ecosystem.private.json'
+private_json(previous_ecosystem,{'apps':[backend_process_spec(process,{})]})
 try:
  install_resources(release)
  if process['pm2_env'].get('status')!='stopped':
@@ -145,12 +173,20 @@ try:
  run([PM,'delete','thingspanel-backend-community'])
  run([PM,'start',str(ecosystem),'--only','thingspanel-backend-community'])
  wait_version(version)
+ verify_community_owner(target,manifest['sha256']['ThingsPanel-Go'])
  if hashlib.sha256(config.read_bytes()).hexdigest()!=config_sha:raise RuntimeError('Private configuration changed')
  run([PM,'save'])
 except Exception:
- run([PM,'stop','thingspanel-backend-community'])
+ # A failed start can leave no PM2 entry. Restore the previous owner and its
+ # environment even if the new process was never created.
+ current=next((p for p in json.loads(run([PM,'jlist'])) if p['name']=='thingspanel-backend-community'),None)
+ if current is not None:
+  if current['pm2_env']['pm_exec_path']!=str(target):raise RuntimeError('Unexpected community process path')
+  run([PM,'delete','thingspanel-backend-community'])
  install_file(release/'backend.before',target);install_resources(before)
- run([PM,'restart','thingspanel-backend-community']);wait_version(old_version)
+ run([PM,'start',str(previous_ecosystem),'--only','thingspanel-backend-community'])
+ wait_version(old_version)
+ run([PM,'save'])
  (release/'rollback.json').write_text(json.dumps({'restored_version':old_version}));raise
 result={'status':'deployed','commit':SHA,'version':version,'previous_version':old_version,'private_config_unchanged':True,'rollback_directory':str(release)}
 (release/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

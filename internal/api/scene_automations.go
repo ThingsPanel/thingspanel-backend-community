@@ -7,15 +7,15 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 type SceneAutomationsApi struct{}
 
 // 创建场景联动
 // /api/v1/scene_automations [post]
-func (*SceneAutomationsApi) CreateSceneAutomations(c *gin.Context) {
+func (*SceneAutomationsApi) CreateSceneAutomations(c *endpoint.Call) {
 	logrus.Info("创建场景联动请求")
 	var req model.CreateSceneAutomationReq
 	if !BindAndValidate(c, &req) {
@@ -33,7 +33,7 @@ func (*SceneAutomationsApi) CreateSceneAutomations(c *gin.Context) {
 
 // 删除场景联动
 // /api/v1/scene_automations/{id} [delete]
-func (*SceneAutomationsApi) DeleteSceneAutomations(c *gin.Context) {
+func (*SceneAutomationsApi) DeleteSceneAutomations(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.SceneAutomation.DeleteSceneAutomation(id)
 	if err != nil {
@@ -45,7 +45,7 @@ func (*SceneAutomationsApi) DeleteSceneAutomations(c *gin.Context) {
 
 // 更新场景联动
 // /api/v1/scene_automations/switch/{id} [post]
-func (*SceneAutomationsApi) SwitchSceneAutomations(c *gin.Context) {
+func (*SceneAutomationsApi) SwitchSceneAutomations(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.SceneAutomation.SwitchSceneAutomation(id, "")
 	if err != nil {
@@ -57,7 +57,7 @@ func (*SceneAutomationsApi) SwitchSceneAutomations(c *gin.Context) {
 
 // 更新场景联动
 // /api/v1/scene_automations [put]
-func (*SceneAutomationsApi) UpdateSceneAutomations(c *gin.Context) {
+func (*SceneAutomationsApi) UpdateSceneAutomations(c *endpoint.Call) {
 	var req model.UpdateSceneAutomationReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -73,7 +73,7 @@ func (*SceneAutomationsApi) UpdateSceneAutomations(c *gin.Context) {
 
 // 场景联动详情查询
 // /api/v1/scene_automations/detail/{id} [get]
-func (*SceneAutomationsApi) HandleSceneAutomations(c *gin.Context) {
+func (*SceneAutomationsApi) HandleSceneAutomations(c *endpoint.Call) {
 	id := c.Param("id")
 	data, err := service.GroupApp.SceneAutomation.GetSceneAutomation(id)
 	if err != nil {
@@ -85,7 +85,7 @@ func (*SceneAutomationsApi) HandleSceneAutomations(c *gin.Context) {
 
 // 场景联动列表查询
 // /api/v1/scene_automations/list [get]
-func (*SceneAutomationsApi) HandleSceneAutomationsByPage(c *gin.Context) {
+func (*SceneAutomationsApi) HandleSceneAutomationsByPage(c *endpoint.Call) {
 	var req model.GetSceneAutomationByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -101,7 +101,7 @@ func (*SceneAutomationsApi) HandleSceneAutomationsByPage(c *gin.Context) {
 
 // 场景联动列表查询
 // /api/v1/scene_automations/alarm [get]
-func (*SceneAutomationsApi) HandleSceneAutomationsWithAlarmByPage(c *gin.Context) {
+func (*SceneAutomationsApi) HandleSceneAutomationsWithAlarmByPage(c *endpoint.Call) {
 	var req model.GetSceneAutomationsWithAlarmByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -124,7 +124,7 @@ func (*SceneAutomationsApi) HandleSceneAutomationsWithAlarmByPage(c *gin.Context
 
 // 场景联动日志查询
 // /api/v1/scene_automations/log [get]
-func (*SceneAutomationsApi) HandleSceneAutomationsLog(c *gin.Context) {
+func (*SceneAutomationsApi) HandleSceneAutomationsLog(c *endpoint.Call) {
 	var req model.GetSceneAutomationLogReq
 	if !BindAndValidate(c, &req) {
 		return

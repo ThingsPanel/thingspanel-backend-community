@@ -9,14 +9,14 @@ import (
 	"project/pkg/global"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // 采用casbin，如果资源在表中，就需要校验，不在表中不做校验
 // RBAC：用户-角色-功能-资源-动作
 
-func CasbinRBAC() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func CasbinRBAC() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		// Receipt keys are dynamic path values. Authorize every query against
 		// the existing access-creation resource, never the unregistered key URL.
 		// This narrow new capability is fail-closed without changing legacy
@@ -26,7 +26,7 @@ func CasbinRBAC() gin.HandlerFunc {
 			claimsValue, _ := c.Get("claims")
 			claims, _ := claimsValue.(*utils.UserClaims)
 			if global.CasbinEnforcer == nil || claims == nil || strings.TrimSpace(claims.ID) == "" || strings.TrimSpace(claims.TenantID) == "" || !service.GroupApp.Casbin.GetUrl(resource) || !service.GroupApp.Casbin.Verify(claims.ID, resource) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "非法访问", "code": errcode.CodeNoPermission})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": "非法访问", "code": errcode.CodeNoPermission})
 				c.Abort()
 			}
 			return
@@ -40,7 +40,7 @@ func CasbinRBAC() gin.HandlerFunc {
 				userClaims := c.MustGet("claims").(*utils.UserClaims)
 				isSuccess := service.GroupApp.Casbin.Verify(userClaims.ID, url)
 				if !isSuccess {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "非法访问"})
+					c.JSON(http.StatusBadRequest, map[string]any{"error": "非法访问"})
 					c.Abort()
 					return
 				}

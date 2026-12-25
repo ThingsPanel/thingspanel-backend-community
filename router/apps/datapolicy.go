@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DataPolicy struct {
 }
 
-func (*DataPolicy) Init(Router *gin.RouterGroup) {
+func (*DataPolicy) Init(Router *endpoint.Scope) {
 	url := Router.Group("datapolicy")
 	{
 		// 改

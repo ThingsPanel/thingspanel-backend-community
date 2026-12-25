@@ -1,4 +1,6 @@
 # Migration hashes must be identical on Windows and Linux.
 encore-api/**/migrations/*.sql text eol=lf
+sql/31.sql text eol=lf
+deploy/community-test/build-community-api.sh text eol=lf
 deploy/release/templates/*.sh text eol=lf
 notification-adapters/scripts/*.sh text eol=lf

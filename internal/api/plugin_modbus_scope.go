@@ -10,11 +10,11 @@ import (
 	"project/internal/service"
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
-func modbusRuntimeIdentity(c *gin.Context) *middleware.PluginRuntimeIdentity {
+func modbusRuntimeIdentity(c *endpoint.Call) *middleware.PluginRuntimeIdentity {
 	value, _ := c.Get(middleware.PluginRuntimeIdentityKey)
 	identity, _ := value.(*middleware.PluginRuntimeIdentity)
 	if identity == nil || identity.PluginInstance != plugininstall.ModbusPluginID || legacyPluginRequest(c) {
@@ -98,7 +98,7 @@ func managedModbusChildren(db *gorm.DB, gateway *model.Device) ([]*model.Device,
 }
 
 // ManagedModbusDirectDevices is only available to the current shared installation.
-func (*ProtocolPluginApi) ManagedModbusDirectDevices(c *gin.Context) {
+func (*ProtocolPluginApi) ManagedModbusDirectDevices(c *endpoint.Call) {
 	id := modbusRuntimeIdentity(c)
 	if id == nil || !sharedModbusInstallationLive(global.DB, id) {
 		scopeDenied(c)

@@ -13,10 +13,10 @@ import (
 
 	commandguardsql "project/sql"
 
-	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 // The guard is the only place where the order of two competing commands can be
@@ -62,7 +62,7 @@ func openGuardDB(t *testing.T) *gorm.DB {
 
 type guardHarness struct {
 	db    *gorm.DB
-	route *gin.Engine
+	route *endpoint.Catalog
 	calls int32
 	// reply is what the "owner" answers. status/code are configurable so the
 	// tests can produce a business error the way the legacy handlers do.
@@ -73,22 +73,22 @@ type guardHarness struct {
 
 func newGuardHarness(t *testing.T, db *gorm.DB) *guardHarness {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
+
 	h := &guardHarness{db: db, status: http.StatusOK, code: 200, ref: "msg-1"}
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	r.POST("/api/v1/telemetry/datas/pub", Guard(db), h.handle)
 	r.POST("/api/v1/command/datas/pub", Guard(db), h.handle)
 	h.route = r
 	return h
 }
 
-func (h *guardHarness) handle(c *gin.Context) {
+func (h *guardHarness) handle(c *endpoint.Call) {
 	atomic.AddInt32(&h.calls, 1)
 	if h.code == 200 {
-		c.JSON(h.status, gin.H{"code": 200, "message": "success", "data": gin.H{"message_id": h.ref}})
+		c.JSON(h.status, map[string]any{"code": 200, "message": "success", "data": map[string]any{"message_id": h.ref}})
 		return
 	}
-	c.JSON(h.status, gin.H{"code": h.code, "message": "设备不存在"})
+	c.JSON(h.status, map[string]any{"code": h.code, "message": "设备不存在"})
 }
 
 func (h *guardHarness) count() int { return int(atomic.LoadInt32(&h.calls)) }
@@ -373,9 +373,9 @@ func TestASupersededAnswerIsReplayable(t *testing.T) {
 // Without a database the guard cannot tell a repeat from a new action. Automation
 // callers are refused rather than risked; legacy callers are untouched.
 func TestGuardWithoutADatabaseRefusesAutomationCallersOnly(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	h := &guardHarness{}
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	r.POST("/api/v1/telemetry/datas/pub", Guard(nil), h.handle)
 	h.route = r
 
@@ -428,14 +428,14 @@ func insertGuardRow(t *testing.T, db *gorm.DB, key, state, scope string, generat
 // is deliberate — the real one loads its message catalogue from a relative path,
 // which a package test cannot reach — but the behaviour under test (the
 // "already written" short circuit) is identical.
-func envelopeMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func envelopeMiddleware() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		c.Next()
 		if c.Writer.Written() {
 			return
 		}
 		if data, exists := c.Get("data"); exists {
-			c.JSON(http.StatusOK, gin.H{"code": 200, "message": "操作成功", "data": data})
+			c.JSON(http.StatusOK, map[string]any{"code": 200, "message": "操作成功", "data": data})
 		}
 	}
 }
@@ -449,12 +449,12 @@ func envelopeMiddleware() gin.HandlerFunc {
 // device has already acted. That is the worst possible shape of bug: the work
 // happens and the record says it did not.
 func TestTheResponseEnvelopeSurvivesTheGuard(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	db := openGuardDB(t)
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	r.Use(Guard(db))
 	r.Use(envelopeMiddleware())
-	r.POST("/api/v1/telemetry/datas/pub", func(c *gin.Context) {
+	r.POST("/api/v1/telemetry/datas/pub", func(c *endpoint.Call) {
 		c.Set("data", nil) // exactly what TelemetryPutMessage does
 	})
 

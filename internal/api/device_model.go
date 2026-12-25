@@ -7,13 +7,13 @@ import (
 	"project/pkg/utils"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DeviceModelApi struct{}
 
 // /api/v1/device/model/telemetry
-func (*DeviceModelApi) CreateDeviceModelTelemetry(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelTelemetry(c *endpoint.Call) {
 	var req model.CreateDeviceModelReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -28,7 +28,7 @@ func (*DeviceModelApi) CreateDeviceModelTelemetry(c *gin.Context) {
 }
 
 // /api/v1/device/model/attributes [post]
-func (*DeviceModelApi) CreateDeviceModelAttributes(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelAttributes(c *endpoint.Call) {
 	var req model.CreateDeviceModelReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -42,7 +42,7 @@ func (*DeviceModelApi) CreateDeviceModelAttributes(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) CreateDeviceModelEvents(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelEvents(c *endpoint.Call) {
 	var req model.CreateDeviceModelV2Req
 	if !BindAndValidate(c, &req) {
 		return
@@ -56,7 +56,7 @@ func (*DeviceModelApi) CreateDeviceModelEvents(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) CreateDeviceModelCommands(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelCommands(c *endpoint.Call) {
 	var req model.CreateDeviceModelV2Req
 	if !BindAndValidate(c, &req) {
 		return
@@ -71,7 +71,7 @@ func (*DeviceModelApi) CreateDeviceModelCommands(c *gin.Context) {
 }
 
 // 物模型删除-通用
-func (*DeviceModelApi) DeleteDeviceModelGeneral(c *gin.Context) {
+func (*DeviceModelApi) DeleteDeviceModelGeneral(c *endpoint.Call) {
 	id := c.Param("id")
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	var what string
@@ -101,7 +101,7 @@ func (*DeviceModelApi) DeleteDeviceModelGeneral(c *gin.Context) {
 }
 
 // /api/v1/device/model/telemetry  [put]
-func (*DeviceModelApi) UpdateDeviceModelGeneral(c *gin.Context) {
+func (*DeviceModelApi) UpdateDeviceModelGeneral(c *endpoint.Call) {
 	var req model.UpdateDeviceModelReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -131,7 +131,7 @@ func (*DeviceModelApi) UpdateDeviceModelGeneral(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) UpdateDeviceModelGeneralV2(c *gin.Context) {
+func (*DeviceModelApi) UpdateDeviceModelGeneralV2(c *endpoint.Call) {
 	var req model.UpdateDeviceModelV2Req
 	if !BindAndValidate(c, &req) {
 		return
@@ -162,7 +162,7 @@ func (*DeviceModelApi) UpdateDeviceModelGeneralV2(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) HandleDeviceModelGeneral(c *gin.Context) {
+func (*DeviceModelApi) HandleDeviceModelGeneral(c *endpoint.Call) {
 	var req model.GetDeviceModelListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -196,7 +196,7 @@ func (*DeviceModelApi) HandleDeviceModelGeneral(c *gin.Context) {
 }
 
 // /api/v1/device/model/source/at/list
-func (*DeviceModelApi) HandleModelSourceAT(c *gin.Context) {
+func (*DeviceModelApi) HandleModelSourceAT(c *endpoint.Call) {
 	var param model.ParamID
 	if !BindAndValidate(c, &param) {
 		return
@@ -211,7 +211,7 @@ func (*DeviceModelApi) HandleModelSourceAT(c *gin.Context) {
 }
 
 // /api/v1/device/model/custom/commands/
-func (*DeviceModelApi) CreateDeviceModelCustomCommands(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelCustomCommands(c *endpoint.Call) {
 	var req model.CreateDeviceModelCustomCommandReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -226,7 +226,7 @@ func (*DeviceModelApi) CreateDeviceModelCustomCommands(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*DeviceModelApi) DeleteDeviceModelCustomCommands(c *gin.Context) {
+func (*DeviceModelApi) DeleteDeviceModelCustomCommands(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.DeviceModel.DeleteDeviceModelCustomCommands(id)
 	if err != nil {
@@ -236,7 +236,7 @@ func (*DeviceModelApi) DeleteDeviceModelCustomCommands(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*DeviceModelApi) UpdateDeviceModelCustomCommands(c *gin.Context) {
+func (*DeviceModelApi) UpdateDeviceModelCustomCommands(c *endpoint.Call) {
 	var req model.UpdateDeviceModelCustomCommandReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -250,7 +250,7 @@ func (*DeviceModelApi) UpdateDeviceModelCustomCommands(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*DeviceModelApi) HandleDeviceModelCustomCommandsByPage(c *gin.Context) {
+func (*DeviceModelApi) HandleDeviceModelCustomCommandsByPage(c *endpoint.Call) {
 	var req model.GetDeviceModelListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -265,7 +265,7 @@ func (*DeviceModelApi) HandleDeviceModelCustomCommandsByPage(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) HandleDeviceModelCustomCommandsByDeviceId(c *gin.Context) {
+func (*DeviceModelApi) HandleDeviceModelCustomCommandsByDeviceId(c *endpoint.Call) {
 	deviceId := c.Param("deviceId")
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	data, err := service.GroupApp.DeviceModel.GetDeviceModelCustomCommandsByDeviceId(deviceId, userClaims)
@@ -277,7 +277,7 @@ func (*DeviceModelApi) HandleDeviceModelCustomCommandsByDeviceId(c *gin.Context)
 	c.Set("data", data)
 }
 
-func (*DeviceModelApi) CreateDeviceModelCustomControl(c *gin.Context) {
+func (*DeviceModelApi) CreateDeviceModelCustomControl(c *endpoint.Call) {
 	var req model.CreateDeviceModelCustomControlReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -293,7 +293,7 @@ func (*DeviceModelApi) CreateDeviceModelCustomControl(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*DeviceModelApi) DeleteDeviceModelCustomControl(c *gin.Context) {
+func (*DeviceModelApi) DeleteDeviceModelCustomControl(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.DeviceModel.DeleteDeviceModelCustomControl(id)
 	if err != nil {
@@ -304,7 +304,7 @@ func (*DeviceModelApi) DeleteDeviceModelCustomControl(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*DeviceModelApi) UpdateDeviceModelCustomControl(c *gin.Context) {
+func (*DeviceModelApi) UpdateDeviceModelCustomControl(c *endpoint.Call) {
 	var req model.UpdateDeviceModelCustomControlReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -320,7 +320,7 @@ func (*DeviceModelApi) UpdateDeviceModelCustomControl(c *gin.Context) {
 }
 
 // /api/v1/device/model/custom/control GET
-func (*DeviceModelApi) HandleDeviceModelCustomControl(c *gin.Context) {
+func (*DeviceModelApi) HandleDeviceModelCustomControl(c *endpoint.Call) {
 	var req model.GetDeviceModelListByPageReq
 	if !BindAndValidate(c, &req) {
 		return

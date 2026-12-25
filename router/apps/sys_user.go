@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type User struct {
 }
 
-func (*User) InitUser(Router *gin.RouterGroup) {
+func (*User) InitUser(Router *endpoint.Scope) {
 	userapi := Router.Group("user")
 	{
 		// 个人信息管理

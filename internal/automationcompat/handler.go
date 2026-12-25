@@ -12,7 +12,7 @@ import (
 
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // Business codes returned by the adapter.
@@ -82,7 +82,7 @@ type envelope struct {
 }
 
 // ok writes the old success body: HTTP 200 with code 200.
-func (h *Handlers) ok(c *gin.Context, data any) {
+func (h *Handlers) ok(c *endpoint.Call, data any) {
 	h.stamp(c)
 	c.JSON(http.StatusOK, envelope{Code: 200, Message: "success", Data: data})
 }
@@ -93,7 +93,7 @@ func (h *Handlers) ok(c *gin.Context, data any) {
 // on it: the App only reads `res.code`, and the console's axios instance treats
 // a non-2xx as a transport error and retries. Returning 404 here would turn a
 // readable "not migrated yet" into a retry storm.
-func (h *Handlers) fail(c *gin.Context, code int, message string, reason string) {
+func (h *Handlers) fail(c *endpoint.Call, code int, message string, reason string) {
 	h.stamp(c)
 	data := map[string]any{"reason_code": reason}
 	c.JSON(http.StatusOK, envelope{Code: code, Message: message, Data: data})
@@ -101,7 +101,7 @@ func (h *Handlers) fail(c *gin.Context, code int, message string, reason string)
 
 // stamp adds the deprecation headers so an operator can see in a browser network
 // panel that this endpoint has an end date.
-func (h *Handlers) stamp(c *gin.Context) {
+func (h *Handlers) stamp(c *endpoint.Call) {
 	c.Header("Deprecation", "true")
 	if !h.deps.Sunset.IsZero() {
 		c.Header("Sunset", h.deps.Sunset.UTC().Format(http.TimeFormat))
@@ -133,7 +133,7 @@ type caller struct {
 // token, so the tenant that ends up owning the read is the tenant the token
 // names — not a value this package computed. That is why there is no "trusted
 // tenant" header here to get wrong.
-func callerOf(c *gin.Context) caller {
+func callerOf(c *endpoint.Call) caller {
 	out := caller{Token: bearerOf(c)}
 	if raw, exists := c.Get("claims"); exists {
 		if claims, ok := raw.(*utils.UserClaims); ok && claims != nil {
@@ -144,7 +144,7 @@ func callerOf(c *gin.Context) caller {
 	return out
 }
 
-func bearerOf(c *gin.Context) string {
+func bearerOf(c *endpoint.Call) string {
 	if v := strings.TrimSpace(c.GetHeader("x-token")); v != "" {
 		return v
 	}
@@ -166,7 +166,7 @@ func bearerOf(c *gin.Context) string {
 // It returns the request context rather than a derived one: the upstream client
 // already carries its own timeout, and wrapping the context here would need a
 // cancel that has to outlive this function, which is how contexts get leaked.
-func (h *Handlers) entry(c *gin.Context, endpoint string) (context.Context, caller, Consumer, bool) {
+func (h *Handlers) entry(c *endpoint.Call, endpoint string) (context.Context, caller, Consumer, bool) {
 	consumer := Classify(c.Request)
 	if h.expired() {
 		h.deps.Recorder.Observe(consumer, endpoint, "refused")
@@ -177,7 +177,7 @@ func (h *Handlers) entry(c *gin.Context, endpoint string) (context.Context, call
 }
 
 // upstreamFailure turns a CoreError into the old envelope and records it.
-func (h *Handlers) upstreamFailure(c *gin.Context, consumer Consumer, endpoint string, err error) {
+func (h *Handlers) upstreamFailure(c *endpoint.Call, consumer Consumer, endpoint string, err error) {
 	var ce *CoreError
 	if errors.As(err, &ce) {
 		switch {
@@ -208,7 +208,7 @@ func (h *Handlers) upstreamFailure(c *gin.Context, consumer Consumer, endpoint s
 }
 
 // resolve maps an old id to a new rule id.
-func (h *Handlers) resolve(ctx context.Context, c *gin.Context, token, legacyID string) (*legacyRef, bool) {
+func (h *Handlers) resolve(ctx context.Context, c *endpoint.Call, token, legacyID string) (*legacyRef, bool) {
 	ref, err := h.deps.Core.ResolveLegacy(ctx, token, legacyID)
 	if err != nil {
 		h.upstreamFailure(c, Classify(c.Request), "resolve", err)
@@ -225,7 +225,7 @@ func (h *Handlers) resolve(ctx context.Context, c *gin.Context, token, legacyID 
 }
 
 // paging reads the old page/page_size pair.
-func paging(c *gin.Context) (page, pageSize, limit, offset int) {
+func paging(c *endpoint.Call) (page, pageSize, limit, offset int) {
 	page = atoiDefault(c.Query("page"), 1)
 	pageSize = atoiDefault(c.Query("page_size"), 10)
 	if page < 1 {
@@ -261,7 +261,7 @@ func atoiDefault(raw string, fallback int) int {
 // does not try to invent a window ("same scene within 3s is probably the same
 // press") because that would silently drop a legitimate second press. Clients
 // that do send X-Request-Id get the new service's replay protection for free.
-func newRequestID(c *gin.Context) string {
+func newRequestID(c *endpoint.Call) string {
 	if v := strings.TrimSpace(c.GetHeader("X-Request-Id")); v != "" {
 		return "legacy:" + v
 	}
@@ -277,7 +277,7 @@ func newRequestID(c *gin.Context) string {
 // ---------------------------------------------------------------------------
 
 // SceneList answers `GET /api/v1/scene`.
-func (h *Handlers) SceneList(c *gin.Context) {
+func (h *Handlers) SceneList(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "scene.list")
 	if !ok {
 		return
@@ -298,7 +298,7 @@ func (h *Handlers) SceneList(c *gin.Context) {
 }
 
 // SceneDetail answers `GET /api/v1/scene/detail/:id`.
-func (h *Handlers) SceneDetail(c *gin.Context) {
+func (h *Handlers) SceneDetail(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "scene.detail")
 	if !ok {
 		return
@@ -323,7 +323,7 @@ func (h *Handlers) SceneDetail(c *gin.Context) {
 
 // SceneActive answers `POST /api/v1/scene/active/:id` — the App's and the
 // console's "activate" button.
-func (h *Handlers) SceneActive(c *gin.Context) {
+func (h *Handlers) SceneActive(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "scene.active")
 	if !ok {
 		return
@@ -337,7 +337,7 @@ func (h *Handlers) SceneActive(c *gin.Context) {
 	var body struct {
 		DeviceID string `json:"device_id"`
 	}
-	_ = c.ShouldBindJSON(&body)
+	_ = c.DecodeJSON(&body)
 
 	run, err := h.deps.Core.RunRule(ctx, cl.Token, ref.RuleID, body.DeviceID, newRequestID(c))
 	if err != nil {
@@ -378,7 +378,7 @@ func (h *Handlers) SceneActive(c *gin.Context) {
 // ---------------------------------------------------------------------------
 
 // AutomationList answers `GET /api/v1/scene_automations/list`.
-func (h *Handlers) AutomationList(c *gin.Context) {
+func (h *Handlers) AutomationList(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "automation.list")
 	if !ok {
 		return
@@ -399,7 +399,7 @@ func (h *Handlers) AutomationList(c *gin.Context) {
 }
 
 // AutomationDetail answers `GET /api/v1/scene_automations/detail/:id`.
-func (h *Handlers) AutomationDetail(c *gin.Context) {
+func (h *Handlers) AutomationDetail(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "automation.detail")
 	if !ok {
 		return
@@ -425,7 +425,7 @@ func (h *Handlers) AutomationDetail(c *gin.Context) {
 // (two phones, one stale list), so this reads the rule, computes the new value,
 // and sends it with the version it read: a concurrent edit becomes a 409 the
 // client can see instead of a silent revert.
-func (h *Handlers) AutomationSwitch(c *gin.Context) {
+func (h *Handlers) AutomationSwitch(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "automation.switch")
 	if !ok {
 		return
@@ -440,7 +440,7 @@ func (h *Handlers) AutomationSwitch(c *gin.Context) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
 	}
-	_ = c.ShouldBindJSON(&body)
+	_ = c.DecodeJSON(&body)
 
 	current, err := h.deps.Core.GetRule(ctx, cl.Token, ref.RuleID)
 	if err != nil {
@@ -463,7 +463,7 @@ func (h *Handlers) AutomationSwitch(c *gin.Context) {
 }
 
 // AutomationLog answers `GET /api/v1/scene_automations/log`.
-func (h *Handlers) AutomationLog(c *gin.Context) {
+func (h *Handlers) AutomationLog(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "automation.log")
 	if !ok {
 		return
@@ -500,16 +500,16 @@ func (h *Handlers) AutomationLog(c *gin.Context) {
 // ---------------------------------------------------------------------------
 
 // AlarmInfo answers `GET /api/v1/alarm/info` — the App's alarm card.
-func (h *Handlers) AlarmInfo(c *gin.Context) {
+func (h *Handlers) AlarmInfo(c *endpoint.Call) {
 	h.alarmList(c, "alarm.info", "active")
 }
 
 // AlarmHistory answers `GET /api/v1/alarm/info/history`.
-func (h *Handlers) AlarmHistory(c *gin.Context) {
+func (h *Handlers) AlarmHistory(c *endpoint.Call) {
 	h.alarmList(c, "alarm.history", "cleared")
 }
 
-func (h *Handlers) alarmList(c *gin.Context, endpoint, state string) {
+func (h *Handlers) alarmList(c *endpoint.Call, endpoint, state string) {
 	ctx, cl, consumer, ok := h.entry(c, endpoint)
 	if !ok {
 		return
@@ -546,7 +546,7 @@ func (h *Handlers) alarmList(c *gin.Context, endpoint, state string) {
 
 // AlarmDetail answers `GET /api/v1/alarm/info/history/:id` — the detail link in
 // an App push notification.
-func (h *Handlers) AlarmDetail(c *gin.Context) {
+func (h *Handlers) AlarmDetail(c *endpoint.Call) {
 	ctx, cl, consumer, ok := h.entry(c, "alarm.detail")
 	if !ok {
 		return
@@ -611,9 +611,9 @@ func legacyIDOf(r *rule) string {
 
 // Stats answers `GET /api/v1/compat/stats` with the counters as JSON. The smoke
 // script and the exit-condition check read this; Prometheus scrapes /metrics.
-func (h *Handlers) Stats(c *gin.Context) {
+func (h *Handlers) Stats(c *endpoint.Call) {
 	h.stamp(c)
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusOK, map[string]any{
 		"mode":         "compat",
 		"sunset":       h.deps.Sunset,
 		"expired":      h.expired(),
@@ -624,7 +624,8 @@ func (h *Handlers) Stats(c *gin.Context) {
 }
 
 // Metrics answers `GET /api/v1/compat/metrics` in the Prometheus text format.
-func (h *Handlers) Metrics(c *gin.Context) {
+func (h *Handlers) Metrics(c *endpoint.Call) {
 	c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	c.String(http.StatusOK, h.deps.Recorder.Prometheus(h.deps.Sunset))
+	c.Status(http.StatusOK)
+	_, _ = c.Writer.WriteString(h.deps.Recorder.Prometheus(h.deps.Sunset))
 }

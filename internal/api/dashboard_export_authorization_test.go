@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestDashboardExportKeepsPlatformAndThingsVisCredentialsSeparate(t *testing.T) {
@@ -21,7 +21,7 @@ func TestDashboardExportKeepsPlatformAndThingsVisCredentialsSeparate(t *testing.
 		{"empty explicit bearer", "platform-token", "Bearer platform-token", "Bearer ", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c := endpoint.NewCall(httptest.NewRecorder(), nil)
 			c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/device/market/dashboard-bundles/analyze", nil)
 			c.Request.Header.Set("x-token", test.platform)
 			c.Request.Header.Set("Authorization", test.authorization)

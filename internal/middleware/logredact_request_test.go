@@ -12,24 +12,23 @@ import (
 	"project/pkg/logredact"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
 func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.T) {
-	previousMode := gin.Mode()
-	previousWriter := gin.DefaultWriter
+
+	previousWriter := endpoint.AccessLog
 	previousLogrusWriter := logrus.StandardLogger().Out
 	previousQuery := *query.Q
 	t.Cleanup(func() {
-		gin.SetMode(previousMode)
-		gin.DefaultWriter = previousWriter
+
+		endpoint.AccessLog = previousWriter
 		logrus.SetOutput(previousLogrusWriter)
 		*query.Q = previousQuery
 	})
-	gin.SetMode(gin.TestMode)
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -47,7 +46,7 @@ func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.
 	query.SetDefault(db)
 
 	var output bytes.Buffer
-	gin.DefaultWriter = &output
+	endpoint.AccessLog = &output
 	logrus.SetOutput(&output)
 	const querySecret = "fake-query-credential-314159"
 	const formSecret = "fake-form-credential-271828"
@@ -61,9 +60,9 @@ func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.
 	const escapedJSONSecret = "fake-escaped-json-token-316227"
 	const route = "/api/v1/service/access"
 	var handlerBody string
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.Use(AccessLogger(), OperationLogs())
-	engine.POST(route, func(c *gin.Context) {
+	engine.POST(route, func(c *endpoint.Call) {
 		body, err := io.ReadAll(c.Request.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
@@ -115,21 +114,21 @@ func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.
 }
 
 func TestAccessLoggerRedactsEncodedPathWithoutChangingRequest(t *testing.T) {
-	previousMode := gin.Mode()
-	previousWriter := gin.DefaultWriter
+
+	previousWriter := endpoint.AccessLog
 	t.Cleanup(func() {
-		gin.SetMode(previousMode)
-		gin.DefaultWriter = previousWriter
+
+		endpoint.AccessLog = previousWriter
 	})
-	gin.SetMode(gin.TestMode)
+
 	const secret = "FAKE_ACCESS_PATH_SECRET"
 	var output bytes.Buffer
-	gin.DefaultWriter = &output
+	endpoint.AccessLog = &output
 	type observedRequest struct{ path, escapedPath, rawQuery string }
 	var observed []observedRequest
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.Use(AccessLogger())
-	engine.GET("/api/*path", func(c *gin.Context) {
+	engine.GET("/api/*path", func(c *endpoint.Call) {
 		observed = append(observed, observedRequest{path: c.Request.URL.Path, escapedPath: c.Request.URL.EscapedPath(), rawQuery: c.Request.URL.RawQuery})
 		c.Status(204)
 	})

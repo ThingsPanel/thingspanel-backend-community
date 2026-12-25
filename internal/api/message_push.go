@@ -6,14 +6,14 @@ import (
 	"project/internal/service"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type MessagePushApi struct {
 }
 
 // /api/v1/message_push [post]
-func (*MessagePushApi) CreateMessagePush(c *gin.Context) {
+func (*MessagePushApi) CreateMessagePush(c *endpoint.Call) {
 	var req model.CreateMessagePushReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -21,14 +21,14 @@ func (*MessagePushApi) CreateMessagePush(c *gin.Context) {
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	device, err := service.GroupApp.MessagePush.BindDevice(c.Request.Context(), &req, userClaims, c.GetHeader("x-token"))
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": 400, "message": "App device registration rejected"})
+		c.AbortWithStatusJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "App device registration rejected"})
 		return
 	}
-	c.Set("data", gin.H{"bindingId": device.ID, "userId": device.UserID, "tenantId": device.TenantID})
+	c.Set("data", map[string]any{"bindingId": device.ID, "userId": device.UserID, "tenantId": device.TenantID})
 }
 
 // /api/v1/message_push/logout [post]
-func (*MessagePushApi) MessagePushMangeLogout(c *gin.Context) {
+func (*MessagePushApi) MessagePushMangeLogout(c *endpoint.Call) {
 	var req model.MessagePushMangeLogoutReq
 	if !BindAndValidate(c, &req) {
 		return

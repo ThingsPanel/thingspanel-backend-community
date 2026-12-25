@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"embed"
 	"encoding/json"
 	"encore.app/l3-core/connectorcatalog/providercatalog"
+	"errors"
+	"flag"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +21,112 @@ import (
 
 var digest = os.Getenv("MODBUS_INSTALLED_ARTIFACT_DIGEST")
 var version = os.Getenv("MODBUS_INSTALLED_VERSION")
+
+//go:embed *.json
+var manifests embed.FS
+
+type providerSpec struct {
+	file, kind, id string
+}
+
+var providers = map[string][]providerSpec{
+	"MODBUS_TCP": {
+		{"gateway", "gateway", "3f41bb79-ca23-52ac-85e7-45c5f0ec3f7c"},
+		{"subdevice", "subdevice", "d992483c-0bdd-5425-ba0e-c33014c4d3c7"},
+		{"standalone", "standalone", "cbe20c74-ef5e-5245-81cd-409ad2832c91"},
+	},
+	"MODBUS_RTU": {
+		{"rtu-gateway", "gateway", "2c257765-0a99-41f2-9c1d-749bb10bff9f"},
+		{"rtu-subdevice", "subdevice", "3843b3ff-6288-4f96-861a-3e7c29aa1bf8"},
+	},
+	"HTTP": {
+		{"http-standalone", "standalone", "0f6972b5-54cd-4ef5-b9fa-80d5a077844a"},
+	},
+}
+
+func pin(raw []byte, spec providerSpec, protocol, version, digest string) (*providercatalog.ValidatedManifest, error) {
+	raw = bytes.Replace(raw, []byte("${PROVIDER_VERSION}"), []byte(version), 1)
+	raw = bytes.Replace(raw, []byte("${ARTIFACT_DIGEST}"), []byte(digest), 1)
+	m, err := providercatalog.ValidateManifest(raw)
+	if err != nil || m.ArtifactDigest() != digest || m.Version() != version || m.ProviderID() != spec.id ||
+		len(m.Protocols()) != 1 || m.Protocols()[0] != protocol || len(m.DeviceKinds()) != 1 || m.DeviceKinds()[0] != spec.kind {
+		return nil, errors.New("invalid provider manifest or protocol binding")
+	}
+	return m, nil
+}
+
+// The one-shot command has no access to the installer's credentials or the
+// runtime plugin identity. Use a short-lived catalog login for one protocol.
+func publishOnce() error {
+	protocol := flag.String("publish-once", "", "publish MODBUS_TCP, MODBUS_RTU or HTTP")
+	v := flag.String("version", "", "verified adapter version")
+	hash := flag.String("digest", "", "verified sha256: artifact digest")
+	key := flag.String("dsn-file", "", "private connector_runtime DSN for a dedicated publisher (login suffix _pub_<lowercase protocol>)")
+	check := flag.Bool("validate-only", false, "validate and print release metadata without database access")
+	flag.Parse()
+	specs := providers[*protocol]
+	if len(specs) == 0 || flag.NArg() != 0 || !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(*v) ||
+		!regexp.MustCompile("^sha256:[0-9a-f]{64}$").MatchString(*hash) {
+		return errors.New("explicit protocol, version and artifact digest required")
+	}
+	if *protocol == "MODBUS_TCP" && *v == "1.0.1" {
+		specs = specs[:2]
+	}
+	releaseVersion := *v + "+" + strings.TrimPrefix(*hash, "sha256:")
+	var validated []*providercatalog.ValidatedManifest
+	for _, spec := range specs {
+		raw, err := manifests.ReadFile(spec.file + ".json")
+		if err != nil {
+			return errors.New("missing provider manifest")
+		}
+		m, err := pin(raw, spec, *protocol, releaseVersion, *hash)
+		if err != nil {
+			return err
+		}
+		validated = append(validated, m)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	actor := ""
+	if !*check {
+		dsn, err := os.ReadFile(*key)
+		if err != nil || len(bytes.TrimSpace(dsn)) == 0 {
+			return errors.New("missing private catalog publisher DSN")
+		}
+		cfg, err := pgxpool.ParseConfig(strings.TrimSpace(string(dsn)))
+		if err != nil || cfg.ConnConfig.Database != "connector_runtime" || !strings.HasSuffix(cfg.ConnConfig.User, "_pub_"+strings.ToLower(*protocol)) {
+			return errors.New("dedicated protocol publisher and connector_runtime database required")
+		}
+		cfg.MaxConns = 1
+		providerCatalogDB, err = pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return errors.New("catalog connection unavailable")
+		}
+		defer providerCatalogDB.Close()
+		var user, database string
+		if err = providerCatalogDB.QueryRow(ctx, "SELECT current_user, current_database()").Scan(&user, &database); err != nil ||
+			user != cfg.ConnConfig.User || database != "connector_runtime" {
+			return errors.New("catalog publisher identity unavailable")
+		}
+		actor = "service:" + user
+	}
+	for _, m := range validated {
+		var release *ProviderRelease
+		if *check {
+			release, _, _ = releaseFromManifest(m)
+		} else {
+			var err error
+			release, err = publishProviderRelease(ctx, m, actor, uuid.NewString())
+			if err != nil {
+				return err
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(release); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func pool(db string) *pgxpool.Pool {
 	pw, e := os.ReadFile("/run/publisher-password")
@@ -37,6 +146,13 @@ func pool(db string) *pgxpool.Pool {
 	return p
 }
 func main() {
+	if len(os.Args) > 1 {
+		if err := publishOnce(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if !regexp.MustCompile("^sha256:[0-9a-f]{64}$").MatchString(digest) || (version != "1.0.1" && version != "1.0.2") {
 		panic("pinned supported artifact and version required")
 	}
@@ -68,23 +184,20 @@ func main() {
 			}
 		}
 		if generation != 0 && generation != last {
-			kinds := []string{"gateway", "subdevice"}
-			if version == "1.0.2" {
-				kinds = append(kinds, "standalone")
-			}
-			for _, kind := range kinds {
-				raw, e := os.ReadFile("/app/" + kind + ".json")
+			for _, spec := range providers["MODBUS_TCP"] {
+				if spec.kind == "standalone" && version != "1.0.2" {
+					continue
+				}
+				raw, e := os.ReadFile("/app/" + spec.file + ".json")
 				if e != nil {
 					panic("missing manifest")
 				}
-				raw = bytes.Replace(raw, []byte("${PROVIDER_VERSION}"), []byte(providerVersion), 1)
-				raw = bytes.Replace(raw, []byte("${ARTIFACT_DIGEST}"), []byte(digest), 1)
-				m, e := providercatalog.ValidateManifest(raw)
-				if e != nil || m.ArtifactDigest() != digest || m.Version() != providerVersion {
+				m, e := pin(raw, spec, "MODBUS_TCP", providerVersion, digest)
+				if e != nil {
 					panic("invalid manifest")
 				}
 				if _, e = publishProviderRelease(ctx, m, "service:managed-modbus-installer", uuid.NewString()); e != nil {
-					fmt.Println("registration failed", kind)
+					fmt.Println("registration failed", spec.kind)
 					generation = 0
 					break
 				}

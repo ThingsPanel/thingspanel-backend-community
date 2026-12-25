@@ -8,9 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/model"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/errcode"
 	"project/pkg/utils"
 )
@@ -20,8 +20,8 @@ func TestMarketInstallationReadAuthorizationTrustedProviderBoundary(t *testing.T
 	t.Setenv("TP_MARKETINSTALL_OWNER", "encore")
 	serviceToken := strings.Repeat("s", 40)
 	t.Setenv("TP_MARKETINSTALL_PROVIDER_TOKEN", serviceToken)
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+
+	engine := endpoint.NewCatalog()
 	RegisterMarketInstallProviderRoutes(engine)
 	read := func(token, body string, expected int) {
 		t.Helper()

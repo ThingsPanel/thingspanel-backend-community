@@ -4,7 +4,7 @@ import (
 	"project/internal/model"
 	"project/internal/service"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // DeviceAuthApi 设备动态认证API处理器
@@ -21,7 +21,7 @@ type DeviceAuthApi struct{}
 // @Failure      400 {object} errcode.Error "错误响应"
 // @Router       /api/v1/device/auth [post]
 // @example request - "请求示例" {"template_secret":"tpl_secret123", "device_number":"dev001", "device_name":"测试设备", "product_key":"prod123"}
-func (*DeviceAuthApi) DeviceAuth(c *gin.Context) {
+func (*DeviceAuthApi) DeviceAuth(c *endpoint.Call) {
 	var req model.DeviceAuthReq
 	if !BindAndValidate(c, &req) {
 		return

@@ -8,13 +8,13 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // QueryDashboardPublicationReceipt is a read-only query under the existing
 // publication permission. A missing policy must not inherit legacy fail-open
 // behavior for an unregistered receipt URL.
-func (*DeviceApi) QueryDashboardPublicationReceipt(c *gin.Context) {
+func (*DeviceApi) QueryDashboardPublicationReceipt(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	const publicationResource = "api/v1/device/market/dashboard-bundles"
 	value, _ := c.Get("claims")

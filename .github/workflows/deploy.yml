@@ -62,14 +62,19 @@ jobs:
           python3 -m unittest discover -s deploy/community-test -p test_broker_upgrade.py
           python3 -m unittest discover -s deploy/community-test -p test_provision_native_runtime.py
           python3 -m unittest discover -s deploy/community-test -p test_publisher_identity_alignment.py
-      - name: Build immutable backend bundle
+      - name: Build and verify standalone Encore community API
         env:
           CGO_ENABLED: '0'
         run: |
           set -euo pipefail
           mkdir -p candidate/configs
-          go build -trimpath -ldflags "-s -w -X project/pkg/global.SYSTEM_VERSION=dev-$GITHUB_SHA" -o candidate/ThingsPanel-Go .
-          test "$(candidate/ThingsPanel-Go --version)" = "dev-$GITHUB_SHA"
+          curl -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check --strict
+          export ENCORE_INSTALL="$RUNNER_TEMP/encore"
+          mkdir -p "$ENCORE_INSTALL"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$ENCORE_INSTALL"
+          export PATH="$ENCORE_INSTALL/bin:$PATH"
+          bash deploy/community-test/build-community-api.sh
           cp -a sql static candidate/
           cp configs/casbin.conf configs/messages.yaml configs/messages_str.yaml candidate/configs/
           python3 - <<'PY'

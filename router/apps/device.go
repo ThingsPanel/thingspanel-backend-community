@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Device struct{}
 
-func (*Device) InitDevice(Router *gin.RouterGroup) {
+func (*Device) InitDevice(Router *endpoint.Scope) {
 	// 设备路由
 	deviceapi := Router.Group("device")
 	{

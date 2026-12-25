@@ -20,10 +20,10 @@ import (
 	model "project/internal/model"
 	service "project/internal/service"
 
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
+	"project/pkg/endpoint"
 
 	"project/internal/middleware"
 )
@@ -98,7 +98,7 @@ func parseWSDeviceIDs(initMap map[string]interface{}) ([]string, error) {
 }
 
 // authorizeHTTPDeviceReads completes ownership checks before data access.
-func authorizeHTTPDeviceReads(c *gin.Context, ids []string) bool {
+func authorizeHTTPDeviceReads(c *endpoint.Call, ids []string) bool {
 	value, _ := c.Get("claims")
 	claims, _ := value.(*utils.UserClaims)
 	if len(ids) == 0 {
@@ -114,7 +114,7 @@ func authorizeHTTPDeviceReads(c *gin.Context, ids []string) bool {
 
 // GetCurrentData 设备当前值查询
 // @Router   /api/v1/telemetry/datas/current/{id} [get]
-func (*TelemetryDataApi) HandleCurrentData(c *gin.Context) {
+func (*TelemetryDataApi) HandleCurrentData(c *endpoint.Call) {
 	deviceId := c.Param("id")
 	if !authorizeHTTPDeviceReads(c, []string{deviceId}) {
 		return
@@ -130,7 +130,7 @@ func (*TelemetryDataApi) HandleCurrentData(c *gin.Context) {
 
 // 根据设备ID和key查询遥测当前值
 // @Router /api/v1/telemetry/datas/current/keys [get]
-func (*TelemetryDataApi) HandleCurrentDataKeys(c *gin.Context) {
+func (*TelemetryDataApi) HandleCurrentDataKeys(c *endpoint.Call) {
 	var req model.GetTelemetryCurrentDataKeysReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -150,7 +150,7 @@ func (*TelemetryDataApi) HandleCurrentDataKeys(c *gin.Context) {
 
 // ServeHistoryData 设备历史数值查询
 // @Router   /api/v1/telemetry/datas/history [get]
-func (*TelemetryDataApi) ServeHistoryData(c *gin.Context) {
+func (*TelemetryDataApi) ServeHistoryData(c *endpoint.Call) {
 	var req model.GetTelemetryHistoryDataReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -169,7 +169,7 @@ func (*TelemetryDataApi) ServeHistoryData(c *gin.Context) {
 
 // DeleteData 删除数据
 // @Router   /api/v1/telemetry/datas [delete]
-func (*TelemetryDataApi) DeleteData(c *gin.Context) {
+func (*TelemetryDataApi) DeleteData(c *endpoint.Call) {
 	var req model.DeleteTelemetryDataReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -185,7 +185,7 @@ func (*TelemetryDataApi) DeleteData(c *gin.Context) {
 
 // GetCurrentData 根据设备ID获取最新的一条遥测数据
 // @Router   /api/v1/telemetry/datas/current/detail/{id} [get]
-func (*TelemetryDataApi) ServeCurrentDetailData(c *gin.Context) {
+func (*TelemetryDataApi) ServeCurrentDetailData(c *endpoint.Call) {
 	deviceId := c.Param("id")
 	if !authorizeHTTPDeviceReads(c, []string{deviceId}) {
 		return
@@ -200,7 +200,7 @@ func (*TelemetryDataApi) ServeCurrentDetailData(c *gin.Context) {
 
 // ServeHistoryData 设备历史数值查询（分页）
 // @Router   /api/v1/telemetry/datas/history/pagination [get]
-func (*TelemetryDataApi) ServeHistoryDataByPage(c *gin.Context) {
+func (*TelemetryDataApi) ServeHistoryDataByPage(c *endpoint.Call) {
 	var req model.GetTelemetryHistoryDataByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -226,7 +226,7 @@ func (*TelemetryDataApi) ServeHistoryDataByPage(c *gin.Context) {
 
 // ServeHistoryData 设备历史数值查询（分页）
 // @Router   /api/v1/telemetry/datas/history/page [get]
-func (*TelemetryDataApi) ServeHistoryDataByPageV2(c *gin.Context) {
+func (*TelemetryDataApi) ServeHistoryDataByPageV2(c *endpoint.Call) {
 	var req model.GetTelemetryHistoryDataByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -252,7 +252,7 @@ func (*TelemetryDataApi) ServeHistoryDataByPageV2(c *gin.Context) {
 
 // ServeSetLogsDataListByPage 遥测数据下发记录查询（分页）
 // @Router   /api/v1/telemetry/datas/set/logs [get]
-func (*TelemetryDataApi) ServeSetLogsDataListByPage(c *gin.Context) {
+func (*TelemetryDataApi) ServeSetLogsDataListByPage(c *endpoint.Call) {
 	var req model.GetTelemetrySetLogsListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -405,7 +405,7 @@ func keysOfMap(m map[string]interface{}) []string {
 
 // ServeCurrentDataByWS 通过WebSocket处理设备实时遥测数据
 // @Router   /api/v1/telemetry/datas/current/ws [get]
-func (*TelemetryDataApi) ServeCurrentDataByWS(c *gin.Context) {
+func (*TelemetryDataApi) ServeCurrentDataByWS(c *endpoint.Call) {
 	// 升级HTTP连接为WebSocket连接
 	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -619,7 +619,7 @@ func (*TelemetryDataApi) ServeCurrentDataByWS(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Router       /api/v1/device/online/status/ws [get]
-func (*TelemetryDataApi) ServeDeviceStatusByWS(c *gin.Context) {
+func (*TelemetryDataApi) ServeDeviceStatusByWS(c *endpoint.Call) {
 	// 升级WebSocket连接
 	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -829,7 +829,7 @@ func (*TelemetryDataApi) ServeDeviceStatusByWS(c *gin.Context) {
 
 // ServeCurrentDataByKey 根据key查询遥测当前值
 // @Router /api/v1/telemetry/datas/current/keys/ws [get]
-func (*TelemetryDataApi) ServeCurrentDataByKey(c *gin.Context) {
+func (*TelemetryDataApi) ServeCurrentDataByKey(c *endpoint.Call) {
 	// 升级WebSocket连接
 	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -1060,7 +1060,7 @@ func (*TelemetryDataApi) ServeCurrentDataByKey(c *gin.Context) {
 
 // ServeStatisticData 遥测统计数据查询
 // @Router   /api/v1/telemetry/datas/statistic [get]
-func (*TelemetryDataApi) ServeStatisticData(c *gin.Context) {
+func (*TelemetryDataApi) ServeStatisticData(c *endpoint.Call) {
 	var req model.GetTelemetryStatisticReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -1079,7 +1079,7 @@ func (*TelemetryDataApi) ServeStatisticData(c *gin.Context) {
 }
 
 // /api/v1/telemetry/datas/pub
-func (*TelemetryDataApi) TelemetryPutMessage(c *gin.Context) {
+func (*TelemetryDataApi) TelemetryPutMessage(c *endpoint.Call) {
 	var req model.PutMessage
 	if !BindAndValidate(c, &req) {
 		return
@@ -1095,7 +1095,7 @@ func (*TelemetryDataApi) TelemetryPutMessage(c *gin.Context) {
 }
 
 // /api/v1/telemetry/datas/msg/count
-func (*TelemetryDataApi) ServeMsgCountByTenant(c *gin.Context) {
+func (*TelemetryDataApi) ServeMsgCountByTenant(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	if userClaims.TenantID == "" {
 		c.Error(errcode.New(201001))
@@ -1118,7 +1118,7 @@ func (*TelemetryDataApi) ServeMsgCountByTenant(c *gin.Context) {
 // 聚合方式: 聚合方式: avg、sum、max、min、count、diff
 // 批量查询多个设备的遥测统计数据
 // @Router   /api/v1/telemetry/datas/statistic/batch [get]
-func (*TelemetryDataApi) ServeStatisticDataByDeviceId(c *gin.Context) {
+func (*TelemetryDataApi) ServeStatisticDataByDeviceId(c *endpoint.Call) {
 	var req model.GetTelemetryStatisticByDeviceIdReq
 	if !BindAndValidate(c, &req) {
 		return

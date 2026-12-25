@@ -7,19 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 )
 
 func TestDictionarySelectedNativeOwnerClosesEveryLegacyEntry(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	previous := global.DB
 	global.DB = nil
 	t.Cleanup(func() { global.DB = previous })
 	api := new(DictApi)
 	for _, route := range []struct {
 		method, path string
-		handler      gin.HandlerFunc
+		handler      endpoint.Handler
 	}{
 		{http.MethodPost, "/api/v1/dict/column", api.CreateDictColumn},
 		{http.MethodPost, "/api/v1/dict/language", api.CreateDictLanguage},
@@ -33,7 +33,7 @@ func TestDictionarySelectedNativeOwnerClosesEveryLegacyEntry(t *testing.T) {
 		t.Run(route.method+route.path, func(t *testing.T) {
 			for _, owner := range []string{"encore", "invalid-owner"} {
 				t.Setenv("TP_PLATFORMCONFIG_OWNER", owner)
-				router := gin.New()
+				router := endpoint.NewCatalog()
 				router.Handle(route.method, route.path, route.handler)
 				request := httptest.NewRequest(route.method, strings.ReplaceAll(route.path, ":id", "old-opaque-id"), strings.NewReader(`{"dict_code":"must-not-write","dict_value":"value"}`))
 				w := httptest.NewRecorder()
@@ -55,7 +55,7 @@ func TestDictionaryDefaultOwnerPreservesLegacyRouting(t *testing.T) {
 	for _, owner := range []string{"", "disabled"} {
 		t.Setenv("TP_PLATFORMCONFIG_OWNER", owner)
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c := endpoint.NewCall(w, nil)
 		if !dictionaryLegacyAvailable(c) || c.IsAborted() || c.Writer.Written() {
 			t.Fatal("disabled native owner intercepted established routing")
 		}

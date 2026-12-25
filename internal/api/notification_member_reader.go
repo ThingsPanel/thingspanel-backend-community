@@ -10,7 +10,7 @@ import (
 
 	"project/internal/dal"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type NotificationMemberReaderConfig struct {
@@ -72,7 +72,7 @@ func validReaderScopeID(value string) bool {
 
 // GetMemberContact is mounted only at the private notification source-member
 // route before the legacy operation-log middleware.
-func (reader *NotificationMemberReaderApi) GetMemberContact(c *gin.Context) {
+func (reader *NotificationMemberReaderApi) GetMemberContact(c *endpoint.Call) {
 	if reader == nil || !reader.enabled {
 		readerStatus(c, http.StatusNotFound)
 		return
@@ -113,7 +113,7 @@ func (reader *NotificationMemberReaderApi) GetMemberContact(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusOK, map[string]any{
 		"userId":       contact.UserID,
 		"tenantId":     contact.TenantID,
 		"contactField": contact.ContactField,
@@ -123,7 +123,7 @@ func (reader *NotificationMemberReaderApi) GetMemberContact(c *gin.Context) {
 
 // GetTenantPresence exposes only active-tenant existence to the same private
 // source deployment identity. It intentionally accepts no query parameters.
-func (reader *NotificationMemberReaderApi) GetTenantPresence(c *gin.Context) {
+func (reader *NotificationMemberReaderApi) GetTenantPresence(c *endpoint.Call) {
 	if reader == nil || !reader.enabled {
 		readerStatus(c, http.StatusNotFound)
 		return
@@ -159,7 +159,7 @@ func (reader *NotificationMemberReaderApi) GetTenantPresence(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"tenantId": presence.TenantID, "exists": true})
+	c.JSON(http.StatusOK, map[string]any{"tenantId": presence.TenantID, "exists": true})
 }
 
 func (reader *NotificationMemberReaderApi) authenticate(request *http.Request) bool {
@@ -206,7 +206,7 @@ func parseMemberReaderQuery(rawQuery string) (memberReaderQuery, bool) {
 	return query, true
 }
 
-func readerStatus(c *gin.Context, status int) {
+func readerStatus(c *endpoint.Call, status int) {
 	c.Header("Cache-Control", "no-store")
-	c.AbortWithStatusJSON(status, gin.H{"error": http.StatusText(status)})
+	c.AbortWithStatusJSON(status, map[string]any{"error": http.StatusText(status)})
 }

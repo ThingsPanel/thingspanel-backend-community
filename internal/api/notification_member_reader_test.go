@@ -11,11 +11,11 @@ import (
 
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 const approvedMemberReaderTestDSN = "postgres://notification_test:fixture-only-password@127.0.0.1:25543/notification_test"
@@ -91,9 +91,9 @@ func openNotificationMemberReaderHTTPFixture(t *testing.T) *gorm.DB {
 	return db
 }
 
-func memberReaderFixtureRouter(reader *NotificationMemberReaderApi) *gin.Engine {
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+func memberReaderFixtureRouter(reader *NotificationMemberReaderApi) *endpoint.Catalog {
+
+	engine := endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	engine.GET("/api/v1/notification/source-tenants/:id", reader.GetTenantPresence)
 	return engine

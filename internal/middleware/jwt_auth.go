@@ -10,8 +10,8 @@ import (
 	"project/pkg/global"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
+	"project/pkg/endpoint"
 )
 
 // 错误码常量
@@ -31,8 +31,8 @@ type ErrorResponse struct {
 }
 
 // JWTAuth 中间件，检查token和APIKey
-func JWTAuth() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func JWTAuth() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		// 1. 优先检查 JWT token
 		token := c.Request.Header.Get("x-token")
 		if token != "" {
@@ -56,7 +56,7 @@ func JWTAuth() gin.HandlerFunc {
 }
 
 // isValidJWT 验证JWT token
-func isValidJWT(c *gin.Context, token string) bool {
+func isValidJWT(c *endpoint.Call, token string) bool {
 	requestID := c.GetString("X-Request-ID")
 
 	// 验证 Redis 中的 token
@@ -118,7 +118,7 @@ func refreshJWTSession(ctx context.Context, token string, expiresAt int64) (bool
 }
 
 // OpenAPIKeyAuth APIKey 验证
-func OpenAPIKeyAuth(c *gin.Context) bool {
+func OpenAPIKeyAuth(c *endpoint.Call) bool {
 	requestID := c.GetString("X-Request-ID")
 
 	appKey := c.Request.Header.Get("x-api-key")

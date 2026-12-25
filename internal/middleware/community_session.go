@@ -9,13 +9,13 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/spf13/viper"
+	"project/pkg/endpoint"
 )
 
 // CommunitySessionStatus is the legacy JWT session verifier used by Encore.
-func CommunitySessionStatus(c *gin.Context) {
+func CommunitySessionStatus(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	token := c.GetHeader("x-token")
 	claims, err := utils.NewJWT([]byte(viper.GetString("jwt.key"))).ParseToken(token)
@@ -33,7 +33,7 @@ func CommunitySessionStatus(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeTokenExpired, Message: "invalid or expired token"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"code": http.StatusOK, "data": gin.H{
+	c.JSON(http.StatusOK, map[string]any{"code": http.StatusOK, "data": map[string]any{
 		"id": claims.ID, "tenant_id": claims.TenantID, "authority": claims.Authority, "status": "N",
 	}})
 }

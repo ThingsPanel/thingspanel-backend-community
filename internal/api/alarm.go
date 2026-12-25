@@ -8,13 +8,13 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type AlarmApi struct{}
 
 // /api/v1/alarm/config [post]
-func (*AlarmApi) CreateAlarmConfig(c *gin.Context) {
+func (*AlarmApi) CreateAlarmConfig(c *endpoint.Call) {
 	var req model.CreateAlarmConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -31,7 +31,7 @@ func (*AlarmApi) CreateAlarmConfig(c *gin.Context) {
 }
 
 // /api/v1/alarm/config/{id} [Delete]
-func (*AlarmApi) DeleteAlarmConfig(c *gin.Context) {
+func (*AlarmApi) DeleteAlarmConfig(c *endpoint.Call) {
 	id := c.Param("id")
 	if id == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -49,7 +49,7 @@ func (*AlarmApi) DeleteAlarmConfig(c *gin.Context) {
 }
 
 // /api/v1/alarm/config [PUT]
-func (*AlarmApi) UpdateAlarmConfig(c *gin.Context) {
+func (*AlarmApi) UpdateAlarmConfig(c *endpoint.Call) {
 	var req model.UpdateAlarmConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -65,7 +65,7 @@ func (*AlarmApi) UpdateAlarmConfig(c *gin.Context) {
 }
 
 // /api/v1/alarm/config [GET]
-func (*AlarmApi) ServeAlarmConfigListByPage(c *gin.Context) {
+func (*AlarmApi) ServeAlarmConfigListByPage(c *endpoint.Call) {
 	var req model.GetAlarmConfigListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -82,7 +82,7 @@ func (*AlarmApi) ServeAlarmConfigListByPage(c *gin.Context) {
 }
 
 // /api/v1/alarm/info [put]
-func (*AlarmApi) UpdateAlarmInfo(c *gin.Context) {
+func (*AlarmApi) UpdateAlarmInfo(c *endpoint.Call) {
 	var req model.UpdateAlarmInfoReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -98,7 +98,7 @@ func (*AlarmApi) UpdateAlarmInfo(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/batch [put]
-func (*AlarmApi) BatchUpdateAlarmInfo(c *gin.Context) {
+func (*AlarmApi) BatchUpdateAlarmInfo(c *endpoint.Call) {
 	var req model.UpdateAlarmInfoBatchReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -114,7 +114,7 @@ func (*AlarmApi) BatchUpdateAlarmInfo(c *gin.Context) {
 }
 
 // /api/v1/alarm/info [get]
-func (*AlarmApi) HandleAlarmInfoListByPage(c *gin.Context) {
+func (*AlarmApi) HandleAlarmInfoListByPage(c *endpoint.Call) {
 	var req model.GetAlarmInfoListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -131,7 +131,7 @@ func (*AlarmApi) HandleAlarmInfoListByPage(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/history [get]
-func (*AlarmApi) HandleAlarmHisttoryListByPage(c *gin.Context) {
+func (*AlarmApi) HandleAlarmHisttoryListByPage(c *endpoint.Call) {
 	//
 	var req model.GetAlarmHisttoryListByPage
 	if !BindAndValidate(c, &req) {
@@ -148,7 +148,7 @@ func (*AlarmApi) HandleAlarmHisttoryListByPage(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/history [put]
-func (*AlarmApi) AlarmHistoryDescUpdate(c *gin.Context) {
+func (*AlarmApi) AlarmHistoryDescUpdate(c *endpoint.Call) {
 	//
 	var req model.AlarmHistoryDescUpdateReq
 	if !BindAndValidate(c, &req) {
@@ -164,7 +164,7 @@ func (*AlarmApi) AlarmHistoryDescUpdate(c *gin.Context) {
 	c.Set("data", nil)
 }
 
-func (*AlarmApi) HandleDeviceAlarmStatus(c *gin.Context) {
+func (*AlarmApi) HandleDeviceAlarmStatus(c *endpoint.Call) {
 	//
 	var req model.GetDeviceAlarmStatusReq
 	if !BindAndValidate(c, &req) {
@@ -179,7 +179,7 @@ func (*AlarmApi) HandleDeviceAlarmStatus(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/config/device [get]
-func (*AlarmApi) HandleConfigByDevice(c *gin.Context) {
+func (*AlarmApi) HandleConfigByDevice(c *endpoint.Call) {
 	//
 	var req model.GetDeviceAlarmStatusReq
 	if !BindAndValidate(c, &req) {
@@ -196,7 +196,7 @@ func (*AlarmApi) HandleConfigByDevice(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/history/{id} [GET]
-func (*AlarmApi) HandleAlarmInfoHistory(c *gin.Context) {
+func (*AlarmApi) HandleAlarmInfoHistory(c *endpoint.Call) {
 	id := c.Param("id")
 	if id == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -233,7 +233,7 @@ func (*AlarmApi) HandleAlarmInfoHistory(c *gin.Context) {
 // @Produce json
 // @Success 200 {object} model.AlarmDeviceCountsResponse
 // @Router /api/v1/alarm/device/counts [get]
-func (api *AlarmApi) GetAlarmDeviceCountsByTenant(c *gin.Context) {
+func (api *AlarmApi) GetAlarmDeviceCountsByTenant(c *endpoint.Call) {
 	// 获取用户信息
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
@@ -248,7 +248,7 @@ func (api *AlarmApi) GetAlarmDeviceCountsByTenant(c *gin.Context) {
 }
 
 // /api/v1/alarm/info/history/{id} [DELETE]
-func (*AlarmApi) DeleteAlarmHistory(c *gin.Context) {
+func (*AlarmApi) DeleteAlarmHistory(c *endpoint.Call) {
 	id := c.Param("id")
 	if id == "" {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{

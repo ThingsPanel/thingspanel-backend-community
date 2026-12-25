@@ -4,12 +4,12 @@ import (
 	"project/pkg/metrics"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // MetricsMiddleware 创建监控中间件
-func MetricsMiddleware(m *metrics.Metrics) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func MetricsMiddleware(m *metrics.Metrics) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		start := time.Now()
 		path := c.FullPath() // 获取路由路径而不是实际URL
 
@@ -36,14 +36,8 @@ func MetricsMiddleware(m *metrics.Metrics) gin.HandlerFunc {
 		c.Next()
 
 		// 记录错误
-		if len(c.Errors) > 0 {
-			for _, e := range c.Errors {
-				if e.IsType(gin.ErrorTypePrivate) {
-					m.RecordAPIError("system")
-				} else {
-					m.RecordAPIError("business")
-				}
-			}
+		for range c.Errors {
+			m.RecordAPIError("business")
 		}
 	}
 }

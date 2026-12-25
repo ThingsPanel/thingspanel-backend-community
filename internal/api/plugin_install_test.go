@@ -14,10 +14,10 @@ import (
 	"project/internal/plugininstall"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"project/pkg/endpoint"
 )
 
 type stubAgent struct{ secrets map[string]string }
@@ -45,12 +45,12 @@ func (a *stubAgent) Revoke(context.Context, string, uint64, string) error   { re
 func (a *stubAgent) Retire(context.Context, string, uint64) error           { return nil }
 func (a *stubAgent) Status(context.Context) error                           { return nil }
 
-func installRouter(t *testing.T, authority string) (*gin.Engine, *stubAgent) {
+func installRouter(t *testing.T, authority string) (*endpoint.Catalog, *stubAgent) {
 	return installRouterWithClaims(t, utils.UserClaims{Authority: authority, TenantID: "tn1"})
 }
 
-func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*gin.Engine, *stubAgent) {
-	gin.SetMode(gin.TestMode)
+func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*endpoint.Catalog, *stubAgent) {
+
 	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
@@ -63,12 +63,12 @@ func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*gin.Engine
 	installOnce.Do(func() {
 		installEngine = &plugininstall.Engine{Repo: plugininstall.NewRepo(func() *gorm.DB { return db }), Agent: agent, Owner: "t", Timing: plugininstall.DefaultTiming()}
 	})
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
+	r := endpoint.NewCatalog()
+	r.Use(func(c *endpoint.Call) {
 		c.Set("claims", &claims)
 		c.Next()
 		if d, ok := c.Get("data"); ok && !c.Writer.Written() {
-			c.JSON(c.Writer.Status(), gin.H{"code": 200, "data": d})
+			c.JSON(c.Writer.Status(), map[string]any{"code": 200, "data": d})
 		}
 	})
 	r.GET("/plugin/catalog", PluginInstallCatalog)

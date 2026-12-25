@@ -10,14 +10,14 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // QueryBundleInstallationOperation observes a lost-reply installation using
 // its original client key. The ordinary authenticated device router owns the
 // current session; the Encore owner repeats authentication and subject scope.
 // @Router /api/v1/device/market/bundles/installation-operations [get]
-func (*DeviceApi) QueryBundleInstallationOperation(c *gin.Context) {
+func (*DeviceApi) QueryBundleInstallationOperation(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	keys := c.Request.URL.Query()["operationKey"]
 	if len(keys) != 1 {
@@ -37,11 +37,11 @@ func (*DeviceApi) QueryBundleInstallationOperation(c *gin.Context) {
 // Registered only inside RegisterMarketInstallProviderRoutes, behind its
 // existing deployment service credential and outside request-body logging.
 // No browser-supplied tenant/subject is accepted without that trusted boundary.
-func handleMarketInstallationReadAuthorization(c *gin.Context) {
+func handleMarketInstallationReadAuthorization(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	var identity model.MarketInstallationReadIdentity
-	if err := c.ShouldBindJSON(&identity); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"errorCode": "INVALID_INSTALLATION_READ_AUTHORIZATION"})
+	if err := c.DecodeJSON(&identity); err != nil {
+		c.JSON(http.StatusBadRequest, map[string]any{"errorCode": "INVALID_INSTALLATION_READ_AUTHORIZATION"})
 		return
 	}
 	decision, err := service.AuthorizeCurrentMarketInstallationManagement(c.Request.Context(), identity)
@@ -52,7 +52,7 @@ func handleMarketInstallationReadAuthorization(c *gin.Context) {
 			status = http.StatusForbidden
 			code = "INSTALLATION_READ_AUTHORIZATION_DENIED"
 		}
-		c.JSON(status, gin.H{"errorCode": code})
+		c.JSON(status, map[string]any{"errorCode": code})
 		return
 	}
 	c.JSON(http.StatusOK, decision)

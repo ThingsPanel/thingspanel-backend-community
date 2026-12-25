@@ -7,14 +7,14 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
+	"project/pkg/endpoint"
 )
 
 // thingsVisPublicAPIBaseURL resolves the API from the backend container's
 // network. The browser origin is only a fallback for deployments without an
 // internal route to ThingsVis.
-func thingsVisPublicAPIBaseURL(c *gin.Context) (string, error) {
+func thingsVisPublicAPIBaseURL(c *endpoint.Call) (string, error) {
 	configured := strings.TrimSpace(os.Getenv("GOTP_THINGSVIS_PUBLIC_API_BASE_URL"))
 	if configured == "" {
 		configured = strings.TrimSpace(viper.GetString("thingsvis.public_api_base_url"))
@@ -33,7 +33,7 @@ func thingsVisPublicAPIBaseURL(c *gin.Context) (string, error) {
 	return origin + "/thingsvis-api", nil
 }
 
-func requestPublicOrigin(c *gin.Context) (string, error) {
+func requestPublicOrigin(c *endpoint.Call) (string, error) {
 	requestHost := firstHeaderValue(c.GetHeader("X-Forwarded-Host"))
 	if requestHost == "" {
 		requestHost = c.Request.Host

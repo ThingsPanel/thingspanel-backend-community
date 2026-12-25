@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type TelemetryData struct{}
 
-func (*TelemetryData) InitTelemetryData(Router *gin.RouterGroup) {
+func (*TelemetryData) InitTelemetryData(Router *endpoint.Scope) {
 	telemetrydataapi := Router.Group("telemetry/datas")
 	{
 

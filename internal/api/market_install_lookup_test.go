@@ -21,7 +21,7 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func lookupHTTPPermissionFixture(t *testing.T) (*gorm.DB, *casbin.Enforcer) {
@@ -59,11 +59,11 @@ func lookupHTTPPermissionFixture(t *testing.T) (*gorm.DB, *casbin.Enforcer) {
 	return db, enforcer
 }
 
-func lookupHTTPTestEngine(claims interface{}) *gin.Engine {
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+func lookupHTTPTestEngine(claims interface{}) *endpoint.Catalog {
+
+	engine := endpoint.NewCatalog()
 	engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
-	engine.Use(func(c *gin.Context) {
+	engine.Use(func(c *endpoint.Call) {
 		if claims != nil {
 			c.Set("claims", claims)
 		}

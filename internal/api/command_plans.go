@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/brokercommands"
 	"project/internal/brokercontract"
 	"project/internal/brokersemantic"
 	"project/internal/brokerstate"
 	"project/internal/model"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -22,7 +22,7 @@ const maxCommandPlanBody = 128 << 10
 
 type CommandPlanApi struct{}
 
-func decodeCommandPlanBody(c *gin.Context, target any) bool {
+func decodeCommandPlanBody(c *endpoint.Call, target any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxCommandPlanBody)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil || len(body) == 0 || brokercontract.ValidateUniqueJSON(body) != nil {
@@ -43,8 +43,8 @@ func decodeCommandPlanBody(c *gin.Context, target any) bool {
 	return true
 }
 
-func commandPlanError(c *gin.Context, status int, category string) {
-	c.AbortWithStatusJSON(status, gin.H{"error": category})
+func commandPlanError(c *endpoint.Call, status int, category string) {
+	c.AbortWithStatusJSON(status, map[string]any{"error": category})
 }
 
 func commandPlanStatus(err error) (int, string) {
@@ -74,7 +74,7 @@ func commandPlanStatus(err error) (int, string) {
 	}
 }
 
-func commandPlanIdentity(c *gin.Context) (*utils.UserClaims, string, bool) {
+func commandPlanIdentity(c *endpoint.Call) (*utils.UserClaims, string, bool) {
 	claims, ok := c.Get("claims")
 	userClaims, typed := claims.(*utils.UserClaims)
 	token := strings.TrimSpace(c.GetHeader("x-token"))
@@ -86,7 +86,7 @@ func commandPlanIdentity(c *gin.Context) (*utils.UserClaims, string, bool) {
 }
 
 // Preview creates a frozen proposal only; it does not authorize or publish.
-func (CommandPlanApi) Preview(c *gin.Context) {
+func (CommandPlanApi) Preview(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	claims, token, ok := commandPlanIdentity(c)
 	if !ok {
@@ -106,7 +106,7 @@ func (CommandPlanApi) Preview(c *gin.Context) {
 }
 
 // Authorize records a human confirmation for an exact preview hash.
-func (CommandPlanApi) Authorize(c *gin.Context) {
+func (CommandPlanApi) Authorize(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	claims, token, ok := commandPlanIdentity(c)
 	if !ok {
@@ -122,11 +122,11 @@ func (CommandPlanApi) Authorize(c *gin.Context) {
 		commandPlanError(c, status, category)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"authorization_id": authorizationID, "status": "authorized"})
+	c.JSON(http.StatusOK, map[string]any{"authorization_id": authorizationID, "status": "authorized"})
 }
 
 // Submit consumes the authorization and creates one durable command intent.
-func (CommandPlanApi) Submit(c *gin.Context) {
+func (CommandPlanApi) Submit(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	claims, token, ok := commandPlanIdentity(c)
 	if !ok {
@@ -142,5 +142,5 @@ func (CommandPlanApi) Submit(c *gin.Context) {
 		commandPlanError(c, status, category)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message_id": messageID, "status": "accepted"})
+	c.JSON(http.StatusOK, map[string]any{"message_id": messageID, "status": "accepted"})
 }

@@ -1,13 +1,13 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"net/http/httptest"
 	"project/internal/middleware"
 	"project/internal/model"
 	"project/internal/plugininstall"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"testing"
 )
@@ -53,8 +53,8 @@ func TestManagedModbusDirectListUsesLiveInstallationAndProjectedEnabledDevices(t
 			t.Fatal(e)
 		}
 	}
-	request := func(generation int64) *gin.Context {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	request := func(generation int64) *endpoint.Call {
+		c := endpoint.NewCall(httptest.NewRecorder(), nil)
 		c.Request = httptest.NewRequest("POST", "/api/v1/plugin/modbus/direct-devices", nil)
 		c.Set(middleware.PluginRuntimeIdentityKey, &middleware.PluginRuntimeIdentity{PluginInstance: plugininstall.ModbusPluginID, ServiceIdentifier: plugininstall.ModbusServiceIdentifier, Generation: generation})
 		return c

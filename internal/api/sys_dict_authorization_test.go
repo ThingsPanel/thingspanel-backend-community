@@ -6,19 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 )
 
 func TestDictionaryAuthorizationServiceCredentialBoundary(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	oldDB, oldEnforcer := global.DB, global.CasbinEnforcer
 	global.DB, global.CasbinEnforcer = nil, nil
 	t.Cleanup(func() { global.DB, global.CasbinEnforcer = oldDB, oldEnforcer })
 	t.Setenv("TP_PLATFORMCONFIG_OWNER", "encore")
 	token := strings.Repeat("dictionary-service-token-", 2)
 	t.Setenv("TP_PLATFORMCONFIG_AUTHORIZATION_TOKEN", token)
-	router := gin.New()
+	router := endpoint.NewCatalog()
 	RegisterDictionaryAuthorizationRoutes(router)
 	call := func(token, body string, want int) {
 		t.Helper()

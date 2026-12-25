@@ -1,0 +1,118 @@
+{
+  "formatVersion": 1,
+  "providerId": "3843b3ff-6288-4f96-861a-3e7c29aa1bf8",
+  "name": "Modbus RTU（子设备）",
+  "version": "${PROVIDER_VERSION}",
+  "artifactDigest": "${ARTIFACT_DIGEST}",
+  "protocols": [
+    "MODBUS_RTU"
+  ],
+  "deviceKinds": [
+    "subdevice"
+  ],
+  "configurationSchema": {
+    "type": "object",
+    "x-access-mode": "protocol_connector",
+    "x-connection-direction": "device_to_platform",
+    "properties": {
+      "CommandRawList": {
+        "type": "array",
+        "title": "Modbus 采集点表",
+        "minItems": 1,
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "properties": {
+            "FunctionCode": {
+              "type": "integer",
+              "title": "功能码",
+              "enum": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "default": 3
+            },
+            "Interval": {
+              "type": "integer",
+              "title": "采集周期（单位：秒）",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 10
+            },
+            "StartingAddress": {
+              "type": "integer",
+              "title": "起始地址（十进制，从0开始）",
+              "minimum": 0,
+              "maximum": 65535,
+              "default": 10
+            },
+            "Quantity": {
+              "type": "integer",
+              "title": "读取数量",
+              "minimum": 1,
+              "maximum": 125,
+              "default": 1
+            },
+            "DataType": {
+              "type": "string",
+              "title": "数据类型（功能码01/02选择线圈）",
+              "enum": [
+                "coil",
+                "int16",
+                "uint16",
+                "int32",
+                "uint32",
+                "int64",
+                "float32",
+                "float64"
+              ]
+            },
+            "DataIdentifierListStr": {
+              "type": "string",
+              "title": "字段标识（多个字段用英文逗号分隔，数量需与读取数据的数量匹配，例如：temp1,temp2,humidity）"
+            },
+            "EquationListStr": {
+              "type": "string",
+              "title": "数值转换公式（多个字段的公式用英文逗号分隔，支持跨字段计算，例如：temp,temp1*10,temp2+temp1）"
+            },
+            "DecimalPlacesListStr": {
+              "type": "string",
+              "title": "小数位数（单个数字应用于所有字段，多个数字用逗号分隔对应各字段）"
+            },
+            "Endianess": {
+              "type": "string",
+              "title": "字节序",
+              "enum": [
+                "BIG",
+                "LITTLE",
+                "BADC",
+                "CDAB"
+              ]
+            }
+          },
+          "required": [
+            "FunctionCode",
+            "Interval",
+            "StartingAddress",
+            "Quantity",
+            "DataType",
+            "DataIdentifierListStr",
+            "Endianess"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "CommandRawList"
+    ]
+  },
+  "deviceParameterSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

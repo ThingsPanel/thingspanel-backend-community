@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type UiElements struct {
 }
 
-func (*UiElements) Init(Router *gin.RouterGroup) {
+func (*UiElements) Init(Router *endpoint.Scope) {
 	url := Router.Group("ui_elements")
 	{
 		// 增

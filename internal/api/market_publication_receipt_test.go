@@ -11,7 +11,7 @@ import (
 	"project/pkg/utils"
 
 	"github.com/casbin/casbin/v2"
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestPublicationReceiptQueryUsesCurrentRegisteredPublishPermission(t *testing.T) {
@@ -38,18 +38,18 @@ func TestPublicationReceiptQueryUsesCurrentRegisteredPublishPermission(t *testin
 	request := func(claims interface{}, want int) {
 		t.Helper()
 		recorder := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(recorder)
+		c := endpoint.NewCall(recorder, nil)
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/device/market/dashboard-bundles/publication-receipts", nil)
 		if claims != nil {
 			c.Set("claims", claims)
 		}
 		(&DeviceApi{}).QueryDashboardPublicationReceipt(c)
-		if c.Errors.Last() == nil {
+		if len(c.Errors) == 0 {
 			t.Fatal("unvalidated query reached the provider")
 		}
 		var typed *errcode.Error
-		if !errors.As(c.Errors.Last().Err, &typed) || typed.Code != want {
-			t.Fatalf("error=%v want code=%d", c.Errors.Last(), want)
+		if !errors.As(c.Errors[len(c.Errors)-1], &typed) || typed.Code != want {
+			t.Fatalf("error=%v want code=%d", c.Errors[len(c.Errors)-1], want)
 		}
 		if recorder.Header().Get("Cache-Control") != "no-store" {
 			t.Fatal("personal receipt may be cached")

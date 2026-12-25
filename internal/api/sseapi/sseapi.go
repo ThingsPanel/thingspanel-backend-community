@@ -7,15 +7,15 @@ import (
 	"project/pkg/utils"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 type SSEApi struct{}
 
 // /api/v1/events
 
-func (*SSEApi) HandleSystemEvents(c *gin.Context) {
+func (*SSEApi) HandleSystemEvents(c *endpoint.Call) {
 	userClaims, ok := c.MustGet("claims").(*utils.UserClaims)
 	if !ok {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{

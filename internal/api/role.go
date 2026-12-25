@@ -7,14 +7,14 @@ import (
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type RoleApi struct{}
 
 // CreateRole 创建角色管理
 // @Router   /api/v1/role [post]
-func (*RoleApi) CreateRole(c *gin.Context) {
+func (*RoleApi) CreateRole(c *endpoint.Call) {
 	var req model.CreateRoleReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -33,14 +33,14 @@ func (*RoleApi) CreateRole(c *gin.Context) {
 
 // UpdateRole 更新角色管理
 // @Router   /api/v1/role [put]
-func (*RoleApi) UpdateRole(c *gin.Context) {
+func (*RoleApi) UpdateRole(c *endpoint.Call) {
 	var req model.UpdateRoleReq
 	if !BindAndValidate(c, &req) {
 		return
 	}
 
 	if req.Description == nil && req.Name == "" {
-		c.JSON(http.StatusOK, gin.H{"code": 400, "message": "修改内容不能为空"})
+		c.JSON(http.StatusOK, map[string]any{"code": 400, "message": "修改内容不能为空"})
 		return
 	}
 
@@ -55,7 +55,7 @@ func (*RoleApi) UpdateRole(c *gin.Context) {
 
 // DeleteRole 删除角色管理
 // @Router   /api/v1/role/{id} [delete]
-func (*RoleApi) DeleteRole(c *gin.Context) {
+func (*RoleApi) DeleteRole(c *endpoint.Call) {
 	id := c.Param("id")
 
 	// 需要角色没有被用户使用
@@ -77,7 +77,7 @@ func (*RoleApi) DeleteRole(c *gin.Context) {
 
 // GetRoleListByPage 角色管理分页查询
 // @Router   /api/v1/role [get]
-func (*RoleApi) HandleRoleListByPage(c *gin.Context) {
+func (*RoleApi) HandleRoleListByPage(c *endpoint.Call) {
 	var req model.GetRoleListByPageReq
 	if !BindAndValidate(c, &req) {
 		return

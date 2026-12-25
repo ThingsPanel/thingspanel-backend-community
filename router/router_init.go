@@ -15,15 +15,16 @@ import (
 	"project/pkg/utils"
 	"project/router/apps"
 
-	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 
-	// gin-swagger middleware
+	// OpenAPI specification
 	_ "project/docs"
 
 	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
+	"github.com/swaggo/swag"
+	"net/http"
 
 	api "project/internal/api"
 	pluginidentity "project/internal/api"
@@ -32,13 +33,13 @@ import (
 
 // swagger embed files
 
-func RouterInit() *gin.Engine {
-	// gin.SetMode(gin.ReleaseMode) //开启生产模式
-	router := gin.New()
-	router.Use(middleware.AccessLogger(), gin.Recovery())
+func RouterInit() *endpoint.Catalog {
+
+	router := endpoint.NewCatalog()
+	router.Use(middleware.AccessLogger(), endpoint.Recover())
 	router.Use(middleware.RetireAuthWriters())
 	// Swagger文档路由
-	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	router.GET("/swagger/*any", swagger)
 
 	// 创建 metrics 收集器
 	m := metrics.NewMetrics("ThingsPanel")
@@ -51,7 +52,7 @@ func RouterInit() *gin.Engine {
 	// 注册 metrics 中间件
 	router.Use(middleware.MetricsMiddleware(m))
 	// 注册 prometheus metrics 接口
-	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
+	router.GET("/metrics", endpoint.HTTP(promhttp.Handler()))
 
 	// 设置metrics管理器到系统监控服务
 	service.SetMetricsManager(m)
@@ -60,12 +61,12 @@ func RouterInit() *gin.Engine {
 	router.StaticFile("/metrics-viewer", "./static/metrics-viewer.html")
 
 	// 处理文件访问请求
-	router.GET("/files/*filepath", func(c *gin.Context) {
+	router.GET("/files/*filepath", func(c *endpoint.Call) {
 		filepath := c.Param("filepath")
 		c.File("./files" + filepath)
 	})
 
-	// router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	// router.GET("/swagger/*any", swagger)
 
 	router.Use(middleware.Cors())
 	// Credential routes precede full-body operation logging and ordinary JWT auth.
@@ -92,32 +93,32 @@ func RouterInit() *gin.Engine {
 	// Explicit legacy capabilities: optional sign-in is disabled until the
 	// deployment switches its single authentication owner and ingress together.
 	for _, path := range []string{"/api/v1/auth/login-options", "/api/v1/auth/external/providers"} {
-		router.GET(path, func(c *gin.Context) {
+		router.GET(path, func(c *endpoint.Call) {
 			c.Header("Cache-Control", "no-store")
 			if os.Getenv("TP_AUTH_OWNER") == "encore" {
-				c.JSON(503, gin.H{"code": 503, "message": "authentication routing is not configured"})
+				c.JSON(503, map[string]any{"code": 503, "message": "authentication routing is not configured"})
 				return
 			}
-			var data any = gin.H{"password": gin.H{"enabled": true}, "external": gin.H{"enabled": false, "providers": []any{}}, "bindings": gin.H{"enabled": false}}
+			var data any = map[string]any{"password": map[string]any{"enabled": true}, "external": map[string]any{"enabled": false, "providers": []any{}}, "bindings": map[string]any{"enabled": false}}
 			if c.Request.URL.Path == "/api/v1/auth/external/providers" {
 				data = []any{}
 			}
-			c.JSON(200, gin.H{"code": 200, "message": "success", "data": data})
+			c.JSON(200, map[string]any{"code": 200, "message": "success", "data": data})
 		})
 	}
-	router.GET("/api/v1/auth/admin/providers", middleware.JWTAuth(), func(c *gin.Context) {
+	router.GET("/api/v1/auth/admin/providers", middleware.JWTAuth(), func(c *endpoint.Call) {
 		v, ok := c.Get("claims")
 		claims, valid := v.(*utils.UserClaims)
 		if !ok || !valid || claims.Authority != "SYS_ADMIN" || claims.Delegated {
-			c.JSON(403, gin.H{"code": 403, "message": "Forbidden"})
+			c.JSON(403, map[string]any{"code": 403, "message": "Forbidden"})
 			return
 		}
 		c.Header("Cache-Control", "no-store")
 		if os.Getenv("TP_AUTH_OWNER") == "encore" {
-			c.JSON(503, gin.H{"code": 503, "message": "authentication routing is not configured"})
+			c.JSON(503, map[string]any{"code": 503, "message": "authentication routing is not configured"})
 			return
 		}
-		c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"editable": false, "reason": "native_auth_not_enabled", "providers": []any{}, "callbackUrl": ""}})
+		c.JSON(200, map[string]any{"code": 200, "message": "success", "data": map[string]any{"editable": false, "reason": "native_auth_not_enabled", "providers": []any{}, "callbackUrl": ""}})
 	})
 	router.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	router.GET("/api/v1/notification/source-app-members/:id", reader.GetAppMemberDevices)
@@ -207,14 +208,14 @@ func RouterInit() *gin.Engine {
 		v1.POST("/applications/node-red/session", nodered.Entry)
 		v1.GET("/applications/node-red/notification-policies", nodered.Policies)
 		v1.POST("/applications/node-red/notifications", nodered.Notify)
-		v1.GET("/automation/runtime", func(c *gin.Context) {
+		v1.GET("/automation/runtime", func(c *endpoint.Call) {
 			c.Header("Cache-Control", "no-store")
 			mode, err := uplink.CurrentAutomationMode()
 			if err != nil {
-				c.JSON(503, gin.H{"code": 503, "message": "automation configuration invalid"})
+				c.JSON(503, map[string]any{"code": 503, "message": "automation configuration invalid"})
 				return
 			}
-			c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"mode": mode}})
+			c.JSON(200, map[string]any{"code": 200, "message": "success", "data": map[string]any{"mode": mode}})
 		})
 		// SSE服务
 		SSERouter(v1)
@@ -227,7 +228,6 @@ func RouterInit() *gin.Engine {
 			apps.Model.Casbin.Init(v1) // 权限管理
 
 			apps.Model.Dict.InitDict(v1) // 字典模块
-
 
 			apps.Model.UpLoad.Init(v1) // 文件上传
 
@@ -294,7 +294,7 @@ func RouterInit() *gin.Engine {
 			// 旧引擎继续服务真正的旧路径，所以这一步不会让任何设备被执行两次。
 			// 接管（把适配器挂到 /api/v1/scene 等真实路径上）属于 A33，届时同一个
 			// 提交里要删掉 apps.Model.Scene / SceneAutomations / Alarm 的旧注册，
-			// 否则 Gin 会因为路由重复直接 panic。
+			// 否则重复注册会导致启动失败。
 			if compatCfg, err := automationcompat.ConfigFromEnv(); err != nil {
 				logrus.Warnf("自动化兼容适配未启用：%v", err)
 			} else if compatCfg.Mode == automationcompat.ModeShadow {
@@ -311,4 +311,29 @@ func RouterInit() *gin.Engine {
 	}
 
 	return router
+}
+
+// Expose only the bundled UI and the generated specification.
+func swagger(c *endpoint.Call) {
+	switch c.Param("any") {
+	case "/doc.json":
+		data, err := swag.ReadDoc()
+		if err != nil {
+			c.AbortWithStatus(500)
+			return
+		}
+		c.Header("Content-Type", "application/json")
+		_, _ = c.Writer.WriteString(data)
+	case "/index.html", "/":
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		_, _ = c.Writer.WriteString(`<!doctype html><html><head><title>ThingsPanel API</title><link rel="stylesheet" href="/swagger/swagger-ui.css"></head><body><div id="swagger-ui"></div><script src="/swagger/swagger-ui-bundle.js"></script><script>SwaggerUIBundle({url:"/swagger/doc.json",dom_id:"#swagger-ui"})</script></body></html>`)
+	default:
+		h := swaggerFiles.NewHandler()
+		h.Prefix = "/swagger"
+		if c.Request.Method != http.MethodGet {
+			c.AbortWithStatus(405)
+			return
+		}
+		h.ServeHTTP(c.Writer, c.Request)
+	}
 }

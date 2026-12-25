@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Alarm struct{}
 
-func (*Alarm) Init(Router *gin.RouterGroup) {
+func (*Alarm) Init(Router *endpoint.Scope) {
 	url := Router.Group("alarm")
 	alarmconfig(url)
 	alarminfo(url)
@@ -17,7 +17,7 @@ func (*Alarm) Init(Router *gin.RouterGroup) {
 	url.GET("device/counts", api.Controllers.AlarmApi.GetAlarmDeviceCountsByTenant)
 }
 
-func alarmconfig(Router *gin.RouterGroup) {
+func alarmconfig(Router *endpoint.Scope) {
 	url := Router.Group("config")
 	{
 		// 增
@@ -34,7 +34,7 @@ func alarmconfig(Router *gin.RouterGroup) {
 	}
 }
 
-func alarminfo(Router *gin.RouterGroup) {
+func alarminfo(Router *endpoint.Scope) {
 	url := Router.Group("info")
 	{
 		// 改

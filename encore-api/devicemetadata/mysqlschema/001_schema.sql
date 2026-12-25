@@ -472,7 +472,7 @@ CREATE TABLE IF NOT EXISTS `device_runtime_outbox` (
     CONSTRAINT `device_runtime_outbox_attempts_nonnegative` CHECK ((attempts >= 0)),
     CONSTRAINT `device_runtime_outbox_desired_object` CHECK ((JSON_TYPE(desired) = 'OBJECT')),
     CONSTRAINT `device_runtime_outbox_generation_range` CHECK (((generation >= 1) AND (generation <= '9007199254740991'))),
-    CONSTRAINT `device_runtime_outbox_kind_valid` CHECK (((kind) IN ('administrative_state', 'template_binding', 'gateway_binding', 'device_deletion', 'credential_change', 'device_renumber'))),
+    CONSTRAINT `device_runtime_outbox_kind_valid` CHECK (((kind) IN ('administrative_state', 'template_binding', 'gateway_binding', 'device_deletion', 'credential_change', 'device_renumber', 'device_activation'))),
     UNIQUE KEY `device_runtime_outbox_operation_unique` (`tenant_id`, `operation_id`),
     PRIMARY KEY (`id`),
     CONSTRAINT `device_runtime_outbox_state_valid` CHECK (((state) IN ('pending', 'applied', 'failed'))),

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
@@ -16,12 +15,13 @@ import (
 	"gorm.io/gorm/logger"
 	"project/internal/brokerstate"
 	"project/internal/model"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
 
 func TestBrokerStatusEvidenceHandlerAuthAndProfileErrors(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	previousProfile, hadProfile := viper.Get("mqtt.input_profile"), viper.IsSet("mqtt.input_profile")
 	t.Cleanup(func() {
 		if hadProfile {
@@ -42,9 +42,9 @@ func TestBrokerStatusEvidenceHandlerAuthAndProfileErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			viper.Set("mqtt.input_profile", test.profile)
 			recorder := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(recorder)
+			ctx := endpoint.NewCall(recorder, nil)
 			ctx.Request = httptest.NewRequest("GET", "/api/v1/device/status/evidence/device-a", nil)
-			ctx.Params = gin.Params{{Key: "id", Value: "device-a"}}
+			ctx.Request.SetPathValue("id", "device-a")
 			if test.claims != nil {
 				ctx.Set("claims", test.claims)
 			}
@@ -122,9 +122,9 @@ func TestBrokerStatusEvidenceHandlerUnknownAndTenantScopedNotFound(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(recorder)
+			ctx := endpoint.NewCall(recorder, nil)
 			ctx.Request = httptest.NewRequest("GET", "/api/v1/device/status/evidence/device-a", nil).WithContext(context.Background())
-			ctx.Params = gin.Params{{Key: "id", Value: "device-a"}}
+			ctx.Request.SetPathValue("id", "device-a")
 			ctx.Set("claims", &utils.UserClaims{ID: "user-a", TenantID: tc.tenant})
 			(&DeviceApi{}).BrokerStatusEvidence(ctx)
 			if recorder.Code != tc.wantStatus || recorder.Header().Get("Cache-Control") != "no-store" {

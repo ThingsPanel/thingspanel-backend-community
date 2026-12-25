@@ -265,7 +265,22 @@ func revokeNativeDeviceCredential(ctx context.Context, identity nativeCredential
 			identity.tenantID, deviceID, credentialID, identity.subjectID, input.Reason); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID, operationKindCredentialChange, version,
+		protocol, err := managedProtocolTx(ctx, tx, identity.tenantID, deviceID)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if protocol == "HTTP" {
+			if current.status == "active" {
+				if err := fencePluginTx(ctx, tx, identity.tenantID, deviceID, identity.subjectID, protocol); err != nil {
+					return metadataWriteResponse{}, metadataWriteAudit{}, err
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE metadata_operations SET state='succeeded',completed_items=1,finished_at=NOW(),
+				result=jsonb_build_object('resourceIds',jsonb_build_array($3::text)),updated_by='runtime'
+				WHERE tenant_id=$1 AND id=$2`, identity.tenantID, operationID, deviceID); err != nil {
+				return metadataWriteResponse{}, metadataWriteAudit{}, err
+			}
+		} else if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID, operationKindCredentialChange, version,
 			map[string]any{"deviceId": deviceID, "change": "revocation", "credentialId": credentialID}); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}

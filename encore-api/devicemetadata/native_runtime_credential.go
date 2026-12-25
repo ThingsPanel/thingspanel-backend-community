@@ -17,6 +17,10 @@ import (
 // already waiting. It writes the operation and the outbox row in the caller's
 // transaction.
 func enqueueFirstCredentialActivationTx(ctx context.Context, tx dbx.Tx, tenantID, subjectID, deviceID, credentialID, requestID string) (bool, error) {
+	// A connector credential alone must not enqueue an MQTT registration.
+	if protocol, err := managedProtocolTx(ctx, tx, tenantID, deviceID); err != nil || protocol != "" {
+		return false, err
+	}
 	var blocked bool
 	if err := tx.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM device_credentials WHERE tenant_id=$1 AND device_id=$2 AND purpose='device_access' AND status='active' AND id<>$3)

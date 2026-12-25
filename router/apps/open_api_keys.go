@@ -4,12 +4,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type OpenAPIKey struct{}
 
-func (*OpenAPIKey) InitOpenAPIKey(Router *gin.RouterGroup) {
+func (*OpenAPIKey) InitOpenAPIKey(Router *endpoint.Scope) {
 	openAPIRouter := Router.Group("open/keys")
 	{
 		// OpenAPI密钥管理

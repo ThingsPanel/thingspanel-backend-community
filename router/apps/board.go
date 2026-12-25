@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Board struct {
 }
 
-func (*Board) InitBoard(Router *gin.RouterGroup) {
+func (*Board) InitBoard(Router *endpoint.Scope) {
 	url := Router.Group("board")
 	{
 		// 增
@@ -42,7 +42,7 @@ func (*Board) InitBoard(Router *gin.RouterGroup) {
 	user(url)
 }
 
-func devices(Router *gin.RouterGroup) {
+func devices(Router *endpoint.Scope) {
 	url := Router.Group("device")
 	// 设备总数
 	url.GET("total", api.Controllers.BoardApi.HandleDeviceTotal)
@@ -50,7 +50,7 @@ func devices(Router *gin.RouterGroup) {
 	url.GET("", api.Controllers.BoardApi.HandleDevice)
 }
 
-func tenant(Router *gin.RouterGroup) {
+func tenant(Router *endpoint.Scope) {
 	url := Router.Group("tenant")
 	// 租户总数
 	url.GET("", api.Controllers.BoardApi.HandleTenant)
@@ -60,7 +60,7 @@ func tenant(Router *gin.RouterGroup) {
 	url.GET("device/info", api.Controllers.BoardApi.HandleTenantDeviceInfo)
 }
 
-func user(Router *gin.RouterGroup) {
+func user(Router *endpoint.Scope) {
 	url := Router.Group("user")
 	// 个人信息
 	url.GET("info", api.Controllers.BoardApi.HandleUserInfo)

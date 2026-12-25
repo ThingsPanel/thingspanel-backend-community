@@ -6,14 +6,14 @@ import (
 	"project/internal/service"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type OpenAPIKeyApi struct{}
 
 // CreateOpenAPIKey 创建API密钥
 // @Router /api/v1/open/keys [post]
-func (*OpenAPIKeyApi) CreateOpenAPIKey(c *gin.Context) {
+func (*OpenAPIKeyApi) CreateOpenAPIKey(c *endpoint.Call) {
 	var createReq model.CreateOpenAPIKeyReq
 	if !BindAndValidate(c, &createReq) {
 		return
@@ -32,7 +32,7 @@ func (*OpenAPIKeyApi) CreateOpenAPIKey(c *gin.Context) {
 
 // GetOpenAPIKeyList 获取API密钥列表
 // @Router /api/v1/open/keys [get]
-func (*OpenAPIKeyApi) GetOpenAPIKeyList(c *gin.Context) {
+func (*OpenAPIKeyApi) GetOpenAPIKeyList(c *endpoint.Call) {
 	var listReq model.OpenAPIKeyListReq
 	if !BindAndValidate(c, &listReq) {
 		return
@@ -51,7 +51,7 @@ func (*OpenAPIKeyApi) GetOpenAPIKeyList(c *gin.Context) {
 
 // UpdateOpenAPIKey 更新API密钥
 // @Router /api/v1/open/keys [put]
-func (*OpenAPIKeyApi) UpdateOpenAPIKey(c *gin.Context) {
+func (*OpenAPIKeyApi) UpdateOpenAPIKey(c *endpoint.Call) {
 	var updateReq model.UpdateOpenAPIKeyReq
 	if !BindAndValidate(c, &updateReq) {
 		return
@@ -70,7 +70,7 @@ func (*OpenAPIKeyApi) UpdateOpenAPIKey(c *gin.Context) {
 
 // DeleteOpenAPIKey 删除API密钥
 // @Router /api/v1/open/keys/{id} [delete]
-func (*OpenAPIKeyApi) DeleteOpenAPIKey(c *gin.Context) {
+func (*OpenAPIKeyApi) DeleteOpenAPIKey(c *endpoint.Call) {
 	id := c.Param("id")
 
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)

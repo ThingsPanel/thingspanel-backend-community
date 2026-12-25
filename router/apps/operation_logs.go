@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type OperationLog struct{}
 
-func (*OperationLog) Init(Router *gin.RouterGroup) {
+func (*OperationLog) Init(Router *endpoint.Scope) {
 	url := Router.Group("operation_logs")
 	{
 		// 分页查询

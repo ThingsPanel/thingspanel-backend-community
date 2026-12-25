@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type ServicePlugin struct {
 }
 
-func (*ServicePlugin) Init(Router *gin.RouterGroup) {
+func (*ServicePlugin) Init(Router *endpoint.Scope) {
 	url := Router.Group("service")
 	{
 		url.POST("", api.Controllers.ServicePluginApi.Create)

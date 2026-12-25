@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/casbin/casbin/v2"
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
 	"project/internal/brokeraitools"
 	"project/internal/model"
 	"project/internal/query"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 )
 
@@ -196,8 +196,7 @@ func TestBrokerAIToolPositiveDescribeTelemetryAndPreview(t *testing.T) {
 		t.Fatal("seed trusted telemetry activity")
 	}
 
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+	router := endpoint.NewCatalog()
 	RegisterBrokerAIToolRoutes(router)
 	call := func(path, body, delegated string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -306,7 +305,7 @@ func TestBrokerAIToolPositiveDescribeTelemetryAndPreview(t *testing.T) {
 	}
 }
 
-func issueReplayPreview(t *testing.T, router *gin.Engine, parent, device string) int {
+func issueReplayPreview(t *testing.T, router *endpoint.Catalog, parent, device string) int {
 	t.Helper()
 	body, _ := json.Marshal(service.BrokerAIToolGrantRequest{DeviceIDs: []string{device}, Scopes: []string{brokeraitools.Preview}, Replay: true})
 	recorder := httptest.NewRecorder()

@@ -8,14 +8,14 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type ProtocolPluginApi struct{}
 
 // GetProtocolPluginForm 根据协议类型获取设备配置表单
 // @Router   /api/v1/protocol_plugin/config_form [get]
-func (*ProtocolPluginApi) HandleProtocolPluginFormByProtocolType(c *gin.Context) {
+func (*ProtocolPluginApi) HandleProtocolPluginFormByProtocolType(c *endpoint.Call) {
 	var req model.GetProtocolPluginFormByProtocolType
 	if !BindAndValidate(c, &req) {
 		return
@@ -31,7 +31,7 @@ func (*ProtocolPluginApi) HandleProtocolPluginFormByProtocolType(c *gin.Context)
 
 // /api/v1/plugin/device/config
 // 协议插件获取设备配置
-func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPlugin(c *gin.Context) {
+func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPlugin(c *endpoint.Call) {
 	var req model.GetDeviceConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -96,7 +96,7 @@ func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPlugin(c *gin.Context) {
 
 // 通过协议标识符获取设备配置（包含设备信息）
 // /api/v1/plugin/devices
-func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPluginByProtocolType(c *gin.Context) {
+func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPluginByProtocolType(c *endpoint.Call) {
 	var req model.GetDevicesByProtocolPluginReq
 	if !BindAndValidate(c, &req) {
 		return

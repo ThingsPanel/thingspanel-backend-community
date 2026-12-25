@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/middleware/response"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -27,14 +27,14 @@ func TestNativeManualSceneUnavailableSubprocess(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_BASE_URL", "http://127.0.0.1:8080")
 	t.Setenv("GOTP_AUTOMATION_TOKEN", strings.Repeat("s", 32))
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "fixture")
-	gin.SetMode(gin.TestMode)
+
 	h, err := response.NewHandler("../../configs/messages.yaml", "../../configs/messages_str.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	r.Use(h.Middleware())
-	r.Use(func(c *gin.Context) { c.Set("claims", &utils.UserClaims{ID: "user", TenantID: "tenant"}); c.Next() })
+	r.Use(func(c *endpoint.Call) { c.Set("claims", &utils.UserClaims{ID: "user", TenantID: "tenant"}); c.Next() })
 	r.POST("/scene/:id", (&SceneApi{}).ActiveScene)
 	out := httptest.NewRecorder()
 	r.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/scene/fixture", nil))

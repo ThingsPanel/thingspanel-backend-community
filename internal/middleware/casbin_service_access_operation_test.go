@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/casbin/casbin/v2"
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/errcode"
 	"project/pkg/global"
 	"project/pkg/utils"
@@ -16,7 +16,7 @@ import (
 func TestServiceAccessOperationQueryUsesCurrentCreationPermission(t *testing.T) {
 	previous := global.CasbinEnforcer
 	t.Cleanup(func() { global.CasbinEnforcer = previous })
-	gin.SetMode(gin.TestMode)
+
 	const resource = "api/v1/service/access"
 	const function = "fixture-service-access-function"
 	const role = "fixture-service-access-role"
@@ -42,15 +42,15 @@ func TestServiceAccessOperationQueryUsesCurrentCreationPermission(t *testing.T) 
 	request := func(claims interface{}, path string, want int) {
 		t.Helper()
 		called := false
-		router := gin.New()
-		router.Use(func(c *gin.Context) {
+		router := endpoint.NewCatalog()
+		router.Use(func(c *endpoint.Call) {
 			if claims != nil {
 				c.Set("claims", claims)
 			}
 			c.Next()
 		}, CasbinRBAC())
-		router.GET("/api/v1/service/access/operations/:key", func(c *gin.Context) { called = true; c.Status(http.StatusNoContent) })
-		router.GET("/api/v1/unregistered-legacy-probe", func(c *gin.Context) { called = true; c.Status(http.StatusNoContent) })
+		router.GET("/api/v1/service/access/operations/:key", func(c *endpoint.Call) { called = true; c.Status(http.StatusNoContent) })
+		router.GET("/api/v1/unregistered-legacy-probe", func(c *endpoint.Call) { called = true; c.Status(http.StatusNoContent) })
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != want || called != (want == http.StatusNoContent) {

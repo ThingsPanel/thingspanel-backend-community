@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/alicebob/miniredis/v2"
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
 	"github.com/spf13/viper"
@@ -12,6 +11,7 @@ import (
 	"net/http/httptest"
 	"project/internal/middleware"
 	"project/internal/query"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 	"testing"
@@ -56,7 +56,7 @@ func TestPlatformIdentityHTTPSession(t *testing.T) {
 	if err := client.Set(context.Background(), token, "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
 	}
-	router := gin.New()
+	router := endpoint.NewCatalog()
 	router.GET("/api/v1/auth/sso/identity", middleware.JWTAuth(), PlatformSSOIdentity)
 	call := func(token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/api/v1/auth/sso/identity", nil)

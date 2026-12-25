@@ -11,10 +11,10 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
 func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
@@ -28,8 +28,8 @@ func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
 		{"TENANT_ADMIN", "t", " ", 401, 200001},
 		{"SYS_ADMIN", " ", "session", 401, 200001},
 	} {
-		engine := gin.New()
-		group := engine.Group("/api/v1", func(c *gin.Context) {
+		engine := endpoint.NewCatalog()
+		group := engine.Group("/api/v1", func(c *endpoint.Call) {
 			if test.authority != "" {
 				c.Set("claims", &utils.UserClaims{ID: "u", Authority: test.authority, TenantID: test.tenant})
 			}
@@ -53,7 +53,7 @@ func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
 
 func TestAlgorithmTenantUsesAuthenticatedScope(t *testing.T) {
 	for _, role := range []string{"TENANT_ADMIN", "SYS_ADMIN"} {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c := endpoint.NewCall(httptest.NewRecorder(), nil)
 		c.Request = httptest.NewRequest("GET", "/?tenant_id=other", nil)
 		c.Request.Header.Set("x-token", "session")
 		claims := &utils.UserClaims{ID: "user", Authority: role, TenantID: " tenant "}
@@ -90,8 +90,8 @@ func TestAlgorithmInstallAPI(t *testing.T) {
 	previous := global.DB
 	defer func() { global.DB = previous }()
 	global.DB = tx
-	r := gin.New()
-	v := r.Group("/api/v1", func(c *gin.Context) {
+	r := endpoint.NewCatalog()
+	v := r.Group("/api/v1", func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: "user", TenantID: "tenant", Authority: "TENANT_ADMIN"})
 	})
 	RegisterAlgorithms(v)

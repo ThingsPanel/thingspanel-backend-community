@@ -1,0 +1,25 @@
+{
+  "formatVersion": 1,
+  "providerId": "0f6972b5-54cd-4ef5-b9fa-80d5a077844a",
+  "name": "HTTP（直连设备）",
+  "version": "${PROVIDER_VERSION}",
+  "artifactDigest": "${ARTIFACT_DIGEST}",
+  "protocols": [
+    "HTTP"
+  ],
+  "deviceKinds": [
+    "standalone"
+  ],
+  "configurationSchema": {
+    "type": "object",
+    "x-access-mode": "protocol_connector",
+    "x-connection-direction": "device_to_platform",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "deviceParameterSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

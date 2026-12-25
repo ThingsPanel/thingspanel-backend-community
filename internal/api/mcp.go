@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/dal"
 	"project/internal/middleware"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -24,8 +24,8 @@ func mcpAllowed(role, path string) bool {
 	return role == "SUPER_ADMIN" || (path == "/api/v1/mcp" && role == "TENANT_ADMIN")
 }
 
-func RegisterMCPRoutes(r *gin.Engine) {
-	g := r.Group("/api/v1/mcp", func(c *gin.Context) {
+func RegisterMCPRoutes(r *endpoint.Catalog) {
+	g := r.Group("/api/v1/mcp", func(c *endpoint.Call) {
 		if c.Request.URL.Path == "/api/v1/mcp" {
 			h := c.GetHeader("Authorization")
 			if len(c.Request.Header.Values("Authorization")) != 1 || !strings.HasPrefix(h, "Bearer ") || c.GetHeader("Origin") != "" {
@@ -37,7 +37,7 @@ func RegisterMCPRoutes(r *gin.Engine) {
 		if len(c.Request.Header.Values("x-token")) != 1 || c.GetHeader("x-token") == "" {
 			c.AbortWithStatus(401)
 		}
-	}, middleware.JWTAuth(), func(c *gin.Context) {
+	}, middleware.JWTAuth(), func(c *endpoint.Call) {
 		claims, _ := c.MustGet("claims").(*utils.UserClaims)
 		if claims == nil || claims.Delegated {
 			c.AbortWithStatus(403)
@@ -86,7 +86,7 @@ func mcpInstalled(ctx context.Context) (bool, error) {
 	err := db.Model(&mcpInstallation{}).Where("version = ?", mcpVersion).Count(&count).Error
 	return count > 0, err
 }
-func mcpManage(c *gin.Context) {
+func mcpManage(c *endpoint.Call) {
 	ctx := c.Request.Context()
 	available := mcpHealthy(ctx, os.Getenv("TP_MCP_URL"))
 	db := global.DB.WithContext(ctx)
@@ -94,7 +94,7 @@ func mcpManage(c *gin.Context) {
 	switch c.Request.URL.Path {
 	case "/api/v1/mcp/install":
 		if !available {
-			c.JSON(503, gin.H{"code": 503, "message": "MCP 服务不可用或版本不匹配"})
+			c.JSON(503, map[string]any{"code": 503, "message": "MCP 服务不可用或版本不匹配"})
 			return
 		}
 		if err = db.AutoMigrate(&mcpInstallation{}); err == nil {
@@ -110,10 +110,10 @@ func mcpManage(c *gin.Context) {
 		c.AbortWithStatus(500)
 		return
 	}
-	c.JSON(200, gin.H{"code": 200, "data": gin.H{"version": mcpVersion, "available": available, "installed": installed}})
+	c.JSON(200, map[string]any{"code": 200, "data": map[string]any{"version": mcpVersion, "available": available, "installed": installed}})
 }
 
-func mcpCall(c *gin.Context) {
+func mcpCall(c *endpoint.Call) {
 	ctx := c.Request.Context()
 	installed, err := mcpInstalled(ctx)
 	if err != nil || !installed {

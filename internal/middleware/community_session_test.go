@@ -11,11 +11,11 @@ import (
 	"project/pkg/utils"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
 func TestCommunitySessionStatus(t *testing.T) {
@@ -65,7 +65,7 @@ func TestCommunitySessionStatus(t *testing.T) {
 	if err := store.Set(dal.AppPushSessionKey(token), "linked"); err != nil {
 		t.Fatal(err)
 	}
-	router := gin.New()
+	router := endpoint.NewCatalog()
 	router.GET("/api/v1/auth/session-status", CommunitySessionStatus)
 	check := func(token string, want int) {
 		t.Helper()

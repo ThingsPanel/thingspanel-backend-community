@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/go-basic/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 func InitSSEManager() {
@@ -28,7 +28,7 @@ type SSEManager struct {
 type SSEClient struct {
 	TenantID string
 	UserID   string
-	Writer   gin.ResponseWriter
+	Writer   endpoint.ResponseWriter
 	ClientID string
 }
 
@@ -45,7 +45,7 @@ func NewSSEManager() *SSEManager {
 	}
 }
 
-func (m *SSEManager) AddClient(tenantID, userID string, writer gin.ResponseWriter) string {
+func (m *SSEManager) AddClient(tenantID, userID string, writer endpoint.ResponseWriter) string {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 

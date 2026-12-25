@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
 	"project/internal/model"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -178,17 +178,16 @@ func TestBrokerTelemetryEvidenceTrustedReceiptsAndSemanticPins(t *testing.T) {
 	_ = db.Table("broker_ingress_receipts").Count(&receiptCountBefore).Error
 	_ = db.Table("broker_telemetry_activity").Count(&activityCountBefore).Error
 
-	gin.SetMode(gin.TestMode)
 	call := func(claims *utils.UserClaims, headerToken, id string, query url.Values) *httptest.ResponseRecorder {
 		t.Helper()
 		recorder := httptest.NewRecorder()
-		ctx, _ := gin.CreateTestContext(recorder)
+		ctx := endpoint.NewCall(recorder, nil)
 		path := "/api/v1/device/telemetry/evidence/" + id
 		if encoded := query.Encode(); encoded != "" {
 			path += "?" + encoded
 		}
 		ctx.Request = httptest.NewRequest(http.MethodGet, path, nil)
-		ctx.Params = gin.Params{{Key: "id", Value: id}}
+		ctx.Request.SetPathValue("id", id)
 		if headerToken != "" {
 			ctx.Request.Header.Set("x-token", headerToken)
 		}

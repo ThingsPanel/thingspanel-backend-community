@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/brokeraitools"
 	"project/internal/brokercommands"
 	"project/internal/brokersemantic"
 	"project/internal/brokerstate"
 	"project/internal/service"
+	"project/pkg/endpoint"
 )
 
-func brokerAITestRouter() *gin.Engine {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+func brokerAITestRouter() *endpoint.Catalog {
+
+	router := endpoint.NewCatalog()
 	RegisterBrokerAIToolRoutes(router)
 	return router
 }

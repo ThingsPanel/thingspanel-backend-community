@@ -7,14 +7,14 @@ import (
 	"project/pkg/utils"
 	"strconv"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type AttributeDataApi struct{}
 
 // GetDataList 设备属性列表查询
 // @Router   /api/v1/attribute/datas/{id} [get]
-func (*AttributeDataApi) HandleDataList(c *gin.Context) {
+func (*AttributeDataApi) HandleDataList(c *endpoint.Call) {
 	id := c.Param("id")
 	if !authorizeHTTPDeviceReads(c, []string{id}) {
 		return
@@ -29,7 +29,7 @@ func (*AttributeDataApi) HandleDataList(c *gin.Context) {
 
 // 根据key查询设备属性
 // /api/v1/attribute/datas/key [get]
-func (*AttributeDataApi) HandleAttributeDataByKey(c *gin.Context) {
+func (*AttributeDataApi) HandleAttributeDataByKey(c *endpoint.Call) {
 	var req model.GetDataListByKeyReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -47,7 +47,7 @@ func (*AttributeDataApi) HandleAttributeDataByKey(c *gin.Context) {
 
 // DeleteData 删除数据
 // @Router   /api/v1/attribute/datas/{id} [delete]
-func (*AttributeDataApi) DeleteData(c *gin.Context) {
+func (*AttributeDataApi) DeleteData(c *endpoint.Call) {
 	id := c.Param("id")
 	value, _ := c.Get("claims")
 	claims, _ := value.(*utils.UserClaims)
@@ -61,7 +61,7 @@ func (*AttributeDataApi) DeleteData(c *gin.Context) {
 
 // GetAttributeSetLogsDataListByPage 属性下发记录查询（分页）
 // @Router   /api/v1/attribute/datas/set/logs [get]
-func (*AttributeDataApi) HandleAttributeSetLogsDataListByPage(c *gin.Context) {
+func (*AttributeDataApi) HandleAttributeSetLogsDataListByPage(c *endpoint.Call) {
 	var req model.GetAttributeSetLogsListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -78,7 +78,7 @@ func (*AttributeDataApi) HandleAttributeSetLogsDataListByPage(c *gin.Context) {
 }
 
 // /api/v1/attribute/datas/pub [post]
-func (*AttributeDataApi) AttributePutMessage(c *gin.Context) {
+func (*AttributeDataApi) AttributePutMessage(c *endpoint.Call) {
 	var req model.AttributePutMessage
 	if !BindAndValidate(c, &req) {
 		return
@@ -95,7 +95,7 @@ func (*AttributeDataApi) AttributePutMessage(c *gin.Context) {
 
 // 发送获取属性请求
 // /api/v1/attribute/datas/get
-func (*AttributeDataApi) AttributeGetMessage(c *gin.Context) {
+func (*AttributeDataApi) AttributeGetMessage(c *endpoint.Call) {
 	var req model.AttributeGetMessageReq
 	if !BindAndValidate(c, &req) {
 		return

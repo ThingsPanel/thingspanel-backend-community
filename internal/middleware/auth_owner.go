@@ -8,13 +8,13 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // RetireAuthWriters is installed before all routes during the explicit cutover.
 // It refuses direct access to old writers instead of proxying credentials.
-func RetireAuthWriters() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func RetireAuthWriters() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		if os.Getenv("TP_AUTH_OWNER") != "encore" {
 			c.Next()
 			return
@@ -22,15 +22,14 @@ func RetireAuthWriters() gin.HandlerFunc {
 		switch c.Request.URL.Path {
 		case "/api/v1/login", "/api/v1/user/refresh", "/api/v1/user/transform",
 			"/api/v1/tenant/email/register", "/api/v1/tenant/super-admin/init", "/api/v1/tenant/market-register":
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": 503, "message": "authentication route has moved"})
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, map[string]any{"code": 503, "message": "authentication route has moved"})
 			return
 		}
 		c.Next()
 	}
 }
 
-// This is the remaining Gin consumer's read-only compatibility check. The
-// account schema is owned by this repository, not a separate service DB.
+// The community API checks the current account in the shared platform schema.
 func NativeAccountCurrent(ctx context.Context, claims *utils.UserClaims) bool {
 	if os.Getenv("TP_AUTH_OWNER") != "encore" {
 		return true

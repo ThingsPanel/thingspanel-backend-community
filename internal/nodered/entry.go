@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -34,11 +34,11 @@ func validEditor(raw string) bool {
 	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))
 }
 
-func Entry(c *gin.Context) {
+func Entry(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	v := View{State: "uninstalled"}
-	respond := func() { c.JSON(200, gin.H{"code": 200, "message": "success", "data": v}) }
-	fail := func(status int) { c.JSON(status, gin.H{"code": status, "message": http.StatusText(status)}) }
+	respond := func() { c.JSON(200, map[string]any{"code": 200, "message": "success", "data": v}) }
+	fail := func(status int) { c.JSON(status, map[string]any{"code": status, "message": http.StatusText(status)}) }
 	raw, _ := c.Get("claims")
 	user, _ := raw.(*utils.UserClaims)
 	tenant := strings.TrimSpace(os.Getenv("TP_NODE_RED_TENANT_ID"))

@@ -1,11 +1,11 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"net/http"
 	"net/http/httptest"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"strings"
 	"testing"
@@ -31,7 +31,7 @@ func TestMCPGateway(t *testing.T) {
 	}))
 	defer s.Close()
 	t.Setenv("TP_MCP_URL", s.URL)
-	r := gin.New()
+	r := endpoint.NewCatalog()
 	RegisterMCPRoutes(r)
 	for _, p := range []string{"", "/install", "/uninstall"} {
 		w := httptest.NewRecorder()
@@ -42,7 +42,7 @@ func TestMCPGateway(t *testing.T) {
 	}
 	for i, p := range []string{"", "/install", "", "/uninstall", "", "/install", ""} {
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c := endpoint.NewCall(w, nil)
 		c.Request = httptest.NewRequest("POST", "/api/v1/mcp"+p, strings.NewReader("{}"))
 		c.Request.Header.Set("x-token", "session")
 		c.Request.Header.Set("Cookie", "secret")

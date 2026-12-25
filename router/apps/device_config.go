@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DeviceConfig struct {
 }
 
-func (*DeviceConfig) Init(Router *gin.RouterGroup) {
+func (*DeviceConfig) Init(Router *endpoint.Scope) {
 	url := Router.Group("device_config")
 	{
 		// 增

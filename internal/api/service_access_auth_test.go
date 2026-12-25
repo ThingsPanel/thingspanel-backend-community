@@ -12,11 +12,11 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/v1/service/access", `{"name":"fixture","service_plugin_id":"plugin","voucher":"fixture","operation_key":"original-key"}`},
 		{http.MethodGet, "/api/v1/service/access/operations/original-key", ""},
@@ -26,9 +26,9 @@ func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
 	} {
 		for _, wrongType := range []bool{false, true} {
 			t.Run(tc.method+"/wrongType="+strconv.FormatBool(wrongType), func(t *testing.T) {
-				engine := gin.New()
+				engine := endpoint.NewCatalog()
 				engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
-				engine.Use(func(c *gin.Context) {
+				engine.Use(func(c *endpoint.Call) {
 					if wrongType {
 						c.Set("claims", "invalid")
 					}
@@ -59,10 +59,13 @@ func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
 }
 
 func TestServiceAccessHTTPRejectsConflictingOperationKeys(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
+
+	engine := endpoint.NewCatalog()
 	engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
-	engine.Use(func(c *gin.Context) { c.Set("claims", &utils.UserClaims{ID: "subject", TenantID: "tenant"}); c.Next() })
+	engine.Use(func(c *endpoint.Call) {
+		c.Set("claims", &utils.UserClaims{ID: "subject", TenantID: "tenant"})
+		c.Next()
+	})
 	engine.POST("/api/v1/service/access", (&ServiceAccessApi{}).Create)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/service/access", strings.NewReader(`{"name":"fixture","service_plugin_id":"plugin","voucher":"fixture","operation_key":"body-key"}`))
 	req.Header.Set("Content-Type", "application/json")

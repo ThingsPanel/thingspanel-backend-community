@@ -43,9 +43,9 @@ import (
 	"time"
 
 	"github.com/ThingsPanel/thingspanel-backend-community/pkg/relational"
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"project/internal/dal"
+	"project/pkg/endpoint"
 )
 
 const (
@@ -68,8 +68,8 @@ const (
 )
 
 // Guard returns the middleware. db must be the shared database handle.
-func Guard(db *gorm.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func Guard(db *gorm.DB) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		key := strings.TrimSpace(c.GetHeader(HeaderIdempotencyKey))
 		if key == "" {
 			// Not an automation-issued command: keep the legacy path byte for byte.
@@ -211,7 +211,7 @@ type guardRow struct {
 }
 
 // replay answers a repeated key from the recorded outcome.
-func replay(c *gin.Context, db *gorm.DB, key, hash string) {
+func replay(c *endpoint.Call, db *gorm.DB, key, hash string) {
 	var row guardRow
 	if err := db.Raw(`
         SELECT state, payload_hash, http_status, response_body, accepted_ref,
@@ -247,7 +247,7 @@ func replay(c *gin.Context, db *gorm.DB, key, hash string) {
 	}
 }
 
-func record(c *gin.Context, db *gorm.DB, key, scope string, generation int64, kind, deviceID, hash,
+func record(c *endpoint.Call, db *gorm.DB, key, scope string, generation int64, kind, deviceID, hash,
 	state string, status int, body, ref string) {
 	if err := db.Exec(`
         UPDATE automation_command_guard
@@ -257,12 +257,12 @@ func record(c *gin.Context, db *gorm.DB, key, scope string, generation int64, ki
 		// The response has already been decided; failing to record it must not
 		// change what the caller sees, but it does mean the next retry will see
 		// "in flight". Log through gin so it is visible in the request log.
-		_ = c.Error(fmt.Errorf("record command guard outcome for %s: %w", key, err))
+		c.Error(fmt.Errorf("record command guard outcome for %s: %w", key, err))
 	}
 }
 
-func abort(c *gin.Context, status, code int, message string) {
-	c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+func abort(c *endpoint.Call, status, code int, message string) {
+	c.AbortWithStatusJSON(status, map[string]any{"code": code, "message": message})
 }
 
 // writeAborted writes a decided answer and stops the chain.
@@ -272,14 +272,13 @@ func abort(c *gin.Context, status, code int, message string) {
 // handlers, so a command that was refused would still be published to the
 // device. That mistake is invisible in the response body, which is why it is
 // centralised in one function.
-func writeAborted(c *gin.Context, status int, body string, superseded bool) {
+func writeAborted(c *endpoint.Call, status int, body string, superseded bool) {
 	if superseded {
 		c.Header(HeaderSuperseded, "true")
 	}
 	c.Abort()
 	c.Status(status)
 	_, _ = c.Writer.WriteString(body)
-	c.Writer.WriteHeaderNow()
 }
 
 // classify maps the owner's response onto the guard's state vocabulary.
@@ -360,7 +359,7 @@ func payloadHash(kind, deviceID string, raw []byte) string {
 // It deliberately does not forward: the body must be written exactly once, after
 // the outcome has been recorded, otherwise the client would receive it twice.
 type recorder struct {
-	gin.ResponseWriter
+	endpoint.ResponseWriter
 	status  int
 	written bool
 	body    bytes.Buffer

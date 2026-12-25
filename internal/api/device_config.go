@@ -5,14 +5,14 @@ import (
 	service "project/internal/service"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DeviceConfigApi struct{}
 
 // CreateDeviceConfig 创建设备配置
 // @Router   /api/v1/device_config [post]
-func (*DeviceConfigApi) CreateDeviceConfig(c *gin.Context) {
+func (*DeviceConfigApi) CreateDeviceConfig(c *endpoint.Call) {
 	var req model.CreateDeviceConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -29,7 +29,7 @@ func (*DeviceConfigApi) CreateDeviceConfig(c *gin.Context) {
 
 // UpdateDeviceConfig 更新设备配置
 // @Router   /api/v1/device_config [put]
-func (*DeviceConfigApi) UpdateDeviceConfig(c *gin.Context) {
+func (*DeviceConfigApi) UpdateDeviceConfig(c *endpoint.Call) {
 	var req model.UpdateDeviceConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -47,7 +47,7 @@ func (*DeviceConfigApi) UpdateDeviceConfig(c *gin.Context) {
 
 // DeleteDeviceConfig 删除设备配置
 // @Router   /api/v1/device_config/{id} [delete]
-func (*DeviceConfigApi) DeleteDeviceConfig(c *gin.Context) {
+func (*DeviceConfigApi) DeleteDeviceConfig(c *endpoint.Call) {
 	id := c.Param("id")
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	err := service.GroupApp.DeviceConfig.DeleteDeviceConfig(id, userClaims)
@@ -60,7 +60,7 @@ func (*DeviceConfigApi) DeleteDeviceConfig(c *gin.Context) {
 
 // GetDeviceConfigById 根据ID获取设备配置
 // @Router   /api/v1/device_config/{id} [get]
-func (*DeviceConfigApi) HandleDeviceConfigById(c *gin.Context) {
+func (*DeviceConfigApi) HandleDeviceConfigById(c *endpoint.Call) {
 	id := c.Param("id")
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
 	info, err := service.GroupApp.DeviceConfig.GetDeviceConfigByID(c, id, userClaims)
@@ -73,7 +73,7 @@ func (*DeviceConfigApi) HandleDeviceConfigById(c *gin.Context) {
 
 // GetDeviceConfigListByPage 设备配置分页查询
 // @Router   /api/v1/device_config [get]
-func (*DeviceConfigApi) HandleDeviceConfigListByPage(c *gin.Context) {
+func (*DeviceConfigApi) HandleDeviceConfigListByPage(c *endpoint.Call) {
 	var req model.GetDeviceConfigListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -90,7 +90,7 @@ func (*DeviceConfigApi) HandleDeviceConfigListByPage(c *gin.Context) {
 }
 
 // @Router   /api/v1/device_config/menu [get]
-func (*DeviceConfigApi) HandleDeviceConfigListMenu(c *gin.Context) {
+func (*DeviceConfigApi) HandleDeviceConfigListMenu(c *endpoint.Call) {
 	var req model.GetDeviceConfigListMenuReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -108,7 +108,7 @@ func (*DeviceConfigApi) HandleDeviceConfigListMenu(c *gin.Context) {
 
 // BatchUpdateDeviceConfig 批量绑定设备到网关（支持多级网关）
 // @Router   /api/v1/device_config/batch [put]
-func (*DeviceConfigApi) BatchUpdateDeviceConfig(c *gin.Context) {
+func (*DeviceConfigApi) BatchUpdateDeviceConfig(c *endpoint.Call) {
 	var req model.BatchUpdateDeviceConfigReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -124,7 +124,7 @@ func (*DeviceConfigApi) BatchUpdateDeviceConfig(c *gin.Context) {
 }
 
 // /api/v1/device_config/connect
-func (*DeviceConfigApi) HandleDeviceConfigConnect(c *gin.Context) {
+func (*DeviceConfigApi) HandleDeviceConfigConnect(c *endpoint.Call) {
 	var param model.DeviceIDReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -139,7 +139,7 @@ func (*DeviceConfigApi) HandleDeviceConfigConnect(c *gin.Context) {
 }
 
 // /api/v1/device_config/voucher_type
-func (*DeviceConfigApi) HandleVoucherType(c *gin.Context) {
+func (*DeviceConfigApi) HandleVoucherType(c *endpoint.Call) {
 	var param model.GetVoucherTypeReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -155,7 +155,7 @@ func (*DeviceConfigApi) HandleVoucherType(c *gin.Context) {
 
 // 根据设备配置id获取自动化动作中下拉列表
 // /api/v1/device_config/metrics/menu [get]
-func (*DeviceConfigApi) HandleActionByDeviceConfigID(c *gin.Context) {
+func (*DeviceConfigApi) HandleActionByDeviceConfigID(c *endpoint.Call) {
 	var param model.GetActionByDeviceConfigIDReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -170,7 +170,7 @@ func (*DeviceConfigApi) HandleActionByDeviceConfigID(c *gin.Context) {
 
 // 根据设备配置id获取自动化动作中下拉列表
 // /api/v1/device_config/metrics/condition/menu
-func (*DeviceConfigApi) HandleConditionByDeviceConfigID(c *gin.Context) {
+func (*DeviceConfigApi) HandleConditionByDeviceConfigID(c *endpoint.Call) {
 	var param model.GetActionByDeviceConfigIDReq
 	if !BindAndValidate(c, &param) {
 		return

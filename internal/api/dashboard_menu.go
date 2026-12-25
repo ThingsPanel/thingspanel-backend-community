@@ -5,12 +5,12 @@ import (
 	service "project/internal/service"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DashboardMenuApi struct{}
 
-func (*DashboardMenuApi) GetDashboardMenu(c *gin.Context) {
+func (*DashboardMenuApi) GetDashboardMenu(c *endpoint.Call) {
 	dashboardID := c.Param("dashboardId")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
@@ -23,7 +23,7 @@ func (*DashboardMenuApi) GetDashboardMenu(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DashboardMenuApi) SaveDashboardMenu(c *gin.Context) {
+func (*DashboardMenuApi) SaveDashboardMenu(c *endpoint.Call) {
 	dashboardID := c.Param("dashboardId")
 	var req model.UpsertTenantDashboardMenuReq
 	if !BindAndValidate(c, &req) {
@@ -40,7 +40,7 @@ func (*DashboardMenuApi) SaveDashboardMenu(c *gin.Context) {
 	c.Set("data", data)
 }
 
-func (*DashboardMenuApi) DeleteDashboardMenu(c *gin.Context) {
+func (*DashboardMenuApi) DeleteDashboardMenu(c *endpoint.Call) {
 	dashboardID := c.Param("dashboardId")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 

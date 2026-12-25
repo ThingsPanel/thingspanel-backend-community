@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
-func notificationUser(c *gin.Context) *utils.UserClaims {
+func notificationUser(c *endpoint.Call) *utils.UserClaims {
 	raw, _ := c.Get("claims")
 	user, _ := raw.(*utils.UserClaims)
 	key := c.GetHeader("x-api-key")
@@ -58,7 +58,7 @@ func allowedPolicy(group string) bool {
 	return false
 }
 
-func Policies(c *gin.Context) {
+func Policies(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	user := notificationUser(c)
 	if user == nil {
@@ -76,11 +76,11 @@ func Policies(c *gin.Context) {
 			out = append(out, p)
 		}
 	}
-	c.JSON(200, gin.H{"code": 200, "data": out})
+	c.JSON(200, map[string]any{"code": 200, "data": out})
 }
 
-func Notify(c *gin.Context) {
-	fail := func(code int) { c.JSON(code, gin.H{"code": code, "message": http.StatusText(code)}) }
+func Notify(c *endpoint.Call) {
+	fail := func(code int) { c.JSON(code, map[string]any{"code": code, "message": http.StatusText(code)}) }
 	user := notificationUser(c)
 	if user == nil {
 		fail(403)
@@ -88,7 +88,7 @@ func Notify(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16384)
 	var n service.NodeRedNotification
-	if c.ShouldBindJSON(&n) != nil || !n.Valid() {
+	if c.DecodeJSON(&n) != nil || !n.Valid() {
 		fail(400)
 		return
 	}
@@ -101,5 +101,5 @@ func Notify(c *gin.Context) {
 		fail(status)
 		return
 	}
-	c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"status": "accepted", "eventId": n.EventID, "notificationId": id}})
+	c.JSON(200, map[string]any{"code": 200, "message": "success", "data": map[string]any{"status": "accepted", "eventId": n.EventID, "notificationId": id}})
 }

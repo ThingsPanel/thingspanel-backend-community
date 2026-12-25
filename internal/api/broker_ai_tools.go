@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/brokeraitools"
 	"project/internal/brokercommands"
 	"project/internal/brokercontract"
 	"project/internal/brokersemantic"
 	"project/internal/brokerstate"
 	"project/internal/service"
+	"project/pkg/endpoint"
 )
 
 const (
@@ -27,7 +27,7 @@ const (
 // four fixed tool operations. The caller must invoke it before global
 // OperationLogs and before the v1 JWTAuth middleware group: OperationLogs
 // captures complete POST bodies, while delegated bearer tokens are not JWTs.
-func RegisterBrokerAIToolRoutes(router gin.IRoutes) {
+func RegisterBrokerAIToolRoutes(router *endpoint.Catalog) {
 	router.POST("/api/v1/broker-ai/delegations", issueBrokerAIToolDelegation)
 	router.POST("/api/v1/broker-ai/delegations/:id/revoke", revokeBrokerAIToolDelegation)
 	router.POST("/api/v1/broker-ai/tools/devices.describe", executeBrokerAITool("devices.describe"))
@@ -36,8 +36,8 @@ func RegisterBrokerAIToolRoutes(router gin.IRoutes) {
 	router.POST("/api/v1/broker-ai/tools/commands.getResult", executeBrokerAITool("commands.getResult"))
 }
 
-func brokerAIToolError(c *gin.Context, status int, category string) {
-	c.AbortWithStatusJSON(status, gin.H{"error": category})
+func brokerAIToolError(c *endpoint.Call, status int, category string) {
+	c.AbortWithStatusJSON(status, map[string]any{"error": category})
 }
 
 func brokerAIToolStatus(err error) (int, string) {
@@ -64,7 +64,7 @@ func brokerAIToolStatus(err error) (int, string) {
 	}
 }
 
-func singleHeader(c *gin.Context, name string) (string, bool) {
+func singleHeader(c *endpoint.Call, name string) (string, bool) {
 	values := c.Request.Header.Values(name)
 	if len(values) != 1 {
 		return "", false
@@ -72,7 +72,7 @@ func singleHeader(c *gin.Context, name string) (string, bool) {
 	return values[0], true
 }
 
-func brokerAIHumanToken(c *gin.Context) (string, bool) {
+func brokerAIHumanToken(c *endpoint.Call) (string, bool) {
 	if len(c.Request.Header.Values("Authorization")) != 0 || len(c.Request.Header.Values("x-api-key")) != 0 {
 		return "", false
 	}
@@ -83,7 +83,7 @@ func brokerAIHumanToken(c *gin.Context) (string, bool) {
 	return token, true
 }
 
-func brokerAIDelegatedToken(c *gin.Context) (string, bool) {
+func brokerAIDelegatedToken(c *endpoint.Call) (string, bool) {
 	if len(c.Request.Header.Values("x-token")) != 0 || len(c.Request.Header.Values("x-api-key")) != 0 {
 		return "", false
 	}
@@ -98,7 +98,7 @@ func brokerAIDelegatedToken(c *gin.Context) (string, bool) {
 	return parts[1], true
 }
 
-func decodeBrokerAIToolJSON(c *gin.Context, limit int64, target any) bool {
+func decodeBrokerAIToolJSON(c *endpoint.Call, limit int64, target any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil || len(bytes.TrimSpace(body)) == 0 || brokercontract.ValidateUniqueJSON(body) != nil {
@@ -119,7 +119,7 @@ func decodeBrokerAIToolJSON(c *gin.Context, limit int64, target any) bool {
 	return true
 }
 
-func validateEmptyRevokeBody(c *gin.Context) bool {
+func validateEmptyRevokeBody(c *endpoint.Call) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -137,7 +137,7 @@ func validateEmptyRevokeBody(c *gin.Context) bool {
 	return true
 }
 
-func issueBrokerAIToolDelegation(c *gin.Context) {
+func issueBrokerAIToolDelegation(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	token, ok := brokerAIHumanToken(c)
 	if !ok {
@@ -159,7 +159,7 @@ func issueBrokerAIToolDelegation(c *gin.Context) {
 	c.JSON(http.StatusCreated, issued)
 }
 
-func revokeBrokerAIToolDelegation(c *gin.Context) {
+func revokeBrokerAIToolDelegation(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	token, ok := brokerAIHumanToken(c)
 	if !ok {
@@ -177,8 +177,8 @@ func revokeBrokerAIToolDelegation(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func executeBrokerAITool(operation string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func executeBrokerAITool(operation string) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		c.Header("Cache-Control", "no-store")
 		token, ok := brokerAIDelegatedToken(c)
 		if !ok {

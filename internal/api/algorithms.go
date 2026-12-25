@@ -9,10 +9,10 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
-func RegisterAlgorithms(v1 *gin.RouterGroup) {
+func RegisterAlgorithms(v1 *endpoint.Scope) {
 	routes := v1.Group("algorithms")
 	routes.GET("", algorithmHandler("catalog"))
 	routes.POST("install", algorithmHandler("install"))
@@ -23,11 +23,11 @@ func RegisterAlgorithms(v1 *gin.RouterGroup) {
 	routes.GET("logs", algorithmHandler("logs"))
 }
 
-func algorithmError(c *gin.Context, status, code int, message string) {
-	c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+func algorithmError(c *endpoint.Call, status, code int, message string) {
+	c.AbortWithStatusJSON(status, map[string]any{"code": code, "message": message})
 }
 
-func algorithmTenant(c *gin.Context) (string, bool) {
+func algorithmTenant(c *endpoint.Call) (string, bool) {
 	if strings.TrimSpace(c.GetHeader("x-token")) == "" {
 		algorithmError(c, http.StatusUnauthorized, 200001, "authenticated user session required")
 		return "", false
@@ -47,8 +47,8 @@ func algorithmTenant(c *gin.Context) (string, bool) {
 	}
 }
 
-func algorithmHandler(action string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func algorithmHandler(action string) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		tenant, ok := algorithmTenant(c)
 		if !ok {
 			return
@@ -56,7 +56,7 @@ func algorithmHandler(action string) gin.HandlerFunc {
 		db := global.DB.WithContext(c.Request.Context())
 		var b algorithm.Binding
 		if c.Request.Method == http.MethodPost {
-			if err := c.ShouldBindJSON(&b); err != nil {
+			if err := c.DecodeJSON(&b); err != nil {
 				algorithmError(c, http.StatusBadRequest, 100002, "请求参数无效")
 				return
 			}
@@ -86,6 +86,6 @@ func algorithmHandler(action string) gin.HandlerFunc {
 			return
 		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Success", "data": data})
+		c.JSON(http.StatusOK, map[string]any{"code": 200, "message": "Success", "data": data})
 	}
 }

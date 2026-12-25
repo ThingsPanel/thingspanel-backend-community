@@ -1,14 +1,14 @@
 package apps
 
 import (
-	"github.com/gin-gonic/gin"
 	"project/internal/api"
+	"project/pkg/endpoint"
 )
 
 type MessagePush struct {
 }
 
-func (*MessagePush) Init(Router *gin.RouterGroup) {
+func (*MessagePush) Init(Router *endpoint.Scope) {
 	url := Router.Group("message_push")
 	{
 		// 增

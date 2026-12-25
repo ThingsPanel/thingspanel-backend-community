@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type CommandData struct{}
 
-func (*CommandData) InitCommandData(Router *gin.RouterGroup) {
+func (*CommandData) InitCommandData(Router *endpoint.Scope) {
 	commandDataApi := Router.Group("command/datas")
 	{
 		plans := commandDataApi.Group("plans")

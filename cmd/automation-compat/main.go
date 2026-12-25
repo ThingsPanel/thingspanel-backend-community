@@ -27,7 +27,7 @@ import (
 
 	"project/internal/automationcompat"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func main() {
@@ -56,10 +56,9 @@ func main() {
 		Sunset: cfg.Sunset,
 	})
 
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
+	r := endpoint.NewCatalog()
+	r.Use(endpoint.Recover())
+	r.GET("/healthz", func(c *endpoint.Call) { c.JSON(http.StatusOK, map[string]any{"ok": true}) })
 
 	v1 := r.Group("/api/v1")
 	if cfg.Mode == automationcompat.ModeTakeover {

@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Casbin struct{}
 
-func (*Casbin) Init(Router *gin.RouterGroup) {
+func (*Casbin) Init(Router *endpoint.Scope) {
 	url := Router.Group("casbin")
 	{
 		//角色-功能

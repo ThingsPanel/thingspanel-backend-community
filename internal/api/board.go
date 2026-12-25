@@ -6,14 +6,14 @@ import (
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type BoardApi struct{}
 
 // CreateBoard 创建看板
 // @Router   /api/v1/board [post]
-func (*BoardApi) CreateBoard(c *gin.Context) {
+func (*BoardApi) CreateBoard(c *endpoint.Call) {
 	var req model.CreateBoardReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -33,14 +33,14 @@ func (*BoardApi) CreateBoard(c *gin.Context) {
 
 // UpdateBoard 更新看板
 // @Router   /api/v1/board [put]
-func (*BoardApi) UpdateBoard(c *gin.Context) {
+func (*BoardApi) UpdateBoard(c *endpoint.Call) {
 	var req model.UpdateBoardReq
 	if !BindAndValidate(c, &req) {
 		return
 	}
 
 	// if req.Description == nil && req.Name == "" && req.HomeFlag == "" {
-	// 	c.JSON(http.StatusOK, gin.H{"code": 400, "message": "修改内容不能为空"})
+	// 	c.JSON(http.StatusOK, map[string]any{"code": 400, "message": "修改内容不能为空"})
 	// 	return
 	// }
 
@@ -58,7 +58,7 @@ func (*BoardApi) UpdateBoard(c *gin.Context) {
 
 // DeleteBoard 删除看板
 // @Router   /api/v1/board/{id} [delete]
-func (*BoardApi) DeleteBoard(c *gin.Context) {
+func (*BoardApi) DeleteBoard(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.Board.DeleteBoard(id)
 	if err != nil {
@@ -70,7 +70,7 @@ func (*BoardApi) DeleteBoard(c *gin.Context) {
 
 // GetBoardListByPage 看板分页查询
 // @Router   /api/v1/board [get]
-func (*BoardApi) HandleBoardListByPage(c *gin.Context) {
+func (*BoardApi) HandleBoardListByPage(c *endpoint.Call) {
 	var req model.GetBoardListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -86,7 +86,7 @@ func (*BoardApi) HandleBoardListByPage(c *gin.Context) {
 
 // GetBoard 看板详情查询
 // @Router   /api/v1/board/{id} [get]
-func (*BoardApi) HandleBoard(c *gin.Context) {
+func (*BoardApi) HandleBoard(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	board, err := service.GroupApp.Board.GetBoard(id, userClaims)
@@ -99,7 +99,7 @@ func (*BoardApi) HandleBoard(c *gin.Context) {
 
 // GetBoardListByTenantId 首页看板查询
 // @Router   /api/v1/board/home [get]
-func (*BoardApi) HandleBoardListByTenantId(c *gin.Context) {
+func (*BoardApi) HandleBoardListByTenantId(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
 	boardList, err := service.GroupApp.Board.GetBoardListByTenantId(userClaims.TenantID)
@@ -112,7 +112,7 @@ func (*BoardApi) HandleBoardListByTenantId(c *gin.Context) {
 
 // GetDeviceTotal 设备总数
 // @Router   /api/v1/board/device/total [get]
-func (*BoardApi) HandleDeviceTotal(c *gin.Context) {
+func (*BoardApi) HandleDeviceTotal(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
 	board := service.GroupApp.Board
@@ -126,7 +126,7 @@ func (*BoardApi) HandleDeviceTotal(c *gin.Context) {
 
 // GetDevice 设备信息
 // @Router   /api/v1/board/device [get]
-func (*BoardApi) HandleDevice(c *gin.Context) {
+func (*BoardApi) HandleDevice(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
 	board := service.GroupApp.Board
@@ -140,7 +140,7 @@ func (*BoardApi) HandleDevice(c *gin.Context) {
 
 // GetTenant 租户信息
 // @Router   /api/v1/board/tenant [get]
-func (*BoardApi) HandleTenant(c *gin.Context) {
+func (*BoardApi) HandleTenant(c *endpoint.Call) {
 	// TODO::不知道需不需要再次验证用户信息
 	users := service.UsersService{}
 	data, err := users.GetTenant(c)
@@ -153,7 +153,7 @@ func (*BoardApi) HandleTenant(c *gin.Context) {
 
 // GetTenantUserInfo 租户下用户信息
 // @Router   /api/v1/board/tenant/user/info [get]
-func (*BoardApi) HandleTenantUserInfo(c *gin.Context) {
+func (*BoardApi) HandleTenantUserInfo(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	tenantID := userClaims.TenantID
 	// 根据租户ID查询租户信息
@@ -173,7 +173,7 @@ func (*BoardApi) HandleTenantUserInfo(c *gin.Context) {
 
 // GetTenantDeviceInfo 租户下设备信息
 // @Router   /api/v1/board/tenant/device/info [get]
-func (*BoardApi) HandleTenantDeviceInfo(c *gin.Context) {
+func (*BoardApi) HandleTenantDeviceInfo(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
 	board := service.GroupApp.Board
@@ -187,7 +187,7 @@ func (*BoardApi) HandleTenantDeviceInfo(c *gin.Context) {
 
 // GetUserInfo 个人信息查询
 // @Router   /api/v1/board/user/info [get]
-func (*BoardApi) HandleUserInfo(c *gin.Context) {
+func (*BoardApi) HandleUserInfo(c *endpoint.Call) {
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
 	// 根据租户ID查询租户信息
@@ -206,7 +206,7 @@ func (*BoardApi) HandleUserInfo(c *gin.Context) {
 
 // UpdateUserInfo 更新个人信息
 // @Router   /api/v1/board/user/update [post]
-func (*BoardApi) UpdateUserInfo(c *gin.Context) {
+func (*BoardApi) UpdateUserInfo(c *endpoint.Call) {
 	var param model.UsersUpdateReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -225,7 +225,7 @@ func (*BoardApi) UpdateUserInfo(c *gin.Context) {
 
 // UpdateUserInfoPassword 更新个人密码
 // @Router   /api/v1/board/user/update/password [post]
-func (*BoardApi) UpdateUserInfoPassword(c *gin.Context) {
+func (*BoardApi) UpdateUserInfoPassword(c *endpoint.Call) {
 	var param model.UsersUpdatePasswordReq
 	if !BindAndValidate(c, &param) {
 		return
@@ -244,7 +244,7 @@ func (*BoardApi) UpdateUserInfoPassword(c *gin.Context) {
 
 // GetDeviceTrend 获取设备在线趋势
 // @Router   /api/v1/board/trend [get]
-func (*BoardApi) GetDeviceTrend(c *gin.Context) {
+func (*BoardApi) GetDeviceTrend(c *endpoint.Call) {
 	var deviceTrendReq model.DeviceTrendReq
 	if !BindAndValidate(c, &deviceTrendReq) {
 		return

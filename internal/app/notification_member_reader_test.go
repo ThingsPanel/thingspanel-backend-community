@@ -5,16 +5,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestNotificationMemberReaderEnvironmentFailsClosed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	t.Setenv("NOTIFICATION_MEMBER_READER_TOKEN", "")
 	t.Setenv("NOTIFICATION_MEMBER_READER_DEPLOYMENTS", "deployment-a")
 
 	reader := NewNotificationMemberReaderFromEnv()
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/notification/source-members/member-a?tenantId=tenant-a&contactField=email", nil))
@@ -24,12 +24,12 @@ func TestNotificationMemberReaderEnvironmentFailsClosed(t *testing.T) {
 }
 
 func TestNotificationMemberReaderEnvironmentParsesDeploymentIdentity(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	t.Setenv("NOTIFICATION_MEMBER_READER_TOKEN", "0123456789abcdef0123456789abcdef")
 	t.Setenv("NOTIFICATION_MEMBER_READER_DEPLOYMENTS", "deployment-a, deployment-b")
 
 	reader := NewNotificationMemberReaderFromEnv()
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/notification/source-members/member-a?tenantId=tenant-a&contactField=email", nil))
@@ -39,7 +39,7 @@ func TestNotificationMemberReaderEnvironmentParsesDeploymentIdentity(t *testing.
 
 	t.Setenv("NOTIFICATION_MEMBER_READER_DEPLOYMENTS", "deployment-a,,deployment-b")
 	reader = NewNotificationMemberReaderFromEnv()
-	engine = gin.New()
+	engine = endpoint.NewCatalog()
 	engine.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	response = httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/notification/source-members/member-a?tenantId=tenant-a&contactField=email", nil))

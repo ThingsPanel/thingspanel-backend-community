@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/redis/go-redis/v9"
@@ -25,6 +24,7 @@ import (
 	"project/internal/middleware"
 	"project/internal/model"
 	"project/internal/query"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -108,9 +108,7 @@ func (r *wsAuthSQLRecorder) snapshot() []string {
 }
 
 func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testing.T) {
-	previousGinMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { gin.SetMode(previousGinMode) })
+
 	t.Setenv("TP_AUTH_OWNER", "")
 	redisClient := startWSAuthTestRedis(t)
 	recorder := &wsAuthSQLRecorder{Interface: logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Info})}
@@ -177,7 +175,7 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 	api := &TelemetryDataApi{}
 	cases := []struct {
 		name    string
-		handler gin.HandlerFunc
+		handler endpoint.Handler
 		kind    string
 		batch   bool
 	}{
@@ -189,9 +187,9 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			request := func(payload map[string]interface{}) (*websocket.Conn, <-chan error) {
-				router := gin.New()
+				router := endpoint.NewCatalog()
 				done := make(chan error, 1)
-				router.GET("/ws", func(c *gin.Context) { tc.handler(c); done <- nil })
+				router.GET("/ws", func(c *endpoint.Call) { tc.handler(c); done <- nil })
 				server := httptest.NewServer(router)
 				t.Cleanup(server.Close)
 				u, _ := url.Parse(server.URL)

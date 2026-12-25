@@ -10,9 +10,9 @@ import (
 	"project/internal/query"
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
 func TestSharedHTTPInstallationScope(t *testing.T) {
@@ -52,7 +52,7 @@ func TestSharedHTTPInstallationScope(t *testing.T) {
 	id := &middleware.PluginRuntimeIdentity{TenantID: "", PluginInstance: "http-adapter", ServiceIdentifier: "HTTP", Generation: 2}
 	check := func(device string, identity *middleware.PluginRuntimeIdentity, want bool) {
 		t.Helper()
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c := endpoint.NewCall(httptest.NewRecorder(), nil)
 		c.Set(middleware.PluginRuntimeIdentityKey, identity)
 		if got := pluginMayReadDevice(c, model.GetDeviceConfigReq{DeviceId: device}); got != want {
 			t.Fatalf("device %s allowed=%v want %v", device, got, want)

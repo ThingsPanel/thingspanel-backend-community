@@ -1,6 +1,6 @@
 package automationcompat
 
-import "github.com/gin-gonic/gin"
+import "project/pkg/endpoint"
 
 // Routes registers the legacy paths on a group that is already rooted where the
 // old endpoints live.
@@ -15,7 +15,7 @@ import "github.com/gin-gonic/gin"
 // would either panic on a duplicate route or double-execute every activation.
 // A33 drops the old registrations in the same commit that mounts this one — see
 // docs/A30-consumer-ledger-2026-10-26.md, "接管步骤".
-func (h *Handlers) Routes(g *gin.RouterGroup) {
+func (h *Handlers) Routes(g *endpoint.Scope) {
 	// Scenes: the old "manual" object — actions only, executed on demand.
 	g.GET("/scene", h.SceneList)
 	g.GET("/scene/detail/:id", h.SceneDetail)
@@ -36,7 +36,7 @@ func (h *Handlers) Routes(g *gin.RouterGroup) {
 
 // OpsRoutes registers the operational endpoints. They always live under
 // /compat, in both mounts, so a probe can never shadow a real endpoint.
-func (h *Handlers) OpsRoutes(v1 *gin.RouterGroup) {
+func (h *Handlers) OpsRoutes(v1 *endpoint.Scope) {
 	g := v1.Group("/compat")
 	g.GET("/stats", h.Stats)
 	g.GET("/metrics", h.Metrics)
@@ -47,13 +47,13 @@ func (h *Handlers) OpsRoutes(v1 *gin.RouterGroup) {
 // This is what runs today: old clients keep talking to the old engine, and the
 // adapter answers the same requests on a parallel path, so the smoke script can
 // replay real payloads without a single device being switched twice.
-func MountShadow(v1 *gin.RouterGroup, h *Handlers) {
+func MountShadow(v1 *endpoint.Scope, h *Handlers) {
 	h.Routes(v1.Group("/compat"))
 	h.OpsRoutes(v1)
 }
 
 // Mount registers the adapter at the real legacy paths. A33 calls this.
-func Mount(v1 *gin.RouterGroup, h *Handlers) {
+func Mount(v1 *endpoint.Scope, h *Handlers) {
 	h.Routes(v1)
 	h.OpsRoutes(v1)
 }

@@ -6,16 +6,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/viper"
+	"project/pkg/endpoint"
 )
 
 func TestThingsVisPublicAPIBaseURL(t *testing.T) {
 	t.Setenv("GOTP_THINGSVIS_PUBLIC_API_BASE_URL", "")
-	gin.SetMode(gin.TestMode)
+
 	request := httptest.NewRequest(http.MethodPost, "http://localhost:18080/api/v1/test", nil)
 	request.Header.Set("Origin", "http://localhost:18080")
-	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context := endpoint.NewCall(httptest.NewRecorder(), nil)
 	context.Request = request
 
 	t.Cleanup(func() { viper.Set("thingsvis.public_api_base_url", nil) })
@@ -75,7 +75,6 @@ func TestRequestPublicOriginUsesBrowserOrigin(t *testing.T) {
 		},
 	}
 
-	gin.SetMode(gin.TestMode)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "http://"+tt.host+"/api/v1/test", nil)
@@ -86,7 +85,7 @@ func TestRequestPublicOriginUsesBrowserOrigin(t *testing.T) {
 			if tt.tlsEnabled {
 				request.TLS = &tls.ConnectionState{}
 			}
-			context, _ := gin.CreateTestContext(httptest.NewRecorder())
+			context := endpoint.NewCall(httptest.NewRecorder(), nil)
 			context.Request = request
 
 			origin, err := requestPublicOrigin(context)
@@ -101,12 +100,12 @@ func TestRequestPublicOriginUsesBrowserOrigin(t *testing.T) {
 }
 
 func TestRequestPublicOriginRejectsForeignOrigin(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	request := httptest.NewRequest(http.MethodPost, "https://c.thingspanel.cn/api/v1/test", nil)
 	request.Host = "c.thingspanel.cn"
 	request.Header.Set("Origin", "https://attacker.example")
 	request.Header.Set("X-Forwarded-Proto", "https")
-	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context := endpoint.NewCall(httptest.NewRecorder(), nil)
 	context.Request = request
 
 	origin, err := requestPublicOrigin(context)
@@ -119,7 +118,7 @@ func TestRequestPublicOriginRejectsForeignOrigin(t *testing.T) {
 }
 
 func TestCommunitySessionAuthorizationPrefersXToken(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+
 	tests := []struct {
 		name          string
 		xToken        string
@@ -133,7 +132,7 @@ func TestCommunitySessionAuthorizationPrefersXToken(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			context, _ := gin.CreateTestContext(httptest.NewRecorder())
+			context := endpoint.NewCall(httptest.NewRecorder(), nil)
 			context.Request = httptest.NewRequest(http.MethodPost, "http://localhost/test", nil)
 			context.Request.Header.Set("x-token", tt.xToken)
 			context.Request.Header.Set("Authorization", tt.authorization)

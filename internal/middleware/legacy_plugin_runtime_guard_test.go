@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestLegacyPluginRuntimeGuardRejectsBeforeOwnerSideEffects(t *testing.T) {
 	for _, credential := range []string{"", "Bearer user-session", "Bearer stale-plugin-session"} {
 		t.Run(credential, func(t *testing.T) {
-			engine := gin.New()
+			engine := endpoint.NewCatalog()
 			calls := 0
-			engine.POST("/runtime", RejectUnboundPluginRuntime(), func(c *gin.Context) {
+			engine.POST("/runtime", RejectUnboundPluginRuntime(), func(c *endpoint.Call) {
 				calls++
-				c.JSON(http.StatusOK, gin.H{"secret": "must-not-be-returned"})
+				c.JSON(http.StatusOK, map[string]any{"secret": "must-not-be-returned"})
 			})
 			request := httptest.NewRequest(http.MethodPost, "/runtime", strings.NewReader(`{"service_identifier":"known-service","instance_id":"invented-instance","tenant_id":"other-tenant"}`))
 			request.Header.Set("Authorization", credential)

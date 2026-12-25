@@ -14,9 +14,9 @@ import (
 	"project/pkg/global"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
+	"project/pkg/endpoint"
 )
 
 // Plugin one-click installation (docs/PLUGIN-INSTALL-UI-DESIGN.md). Handlers are thin: the single implementation of
@@ -91,7 +91,7 @@ func toInstallView(i *plugininstall.Installation, events []plugininstall.Event) 
 		MaintainedAt: i.MaintainedAt, UpdatedAt: i.UpdatedAt, Events: events}
 }
 
-func installFail(c *gin.Context, err error) {
+func installFail(c *endpoint.Call, err error) {
 	status, code, msg := http.StatusInternalServerError, "PLUGIN_INSTALL_FAILED", "request failed"
 	switch {
 	case errors.Is(err, plugininstall.ErrNotFound), errors.Is(err, plugininstall.ErrUnknownPlugin):
@@ -104,20 +104,20 @@ func installFail(c *gin.Context, err error) {
 		status, code, msg = http.StatusServiceUnavailable, "AGENT_OFFLINE", "the host agent is not reachable"
 	}
 	c.Header("Cache-Control", "no-store")
-	c.AbortWithStatusJSON(status, gin.H{"code": status, "message": msg, "data": gin.H{"errorCode": code}})
+	c.AbortWithStatusJSON(status, map[string]any{"code": status, "message": msg, "data": map[string]any{"errorCode": code}})
 }
 
-func installGuard(c *gin.Context) (string, *plugininstall.Engine, bool) {
+func installGuard(c *endpoint.Call) (string, *plugininstall.Engine, bool) {
 	value, _ := c.Get("claims")
 	claims, ok := value.(*utils.UserClaims)
 	if !ok || claims.Authority != "SYS_ADMIN" || claims.Delegated {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "message": "platform administrator required"})
+		c.AbortWithStatusJSON(http.StatusForbidden, map[string]any{"code": http.StatusForbidden, "message": "platform administrator required"})
 		return "", nil, false
 	}
 	engine := pluginInstallEngine()
 	if engine == nil {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "message": "plugin installation is not configured on this host",
-			"data": gin.H{"errorCode": "PLUGIN_INSTALL_NOT_CONFIGURED"}})
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, map[string]any{"code": http.StatusServiceUnavailable, "message": "plugin installation is not configured on this host",
+			"data": map[string]any{"errorCode": "PLUGIN_INSTALL_NOT_CONFIGURED"}})
 		return "", nil, false
 	}
 	c.Header("Cache-Control", "no-store")
@@ -127,7 +127,7 @@ func installGuard(c *gin.Context) (string, *plugininstall.Engine, bool) {
 }
 
 // GET /api/v1/plugin/catalog
-func PluginInstallCatalog(c *gin.Context) {
+func PluginInstallCatalog(c *endpoint.Call) {
 	tenant, engine, ok := installGuard(c)
 	if !ok {
 		return
@@ -137,9 +137,9 @@ func PluginInstallCatalog(c *gin.Context) {
 		installFail(c, err)
 		return
 	}
-	out := make([]gin.H, 0, len(items))
+	out := make([]map[string]any, 0, len(items))
 	for _, it := range items {
-		out = append(out, gin.H{"id": it.ID, "display_name": it.DisplayName, "version": it.Version, "description": it.Description,
+		out = append(out, map[string]any{"id": it.ID, "display_name": it.DisplayName, "version": it.Version, "description": it.Description,
 			"service_identifier": it.ServiceIdentifier, "fields": it.EnvUser, "installation": toInstallView(it.Installation, nil)})
 	}
 	c.Set("data", out)
@@ -151,14 +151,14 @@ type installBody struct {
 }
 
 // POST /api/v1/plugin/installs  (header Idempotency-Key)
-func PluginInstallCreate(c *gin.Context) {
+func PluginInstallCreate(c *endpoint.Call) {
 	tenant, engine, ok := installGuard(c)
 	if !ok {
 		return
 	}
 	var body installBody
-	if err := c.ShouldBindJSON(&body); err != nil || body.PluginID == "" {
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": http.StatusBadRequest, "message": "invalid request"})
+	if err := c.DecodeJSON(&body); err != nil || body.PluginID == "" {
+		c.AbortWithStatusJSON(http.StatusBadRequest, map[string]any{"code": http.StatusBadRequest, "message": "invalid request"})
 		return
 	}
 	key := c.GetHeader("Idempotency-Key")
@@ -174,7 +174,7 @@ func PluginInstallCreate(c *gin.Context) {
 }
 
 // GET /api/v1/plugin/installs
-func PluginInstallList(c *gin.Context) {
+func PluginInstallList(c *endpoint.Call) {
 	tenant, engine, ok := installGuard(c)
 	if !ok {
 		return
@@ -192,7 +192,7 @@ func PluginInstallList(c *gin.Context) {
 }
 
 // GET /api/v1/plugin/installs/:id
-func PluginInstallGet(c *gin.Context) {
+func PluginInstallGet(c *endpoint.Call) {
 	tenant, engine, ok := installGuard(c)
 	if !ok {
 		return
@@ -206,14 +206,14 @@ func PluginInstallGet(c *gin.Context) {
 }
 
 // PUT /api/v1/plugin/installs/:id/config   {config:{...}}  (omitted secret fields stay unchanged)
-func PluginInstallConfig(c *gin.Context) {
+func PluginInstallConfig(c *endpoint.Call) {
 	tenant, engine, ok := installGuard(c)
 	if !ok {
 		return
 	}
 	var body installBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": http.StatusBadRequest, "message": "invalid request"})
+	if err := c.DecodeJSON(&body); err != nil {
+		c.AbortWithStatusJSON(http.StatusBadRequest, map[string]any{"code": http.StatusBadRequest, "message": "invalid request"})
 		return
 	}
 	row, err := engine.UpdateConfig(c.Request.Context(), tenant, c.Param("id"), body.Config)
@@ -224,8 +224,8 @@ func PluginInstallConfig(c *gin.Context) {
 	c.Set("data", toInstallView(row, nil))
 }
 
-func installAction(do func(*plugininstall.Engine, context.Context, string, string) (*plugininstall.Installation, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func installAction(do func(*plugininstall.Engine, context.Context, string, string) (*plugininstall.Installation, error)) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		tenant, engine, ok := installGuard(c)
 		if !ok {
 			return

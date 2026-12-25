@@ -2,8 +2,8 @@ package nodered
 
 import (
 	"encoding/json"
-	"github.com/gin-gonic/gin"
 	"net/http/httptest"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 	"strings"
 	"testing"
@@ -18,7 +18,7 @@ func TestEntry(t *testing.T) {
 	check := func(body string, code int, state string) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c := endpoint.NewCall(w, nil)
 		method := "GET"
 		if body != "" {
 			method = "PUT"

@@ -2,10 +2,10 @@ package api
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/http/httptest"
 	"project/internal/northbound"
+	"project/pkg/endpoint"
 	"testing"
 )
 
@@ -22,7 +22,7 @@ func TestCloudNorthboundProxy(t *testing.T) {
 	cfg := old
 	cfg.EncoreBaseURL = fake.URL
 	northbound.Configure(cfg)
-	e := gin.New()
+	e := endpoint.NewCatalog()
 	e.Any("/api/v1/northbound/*path", new(NorthboundSourceApi).HandleProxy)
 	for _, tc := range []struct {
 		path, token string

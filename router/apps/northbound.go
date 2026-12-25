@@ -3,7 +3,7 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Northbound struct {
@@ -13,7 +13,7 @@ type Northbound struct {
 //
 // /api/v1/northbound/* 是纯传输代理，Authorization 原样转发给北向服务，本地不做
 // 授权判定；/api/v1/northbound-source/* 是本机源端状态，只读。
-func (*Northbound) InitNorthbound(Router *gin.RouterGroup) {
+func (*Northbound) InitNorthbound(Router *endpoint.Scope) {
 	url := Router.Group("northbound-source")
 	{
 		url.GET("/status", api.Controllers.NorthboundSourceApi.HandleSourceStatus)

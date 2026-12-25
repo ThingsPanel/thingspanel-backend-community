@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/redis/go-redis/v9"
@@ -20,6 +19,7 @@ import (
 	"project/internal/middleware"
 	"project/internal/model"
 	"project/internal/query"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 )
 
@@ -52,9 +52,7 @@ func (*telemetryPingBarrier) ProcessPipelineHook(next redis.ProcessPipelineHook)
 }
 
 func TestTelemetryWSWriterFailureConcurrentPing(t *testing.T) {
-	oldMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { gin.SetMode(oldMode) })
+
 	t.Setenv("TP_AUTH_OWNER", "")
 	redisClient := startWSAuthTestRedis(t)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
@@ -99,7 +97,7 @@ func TestTelemetryWSWriterFailureConcurrentPing(t *testing.T) {
 	api := &TelemetryDataApi{}
 	for _, tc := range []struct {
 		name    string
-		handler gin.HandlerFunc
+		handler endpoint.Handler
 		keys    bool
 	}{{"current", api.ServeCurrentDataByWS, false}, {"keys", api.ServeCurrentDataByKey, true}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,8 +109,8 @@ func TestTelemetryWSWriterFailureConcurrentPing(t *testing.T) {
 			global.TPWSManager = global.NewWSManager()
 			defer func() { barrier.unblock(); _ = caseRedis.Close(); global.REDIS = redisClient }()
 			done := make(chan interface{}, 1)
-			router := gin.New()
-			router.GET("/ws", func(c *gin.Context) { defer func() { done <- recover() }(); tc.handler(c) })
+			router := endpoint.NewCatalog()
+			router.GET("/ws", func(c *endpoint.Call) { defer func() { done <- recover() }(); tc.handler(c) })
 			server := httptest.NewUnstartedServer(router)
 			listener := &statusFaultListener{Listener: server.Listener, accepted: make(chan *statusFaultConn, 1)}
 			server.Listener = listener

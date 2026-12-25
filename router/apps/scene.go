@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type Scene struct{}
 
-func (*Scene) Init(Router *gin.RouterGroup) {
+func (*Scene) Init(Router *endpoint.Scope) {
 	url := Router.Group("scene")
 	{
 		// 新增

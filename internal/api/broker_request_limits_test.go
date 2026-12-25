@@ -10,20 +10,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestBrokerCommandPlanBodyLimitsRejectsKnownOversizeBeforeBodyLogger(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+
+	router := endpoint.NewCatalog()
 	router.Use(BrokerCommandPlanBodyLimits())
 	loggerCalled, serviceCalled := false, false
-	router.Use(func(c *gin.Context) {
+	router.Use(func(c *endpoint.Call) {
 		loggerCalled = true
 		_, _ = io.ReadAll(c.Request.Body)
 		c.Next()
 	})
-	router.POST(commandPlanPathPrefix+"preview", func(c *gin.Context) {
+	router.POST(commandPlanPathPrefix+"preview", func(c *endpoint.Call) {
 		serviceCalled = true
 		c.Status(http.StatusOK)
 	})
@@ -44,17 +44,17 @@ func TestBrokerCommandPlanBodyLimitsRejectsKnownOversizeBeforeBodyLogger(t *test
 }
 
 func TestBrokerCommandPlanBodyLimitsRejectsUnknownOversizeBeforeLogger(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+
+	router := endpoint.NewCatalog()
 	router.Use(BrokerCommandPlanBodyLimits())
 	loggerCalled := false
 	serviceCalled := false
-	router.Use(func(c *gin.Context) {
+	router.Use(func(c *endpoint.Call) {
 		loggerCalled = true
 		_, _ = io.ReadAll(c.Request.Body)
 		c.Next()
 	})
-	router.POST(commandPlanPathPrefix+"preview", func(c *gin.Context) {
+	router.POST(commandPlanPathPrefix+"preview", func(c *endpoint.Call) {
 		body, err := io.ReadAll(c.Request.Body)
 		var decoded map[string]any
 		if err != nil || len(body) == 0 || jsonUnmarshal(body, &decoded) != nil {
@@ -86,17 +86,17 @@ func TestBrokerCommandPlanBodyLimitsRejectsUnknownOversizeBeforeLogger(t *testin
 }
 
 func TestBrokerCommandPlanBodyLimitsReplaysValidBodyToLoggerAndHandler(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+
+	router := endpoint.NewCatalog()
 	router.Use(BrokerCommandPlanBodyLimits())
 	const wantBody = `{"value":"你好"}`
 	var loggerBody, handlerBody []byte
-	router.Use(func(c *gin.Context) {
+	router.Use(func(c *endpoint.Call) {
 		loggerBody, _ = io.ReadAll(c.Request.Body)
 		c.Request.Body = io.NopCloser(bytes.NewReader(loggerBody))
 		c.Next()
 	})
-	router.POST(commandPlanPathPrefix+"preview", func(c *gin.Context) {
+	router.POST(commandPlanPathPrefix+"preview", func(c *endpoint.Call) {
 		handlerBody, _ = io.ReadAll(c.Request.Body)
 		c.Status(http.StatusOK)
 	})
@@ -118,12 +118,12 @@ func TestBrokerCommandPlanBodyLimitsReplaysValidBodyToLoggerAndHandler(t *testin
 }
 
 func TestBrokerCommandPlanBodyLimitsLeavesOtherRequestsUntouched(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+
+	router := endpoint.NewCatalog()
 	router.Use(BrokerCommandPlanBodyLimits())
 	var readErr error
 	var readBytes int
-	router.POST("/api/v1/command/datas/plans-other/preview", func(c *gin.Context) {
+	router.POST("/api/v1/command/datas/plans-other/preview", func(c *endpoint.Call) {
 		body, err := io.ReadAll(c.Request.Body)
 		readErr, readBytes = err, len(body)
 		c.Status(http.StatusNoContent)

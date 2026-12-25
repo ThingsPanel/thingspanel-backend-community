@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type SysFunction struct{}
 
-func (*SysFunction) Init(Router *gin.RouterGroup) {
+func (*SysFunction) Init(Router *endpoint.Scope) {
 	url := Router.Group("sys_function")
 	{
 		// 改

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 const commandPlanPathPrefix = "/api/v1/command/datas/plans/"
@@ -15,8 +15,8 @@ const commandPlanPathPrefix = "/api/v1/command/datas/plans/"
 // BrokerCommandPlanBodyLimits must run before middleware that reads or logs
 // request bodies. The route handlers keep their own decoder limit as a second
 // boundary; this middleware protects earlier global body readers.
-func BrokerCommandPlanBodyLimits() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func BrokerCommandPlanBodyLimits() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		if c.Request.Method == http.MethodPost && strings.HasPrefix(c.Request.URL.Path, commandPlanPathPrefix) {
 			if c.Request.ContentLength > maxCommandPlanBody {
 				commandPlanError(c, http.StatusRequestEntityTooLarge, "invalid_request")

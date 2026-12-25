@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -23,6 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 	"project/internal/middleware"
 	"project/internal/model"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -73,10 +73,10 @@ func TestAPIKeyLiveDatabaseAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	redisClient := startLiveAPIKeyRedis(t)
-	oldDB, oldRedis, oldGin := global.DB, global.REDIS, gin.Mode()
+	oldDB, oldRedis := global.DB, global.REDIS
 	global.DB, global.REDIS = db, redisClient
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { global.DB, global.REDIS = oldDB, oldRedis; gin.SetMode(oldGin) })
+
+	t.Cleanup(func() { global.DB, global.REDIS = oldDB, oldRedis })
 	previousOutput := logrus.StandardLogger().Out
 	logrus.SetOutput(&appLogs)
 	t.Cleanup(func() { logrus.SetOutput(previousOutput) })
@@ -94,13 +94,13 @@ func TestAPIKeyLiveDatabaseAuthentication(t *testing.T) {
 	}
 	trace.Reset()
 	appLogs.Reset()
-	engine := gin.New()
+	engine := endpoint.NewCatalog()
 	engine.Use(middleware.JWTAuth())
 	handlerCalls := 0
-	engine.GET("/", func(c *gin.Context) {
+	engine.GET("/", func(c *endpoint.Call) {
 		handlerCalls++
 		claims := c.MustGet("claims").(*utils.UserClaims)
-		c.JSON(http.StatusOK, gin.H{"id": claims.ID, "tenant": claims.TenantID, "authority": claims.Authority})
+		c.JSON(http.StatusOK, map[string]any{"id": claims.ID, "tenant": claims.TenantID, "authority": claims.Authority})
 	})
 	httpCall := func(token string) (int, map[string]interface{}) {
 		t.Helper()

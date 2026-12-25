@@ -3,13 +3,13 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DataScript struct {
 }
 
-func (*DataScript) Init(Router *gin.RouterGroup) {
+func (*DataScript) Init(Router *endpoint.Scope) {
 	url := Router.Group("data_script")
 	{
 		// 增

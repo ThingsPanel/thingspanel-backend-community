@@ -5,14 +5,14 @@ import (
 	service "project/internal/service"
 	"project/pkg/errcode"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DataScriptApi struct{}
 
 // CreateDataScript 创建数据处理脚本
 // @Router   /api/v1/data_script [post]
-func (*DataScriptApi) CreateDataScript(c *gin.Context) {
+func (*DataScriptApi) CreateDataScript(c *endpoint.Call) {
 	var req model.CreateDataScriptReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -28,7 +28,7 @@ func (*DataScriptApi) CreateDataScript(c *gin.Context) {
 
 // UpdateDataScript 更新数据处理脚本
 // @Router   /api/v1/data_script [put]
-func (*DataScriptApi) UpdateDataScript(c *gin.Context) {
+func (*DataScriptApi) UpdateDataScript(c *endpoint.Call) {
 	var req model.UpdateDataScriptReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -50,7 +50,7 @@ func (*DataScriptApi) UpdateDataScript(c *gin.Context) {
 
 // DeleteDataScript 删除数据处理脚本
 // @Router   /api/v1/data_script/{id} [delete]
-func (*DataScriptApi) DeleteDataScript(c *gin.Context) {
+func (*DataScriptApi) DeleteDataScript(c *endpoint.Call) {
 	id := c.Param("id")
 	err := service.GroupApp.DataScript.DeleteDataScript(id)
 	if err != nil {
@@ -62,7 +62,7 @@ func (*DataScriptApi) DeleteDataScript(c *gin.Context) {
 
 // GetDataScriptListByPage 数据处理脚本分页查询
 // @Router   /api/v1/data_script [get]
-func (*DataScriptApi) HandleDataScriptListByPage(c *gin.Context) {
+func (*DataScriptApi) HandleDataScriptListByPage(c *endpoint.Call) {
 	var req model.GetDataScriptListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -77,7 +77,7 @@ func (*DataScriptApi) HandleDataScriptListByPage(c *gin.Context) {
 }
 
 // /api/v1/data_script/quiz
-func (*DataScriptApi) QuizDataScript(c *gin.Context) {
+func (*DataScriptApi) QuizDataScript(c *endpoint.Call) {
 	var req model.QuizDataScriptReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -92,7 +92,7 @@ func (*DataScriptApi) QuizDataScript(c *gin.Context) {
 }
 
 // /api/v1/data_script/enable [put]
-func (*DataScriptApi) EnableDataScript(c *gin.Context) {
+func (*DataScriptApi) EnableDataScript(c *endpoint.Call) {
 	var req model.EnableDataScriptReq
 	if !BindAndValidate(c, &req) {
 		return

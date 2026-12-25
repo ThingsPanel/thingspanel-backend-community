@@ -4,14 +4,14 @@ import (
 	model "project/internal/model"
 	service "project/internal/service"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type DataPolicyApi struct{}
 
 // UpdateDataPolicy 更新数据清理
 // @Router   /api/v1/datapolicy [put]
-func (*DataPolicyApi) UpdateDataPolicy(c *gin.Context) {
+func (*DataPolicyApi) UpdateDataPolicy(c *endpoint.Call) {
 	var req model.UpdateDataPolicyReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -27,7 +27,7 @@ func (*DataPolicyApi) UpdateDataPolicy(c *gin.Context) {
 
 // GetDataPolicyListByPage 数据清理分页查询
 // @Router   /api/v1/datapolicy [get]
-func (*DataPolicyApi) HandleDataPolicyListByPage(c *gin.Context) {
+func (*DataPolicyApi) HandleDataPolicyListByPage(c *endpoint.Call) {
 	var req model.GetDataPolicyListByPageReq
 	if !BindAndValidate(c, &req) {
 		return

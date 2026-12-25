@@ -8,7 +8,7 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // SystemMonitorApi 系统监控API
@@ -22,7 +22,7 @@ type SystemMonitorApi struct{}
 // @Produce  json
 // @Success 200 {object} response.Response
 // @Router /api/v1/system/metrics/current [get]
-func (api *SystemMonitorApi) GetCurrentSystemMetrics(c *gin.Context) {
+func (api *SystemMonitorApi) GetCurrentSystemMetrics(c *endpoint.Call) {
 	// 判断是否超管
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	if userClaims.Authority != "SYS_ADMIN" {
@@ -47,7 +47,7 @@ func (api *SystemMonitorApi) GetCurrentSystemMetrics(c *gin.Context) {
 // @Param hours query int false "查询小时数，默认24小时" default(24)
 // @Success 200 {object} response.Response
 // @Router /api/v1/system/metrics/history [get]
-func (api *SystemMonitorApi) GetHistorySystemMetrics(c *gin.Context) {
+func (api *SystemMonitorApi) GetHistorySystemMetrics(c *endpoint.Call) {
 	// 判断是否超管
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	if userClaims.Authority != "SYS_ADMIN" {

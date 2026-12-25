@@ -7,7 +7,7 @@ import (
 	"project/internal/middleware"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 func TestPluginIdentityAccessScope(t *testing.T) {
@@ -49,7 +49,7 @@ func TestManagedIdentityIssueScopeByRole(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
+			c := endpoint.NewCall(w, nil)
 			c.Set("claims", &tt.claims)
 			scope, ok := managedIdentityScope(c)
 			if scope != tt.wantScope || ok != tt.wantOK {

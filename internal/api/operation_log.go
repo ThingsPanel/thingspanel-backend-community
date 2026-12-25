@@ -5,14 +5,14 @@ import (
 	service "project/internal/service"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type OperationLogsApi struct{}
 
 // GetListByPage 操作日志分页查询
 // @Router   /api/v1/operation_logs [get]
-func (*OperationLogsApi) HandleListByPage(c *gin.Context) {
+func (*OperationLogsApi) HandleListByPage(c *endpoint.Call) {
 	var req model.GetOperationLogListByPageReq
 	if !BindAndValidate(c, &req) {
 		return

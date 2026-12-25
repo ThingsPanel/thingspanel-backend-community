@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"project/internal/dal"
+	"project/pkg/endpoint"
 )
 
 var (
@@ -91,11 +91,11 @@ func (v *APIKeyValidator) DeleteCache(apiKey string) error {
 }
 
 // 中间件示例用法
-func ValidateAPIKeyMiddleware(validator *APIKeyValidator) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func ValidateAPIKeyMiddleware(validator *APIKeyValidator) endpoint.Handler {
+	return func(c *endpoint.Call) {
 		apiKey := c.GetHeader("X-API-Key")
 		if apiKey == "" {
-			c.JSON(401, gin.H{"code": 40001, "message": "Missing API Key"})
+			c.JSON(401, map[string]any{"code": 40001, "message": "Missing API Key"})
 			c.Abort()
 			return
 		}
@@ -104,11 +104,11 @@ func ValidateAPIKeyMiddleware(validator *APIKeyValidator) gin.HandlerFunc {
 		if err != nil {
 			switch err {
 			case ErrAPIKeyNotFound:
-				c.JSON(401, gin.H{"code": 40001, "message": "Invalid API Key"})
+				c.JSON(401, map[string]any{"code": 40001, "message": "Invalid API Key"})
 			case ErrAPIKeyDisabled:
-				c.JSON(401, gin.H{"code": 40002, "message": "API Key Disabled"})
+				c.JSON(401, map[string]any{"code": 40002, "message": "API Key Disabled"})
 			default:
-				c.JSON(500, gin.H{"code": 50001, "message": "Internal Server Error"})
+				c.JSON(500, map[string]any{"code": 50001, "message": "Internal Server Error"})
 			}
 			c.Abort()
 			return

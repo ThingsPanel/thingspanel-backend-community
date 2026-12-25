@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -164,6 +165,22 @@ def wait_healthy(expected):
     raise RuntimeError('Native service verification failed')
 
 
+def read_tenant_endpoint(request):
+    # Only replay acceptance reads. Do not retry a login or an access denial here.
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if response.status != 200:
+                    raise RuntimeError('Acceptance tenant native API failed')
+                return json.load(response)
+        except (socket.timeout, urllib.error.URLError) as err:
+            cause = getattr(err, 'reason', err)
+            if not isinstance(cause, socket.timeout) or attempt == 2:
+                raise
+            print('Acceptance read timed out, retrying '+request.selector, flush=True)
+            time.sleep(2 ** attempt)
+
+
 def verify_tenant_once():
     qa = json.loads((RUNTIME / 'qa-tenant.private.json').read_text())
     request = urllib.request.Request('http://127.0.0.1:9999/api/v1/login',
@@ -177,16 +194,12 @@ def verify_tenant_once():
         request = urllib.request.Request('http://127.0.0.1' + path,
             headers={'Host': 'c.thingspanel.cn', 'Authorization': 'Bearer ' + token, 'x-token': token})
         try:
-            response = urllib.request.urlopen(request, timeout=10)
+            result = read_tenant_endpoint(request)
         except urllib.error.HTTPError as err:
             print('Acceptance endpoint {} returned HTTP {}'.format(path,err.code),flush=True)
             raise
-        with response:
-            if response.status != 200:
-                raise RuntimeError('Acceptance tenant native API failed')
-            result = json.load(response)
-            if path in notification_paths and result.get('code') != 200:
-                raise RuntimeError('Acceptance tenant notification request failed')
+        if path in notification_paths and result.get('code') != 200:
+            raise RuntimeError('Acceptance tenant notification request failed')
 
 
 def verify_tenant():

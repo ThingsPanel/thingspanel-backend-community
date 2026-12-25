@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/brokeraitools"
+	"project/pkg/endpoint"
 )
 
 // runChatBridgeBrokerToolRuntimeE2E is deliberately opt-in because it builds
 // the CLI and imports a separately checked-out ChatBridge source tree. It
 // exercises a read-only delegated result lookup; no LLM or ChatBridge server
 // is started.
-func runChatBridgeBrokerToolRuntimeE2E(t *testing.T, router *gin.Engine, issued brokeraitools.Issued, tenantID, subjectID, deviceID, messageID string) {
+func runChatBridgeBrokerToolRuntimeE2E(t *testing.T, router *endpoint.Catalog, issued brokeraitools.Issued, tenantID, subjectID, deviceID, messageID string) {
 	t.Helper()
 	if os.Getenv("TEST_CHATBRIDGE_BROKER_TOOLS_E2E") != "1" {
 		t.Skip("set TEST_CHATBRIDGE_BROKER_TOOLS_E2E=1 to build the CLI and run the real ChatBridge adapter/dispatcher chain")

@@ -15,7 +15,7 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type UpLoadApi struct{}
@@ -29,7 +29,7 @@ const (
 // UpFile 处理文件上传
 // @Tags     文件上传
 // @Router   /api/v1/file/up [post]
-func (*UpLoadApi) UpFile(c *gin.Context) {
+func (*UpLoadApi) UpFile(c *endpoint.Call) {
 	// 检查文件是否为空
 	file, err := c.FormFile("file")
 	if err != nil || file == nil {
@@ -148,7 +148,7 @@ func generateFilePath(fileType, filename string) (string, string, error) {
 }
 
 // saveFile 保存文件并返回路径
-func saveFile(c *gin.Context, file *multipart.FileHeader, uploadDir, fileName string) (string, error) {
+func saveFile(c *endpoint.Call, file *multipart.FileHeader, uploadDir, fileName string) (string, error) {
 	fullPath := filepath.Join(uploadDir, fileName)
 
 	if err := c.SaveUploadedFile(file, fullPath); err != nil {

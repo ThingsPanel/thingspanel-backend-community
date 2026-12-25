@@ -2,10 +2,10 @@ package middleware
 
 import (
 	"bytes"
-	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"io"
 	"net/http/httptest"
+	"project/pkg/endpoint"
 	"strings"
 	"testing"
 )
@@ -16,14 +16,14 @@ func TestAccountPayloadNeverEntersOperationLogs(t *testing.T) {
 	logrus.SetOutput(&output)
 	defer logrus.SetOutput(previous)
 	for _, path := range []string{"/api/v1/login", "/api/v1/reset/password", "/api/v1/user/transform", "/api/v1/auth/wechat-mini/bind"} {
-		engine := gin.New()
+		engine := endpoint.NewCatalog()
 		engine.Use(OperationLogs())
-		engine.POST(path, func(c *gin.Context) {
+		engine.POST(path, func(c *endpoint.Call) {
 			b, _ := io.ReadAll(c.Request.Body)
 			if !bytes.Contains(b, []byte("sensitive-password")) {
 				t.Error("handler lost request")
 			}
-			c.JSON(200, gin.H{"token": "sensitive-token"})
+			c.JSON(200, map[string]any{"token": "sensitive-token"})
 		})
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"password":"sensitive-password"}`))
 		w := httptest.NewRecorder()

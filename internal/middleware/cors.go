@@ -3,12 +3,12 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // Cors 直接放行所有跨域请求并放行所有 OPTIONS 方法
-func Cors() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func Cors() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		method := c.Request.Method
 		// origin := c.Request.Header.Get("Origin")
 		c.Header("Access-Control-Allow-Origin", "*")

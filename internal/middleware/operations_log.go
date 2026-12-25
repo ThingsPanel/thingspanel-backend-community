@@ -13,13 +13,13 @@ import (
 	"project/pkg/logredact"
 	utils "project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
 	"github.com/go-basic/uuid"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
-func OperationLogs() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func OperationLogs() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		if sensitiveAccountPath(c.Request.URL.Path) || c.FullPath() == "/api/v1/applications/node-red/session" || c.FullPath() == "/api/v1/applications/node-red/notifications" {
 			// Credential-bearing requests/responses must never enter body logs.
 			start := time.Now().UTC()
@@ -65,7 +65,7 @@ func isModifyMethod(method string) bool {
 		method == http.MethodDelete
 }
 
-func processRequestBody(c *gin.Context) (string, string) {
+func processRequestBody(c *endpoint.Call) (string, string) {
 	// 检查是否是 multipart/form-data 请求（文件上传）
 	if isMultipartRequest(c) {
 		// 对于 multipart 请求，不读取请求体（包含二进制文件内容）
@@ -91,12 +91,12 @@ func processRequestBody(c *gin.Context) (string, string) {
 }
 
 // isMultipartRequest 检查是否是 multipart/form-data 请求
-func isMultipartRequest(c *gin.Context) bool {
+func isMultipartRequest(c *endpoint.Call) bool {
 	contentType := c.Request.Header.Get("Content-Type")
 	return strings.HasPrefix(contentType, "multipart/form-data")
 }
 
-func saveOperationLog(c *gin.Context, start time.Time, cost int64, requestMsg, responseMsg string) {
+func saveOperationLog(c *endpoint.Call, start time.Time, cost int64, requestMsg, responseMsg string) {
 	// 检查 claims 是否存在
 	claims, exists := c.Get("claims")
 	if !exists {
@@ -136,11 +136,11 @@ func saveOperationLog(c *gin.Context, start time.Time, cost int64, requestMsg, r
 }
 
 type responseBodyWriter struct {
-	gin.ResponseWriter
+	endpoint.ResponseWriter
 	body *bytes.Buffer
 }
 
-func newResponseBodyWriter(c *gin.Context) responseBodyWriter {
+func newResponseBodyWriter(c *endpoint.Call) responseBodyWriter {
 	return responseBodyWriter{
 		ResponseWriter: c.Writer,
 		body:           &bytes.Buffer{},

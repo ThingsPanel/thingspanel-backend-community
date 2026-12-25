@@ -1,12 +1,12 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"project/internal/dal"
+	"project/pkg/endpoint"
 )
 
-func (r *NotificationMemberReaderApi) appScope(c *gin.Context) (string, bool) {
+func (r *NotificationMemberReaderApi) appScope(c *endpoint.Call) (string, bool) {
 	if r == nil || !r.enabled {
 		readerStatus(c, 404)
 		return "", false
@@ -29,7 +29,7 @@ func (r *NotificationMemberReaderApi) appScope(c *gin.Context) (string, bool) {
 	return tenant, true
 }
 
-func (r *NotificationMemberReaderApi) GetAppMemberDevices(c *gin.Context) {
+func (r *NotificationMemberReaderApi) GetAppMemberDevices(c *endpoint.Call) {
 	tenant, ok := r.appScope(c)
 	if !ok {
 		return
@@ -43,9 +43,9 @@ func (r *NotificationMemberReaderApi) GetAppMemberDevices(c *gin.Context) {
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	c.JSON(http.StatusOK, gin.H{"tenantId": tenant, "userId": c.Param("id"), "deviceIds": ids})
+	c.JSON(http.StatusOK, map[string]any{"tenantId": tenant, "userId": c.Param("id"), "deviceIds": ids})
 }
-func (r *NotificationMemberReaderApi) GetAppDevice(c *gin.Context) {
+func (r *NotificationMemberReaderApi) GetAppDevice(c *endpoint.Call) {
 	tenant, ok := r.appScope(c)
 	if !ok {
 		return

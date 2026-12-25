@@ -6,9 +6,9 @@ import (
 
 	"project/pkg/errcode"
 
-	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/websocket"
+	"project/pkg/endpoint"
 )
 
 type Controller struct {
@@ -113,7 +113,7 @@ type ApiResponse struct {
 }
 
 // ErrorHandler 统一错误处理
-// func ErrorHandler(c *gin.Context, code int, err error) {
+// func ErrorHandler(c *endpoint.Call, code int, err error) {
 // 	// if strings.Contains(err.Error(), "SQLSTATE 23503") {
 // 	// 	// 处理外键约束违反
 // 	// 	err = fmt.Errorf("操作无法完成：请先删除与此项相关联的数据后再进行尝试")
@@ -140,7 +140,7 @@ type ApiResponse struct {
 // }
 
 // // SuccessHandler 统一成功响应
-// func SuccessHandler(c *gin.Context, message string, data interface{}) {
+// func SuccessHandler(c *endpoint.Call, message string, data interface{}) {
 // 	c.JSON(http.StatusOK, ApiResponse{
 // 		Code:    http.StatusOK,
 // 		Message: message,
@@ -149,22 +149,22 @@ type ApiResponse struct {
 // }
 
 // // SuccessOK 统一成功响应
-// func SuccessOK(c *gin.Context) {
+// func SuccessOK(c *endpoint.Call) {
 // 	c.JSON(http.StatusOK, ApiResponse{
 // 		Code:    http.StatusOK,
 // 		Message: "Success",
 // 	})
 // }
 
-func BindAndValidate(c *gin.Context, obj interface{}) bool {
+func BindAndValidate(c *endpoint.Call, obj interface{}) bool {
 	// 判断请求方法
 	if c.Request.Method == http.MethodGet {
-		if err := c.ShouldBindQuery(obj); err != nil {
+		if err := c.DecodeQuery(obj); err != nil {
 			c.Error(errcode.NewWithMessage(errcode.CodeParamError, err.Error()))
 			return false
 		}
 	} else if c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPut || c.Request.Method == http.MethodDelete {
-		if err := c.ShouldBindJSON(obj); err != nil {
+		if err := c.DecodeJSON(obj); err != nil {
 			c.Error(errcode.NewWithMessage(errcode.CodeParamError, err.Error()))
 			return false
 		}

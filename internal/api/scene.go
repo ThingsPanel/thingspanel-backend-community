@@ -5,13 +5,13 @@ import (
 	"project/internal/service"
 	"project/pkg/utils"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type SceneApi struct{}
 
 // /api/v1/scene [post]
-func (*SceneApi) CreateScene(c *gin.Context) {
+func (*SceneApi) CreateScene(c *endpoint.Call) {
 	var req model.CreateSceneReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -26,7 +26,7 @@ func (*SceneApi) CreateScene(c *gin.Context) {
 }
 
 // /api/v1/scene [delete]
-func (*SceneApi) DeleteScene(c *gin.Context) {
+func (*SceneApi) DeleteScene(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	err := service.GroupApp.Scene.DeleteScene(id, userClaims)
@@ -38,7 +38,7 @@ func (*SceneApi) DeleteScene(c *gin.Context) {
 }
 
 // /api/v1/scene [put]
-func (*SceneApi) UpdateScene(c *gin.Context) {
+func (*SceneApi) UpdateScene(c *endpoint.Call) {
 	var req model.UpdateSceneReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -53,7 +53,7 @@ func (*SceneApi) UpdateScene(c *gin.Context) {
 }
 
 // /api/v1/scene/detail/{id} [get]
-func (*SceneApi) HandleScene(c *gin.Context) {
+func (*SceneApi) HandleScene(c *endpoint.Call) {
 	id := c.Param("id")
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 	data, err := service.GroupApp.Scene.GetScene(id, userClaims)
@@ -65,7 +65,7 @@ func (*SceneApi) HandleScene(c *gin.Context) {
 }
 
 // /api/v1/scene [get]
-func (*SceneApi) HandleSceneByPage(c *gin.Context) {
+func (*SceneApi) HandleSceneByPage(c *endpoint.Call) {
 	var req model.GetSceneListByPageReq
 	if !BindAndValidate(c, &req) {
 		return
@@ -81,7 +81,7 @@ func (*SceneApi) HandleSceneByPage(c *gin.Context) {
 
 // /api/v1/scene/active/{id} [post]
 // todo 未完成
-func (*SceneApi) ActiveScene(c *gin.Context) {
+func (*SceneApi) ActiveScene(c *endpoint.Call) {
 	id := c.Param("id")
 
 	var userClaims = c.MustGet("claims").(*utils.UserClaims)
@@ -94,7 +94,7 @@ func (*SceneApi) ActiveScene(c *gin.Context) {
 }
 
 // /api/v1/scene/log [get]
-func (*SceneApi) HandleSceneLog(c *gin.Context) {
+func (*SceneApi) HandleSceneLog(c *endpoint.Call) {
 	var req model.GetSceneLogListByPageReq
 	if !BindAndValidate(c, &req) {
 		return

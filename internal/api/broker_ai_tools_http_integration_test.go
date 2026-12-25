@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/casbin/casbin/v2"
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -23,6 +22,7 @@ import (
 	"project/internal/model"
 	"project/internal/query"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -125,18 +125,17 @@ func TestBrokerAIToolHTTPDelegationRevocationAndOperationLogIsolation(t *testing
 		t.Fatal("seed scoped result row")
 	}
 
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
+	router := endpoint.NewCatalog()
 	RegisterBrokerAIToolRoutes(router)
 	// This sentinel is deliberately registered after OperationLogs so the test
 	// proves that the middleware and private log table are live.
 	router.Use(middleware.OperationLogs())
-	router.POST("/integration/sentinel", func(c *gin.Context) {
+	router.POST("/integration/sentinel", func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: userID, TenantID: tenant, Authority: "TENANT_ADMIN"})
-		c.JSON(http.StatusOK, gin.H{"marker": "sentinel-response"})
+		c.JSON(http.StatusOK, map[string]any{"marker": "sentinel-response"})
 	})
 	claims := &utils.UserClaims{ID: userID, TenantID: tenant, Authority: "TENANT_ADMIN"}
-	attachClaims := func(c *gin.Context) {
+	attachClaims := func(c *endpoint.Call) {
 		c.Set("claims", claims)
 		c.Next()
 	}

@@ -94,6 +94,13 @@ func setNativeDeviceAdministrativeState(
 		if err := requireNativeRuntimeManagementTx(ctx, tx, identity.tenantID, deviceID, "administrative state"); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
+		protocol, err := managedProtocolTx(ctx, tx, identity.tenantID, deviceID)
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		}
+		if protocol != "" {
+			return setPluginStateTx(ctx, tx, command, current, input.State, protocol, digest)
+		}
 		deployment := os.Getenv("TP_SOURCE_DEPLOYMENT_ID")
 		if deployment == "" {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.Unavailable, Message: "runtime deployment identity unavailable"}

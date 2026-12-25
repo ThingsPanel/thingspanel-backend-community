@@ -3,12 +3,12 @@ package apps
 import (
 	"project/internal/api"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type AttributeData struct{}
 
-func (*AttributeData) InitAttributeData(Router *gin.RouterGroup) {
+func (*AttributeData) InitAttributeData(Router *endpoint.Scope) {
 	attributedataapi := Router.Group("attribute/datas")
 	{
 		// 设备属性列表查询

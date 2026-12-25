@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
@@ -21,6 +20,7 @@ import (
 	"project/internal/middleware"
 	"project/internal/model"
 	"project/internal/query"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 )
 
@@ -87,9 +87,7 @@ func (h *statusTimeoutHook) Fire(entry *logrus.Entry) error {
 }
 
 func TestStatusWSLifecycle(t *testing.T) {
-	oldMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
-	t.Cleanup(func() { gin.SetMode(oldMode) })
+
 	timeouts := &statusTimeoutHook{}
 	oldHooks := logrus.StandardLogger().ReplaceHooks(make(logrus.LevelHooks))
 	logrus.AddHook(timeouts)
@@ -125,14 +123,14 @@ func TestStatusWSLifecycle(t *testing.T) {
 	api := &TelemetryDataApi{}
 	for _, tc := range []struct {
 		name    string
-		handler gin.HandlerFunc
+		handler endpoint.Handler
 		batch   bool
 	}{{"single", api.ServeDeviceStatusByWS, false}, {"batch", api.ServeDeviceOnlineStatusWS, true}} {
 		for _, kind := range []string{"client-close", "write-failure", "blocked-write-peer-close"} {
 			t.Run(tc.name+"/"+kind, func(t *testing.T) {
 				done := make(chan struct{})
-				router := gin.New()
-				router.GET("/ws", func(c *gin.Context) { defer close(done); tc.handler(c) })
+				router := endpoint.NewCatalog()
+				router.GET("/ws", func(c *endpoint.Call) { defer close(done); tc.handler(c) })
 				server := httptest.NewUnstartedServer(router)
 				listener := &statusFaultListener{Listener: server.Listener, accepted: make(chan *statusFaultConn, 1)}
 				server.Listener = listener

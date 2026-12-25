@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 )
 
@@ -45,18 +45,18 @@ func parseTelemetryEvidenceQuery(values url.Values) (service.TelemetryEvidenceRe
 	return request, nil
 }
 
-func (*DeviceApi) BrokerTelemetryEvidence(c *gin.Context) {
+func (*DeviceApi) BrokerTelemetryEvidence(c *endpoint.Call) {
 	c.Header("Cache-Control", "no-store")
 	token := strings.TrimSpace(c.GetHeader("x-token"))
 	value, ok := c.Get("claims")
 	claims, claimsOK := value.(*utils.UserClaims)
 	if token == "" || !ok || !claimsOK || claims == nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "not_authorized"})
+		c.AbortWithStatusJSON(http.StatusUnauthorized, map[string]any{"error": "not_authorized"})
 		return
 	}
 	request, err := parseTelemetryEvidenceQuery(c.Request.URL.Query())
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_argument"})
+		c.AbortWithStatusJSON(http.StatusBadRequest, map[string]any{"error": "invalid_argument"})
 		return
 	}
 	data, err := service.GroupApp.Device.BrokerTelemetryEvidence(c.Request.Context(), claims, token, c.Param("id"), request)
@@ -72,7 +72,7 @@ func (*DeviceApi) BrokerTelemetryEvidence(c *gin.Context) {
 		case errors.Is(err, service.ErrTelemetryEvidenceInvalid):
 			status, category = http.StatusBadRequest, "invalid_argument"
 		}
-		c.AbortWithStatusJSON(status, gin.H{"error": category})
+		c.AbortWithStatusJSON(status, map[string]any{"error": category})
 		return
 	}
 	c.JSON(http.StatusOK, data)

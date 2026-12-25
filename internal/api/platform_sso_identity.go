@@ -1,11 +1,11 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/mail"
 	"project/internal/dal"
 	"project/internal/model"
+	"project/pkg/endpoint"
 	"project/pkg/utils"
 	"strings"
 )
@@ -42,23 +42,23 @@ func currentPlatformIdentity(claims *utils.UserClaims, user *model.User) (platfo
 
 // PlatformSSOIdentity is mounted behind JWTAuth, outside request-body logging.
 // Only a current interactive session may assert identity; never an API key.
-func PlatformSSOIdentity(c *gin.Context) {
+func PlatformSSOIdentity(c *endpoint.Call) {
 	if len(c.Request.Header.Values("x-token")) != 1 || strings.TrimSpace(c.GetHeader("x-token")) == "" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "session unavailable"})
+		c.AbortWithStatusJSON(http.StatusUnauthorized, map[string]any{"code": 401, "message": "session unavailable"})
 		return
 	}
 	v, _ := c.Get("claims")
 	claims, ok := v.(*utils.UserClaims)
 	if !ok || claims == nil {
-		c.AbortWithStatusJSON(401, gin.H{"code": 401, "message": "session unavailable"})
+		c.AbortWithStatusJSON(401, map[string]any{"code": 401, "message": "session unavailable"})
 		return
 	}
 	user, err := dal.GetUsersById(claims.ID)
 	identity, valid := currentPlatformIdentity(claims, user)
 	if err != nil || !valid {
-		c.AbortWithStatusJSON(401, gin.H{"code": 401, "message": "session unavailable"})
+		c.AbortWithStatusJSON(401, map[string]any{"code": 401, "message": "session unavailable"})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"code": 200, "data": identity})
+	c.JSON(200, map[string]any{"code": 200, "data": identity})
 }

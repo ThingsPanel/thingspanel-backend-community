@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
@@ -20,6 +19,7 @@ import (
 	"gorm.io/gorm/logger"
 	"project/internal/model"
 	"project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/utils"
 )
@@ -100,13 +100,12 @@ func TestBrokerSemanticEvidenceAuthenticatedEncoreLookup(t *testing.T) {
 	viper.Set("mqtt.semantic_development_http", true)
 	viper.Set("jwt.key", jwtKey)
 
-	gin.SetMode(gin.TestMode)
 	call := func(claims *utils.UserClaims, headerToken string, id string) *httptest.ResponseRecorder {
 		t.Helper()
 		recorder := httptest.NewRecorder()
-		ctx, _ := gin.CreateTestContext(recorder)
+		ctx := endpoint.NewCall(recorder, nil)
 		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/device/semantic/evidence/"+id, nil)
-		ctx.Params = gin.Params{{Key: "id", Value: id}}
+		ctx.Request.SetPathValue("id", id)
 		if headerToken != "" {
 			ctx.Request.Header.Set("x-token", headerToken)
 		}

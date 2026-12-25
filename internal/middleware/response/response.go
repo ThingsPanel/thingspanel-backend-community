@@ -7,7 +7,7 @@ import (
 	"project/pkg/errcode"
 	"strings"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // Response 统一的API响应结构
@@ -32,8 +32,8 @@ func NewHandler(configPath string, strConfigPath string) (*Handler, error) {
 }
 
 // Middleware 创建响应处理中间件
-func (h *Handler) Middleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (h *Handler) Middleware() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		// 1. 处理panic
 		defer func() {
 			if err := recover(); err != nil {
@@ -53,7 +53,7 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 
 		// 3. 处理错误响应
 		if len(c.Errors) > 0 {
-			err := c.Errors.Last().Err
+			err := c.Errors[len(c.Errors)-1]
 			switch e := err.(type) {
 			case *errcode.Error:
 				h.handleError(c, e)
@@ -73,7 +73,7 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 }
 
 // responseSuccess 处理成功响应
-func (h *Handler) responseSuccess(c *gin.Context, data interface{}) {
+func (h *Handler) responseSuccess(c *endpoint.Call, data interface{}) {
 	lang := c.GetHeader("Accept-Language")
 	c.JSON(http.StatusOK, &Response{
 		Code:    errcode.CodeSuccess,
@@ -83,7 +83,7 @@ func (h *Handler) responseSuccess(c *gin.Context, data interface{}) {
 }
 
 // pkg/response/response.go
-func (h *Handler) handleError(c *gin.Context, err *errcode.Error) {
+func (h *Handler) handleError(c *endpoint.Call, err *errcode.Error) {
 	var msg string
 	if err.UseCustomMsg {
 		msg = err.CustomMsg // 使用自定义消息

@@ -5,7 +5,7 @@ import (
 	service "project/internal/service"
 	"project/pkg/errcode"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 type CasbinApi struct{}
@@ -14,7 +14,7 @@ var casbinService = service.GroupApp.Casbin
 
 // AddFunctionToRole 角色添加多个权限
 // @Router   /api/v1/casbin/function [post]
-func (*CasbinApi) AddFunctionToRole(c *gin.Context) {
+func (*CasbinApi) AddFunctionToRole(c *endpoint.Call) {
 	var req model.FunctionsRoleValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -35,7 +35,7 @@ func (*CasbinApi) AddFunctionToRole(c *gin.Context) {
 
 // GetFunctionFromRole 查询角色的权限
 // @Router   /api/v1/casbin/function [get]
-func (*CasbinApi) HandleFunctionFromRole(c *gin.Context) {
+func (*CasbinApi) HandleFunctionFromRole(c *endpoint.Call) {
 	var req model.RoleValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -55,7 +55,7 @@ func (*CasbinApi) HandleFunctionFromRole(c *gin.Context) {
 
 // UpdateFunctionFromRole 修改角色的权限
 // @Router   /api/v1/casbin/function [put]
-func (*CasbinApi) UpdateFunctionFromRole(c *gin.Context) {
+func (*CasbinApi) UpdateFunctionFromRole(c *endpoint.Call) {
 	var req model.FunctionsRoleValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -95,7 +95,7 @@ func (*CasbinApi) UpdateFunctionFromRole(c *gin.Context) {
 
 // DeleteFunctionFromRole 删除角色的权限
 // @Router   /api/v1/casbin/function/{id} [delete]
-func (*CasbinApi) DeleteFunctionFromRole(c *gin.Context) {
+func (*CasbinApi) DeleteFunctionFromRole(c *endpoint.Call) {
 	id := c.Param("id")
 	ok := casbinService.RemoveRoleAndFunction(id)
 	if !ok {
@@ -110,7 +110,7 @@ func (*CasbinApi) DeleteFunctionFromRole(c *gin.Context) {
 
 // AddRoleToUser 用户添加多个角色
 // @Router   /api/v1/casbin/user [post]
-func (*CasbinApi) AddRoleToUser(c *gin.Context) {
+func (*CasbinApi) AddRoleToUser(c *endpoint.Call) {
 	var req model.RolesUserValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -132,7 +132,7 @@ func (*CasbinApi) AddRoleToUser(c *gin.Context) {
 
 // GetRolesFromUser 查询用户的角色
 // @Router   /api/v1/casbin/user [get]
-func (*CasbinApi) HandleRolesFromUser(c *gin.Context) {
+func (*CasbinApi) HandleRolesFromUser(c *endpoint.Call) {
 	var req model.UserValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -153,7 +153,7 @@ func (*CasbinApi) HandleRolesFromUser(c *gin.Context) {
 
 // UpdateRolesFromUser 修改用户的角色
 // @Router   /api/v1/casbin/user [put]
-func (*CasbinApi) UpdateRolesFromUser(c *gin.Context) {
+func (*CasbinApi) UpdateRolesFromUser(c *endpoint.Call) {
 	var req model.RolesUserValidate
 	if !BindAndValidate(c, &req) {
 		return
@@ -182,7 +182,7 @@ func (*CasbinApi) UpdateRolesFromUser(c *gin.Context) {
 
 // DeleteRolesFromUser 删除用户的角色
 // @Router   /api/v1/casbin/user/{id} [delete]
-func (*CasbinApi) DeleteRolesFromUser(c *gin.Context) {
+func (*CasbinApi) DeleteRolesFromUser(c *endpoint.Call) {
 	id := c.Param("id")
 	ok := casbinService.RemoveUserAndRole(id)
 	if !ok {

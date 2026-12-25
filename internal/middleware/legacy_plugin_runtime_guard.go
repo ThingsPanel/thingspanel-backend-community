@@ -3,7 +3,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"project/pkg/endpoint"
 )
 
 // RejectUnboundPluginRuntime closes the legacy anonymous plugin runtime ports
@@ -15,13 +15,13 @@ import (
 // This is an explicit unavailable capability, not instance authorization or a
 // completed retirement. Keep the underlying owner implementation until the
 // managed provider and consumer have passed the common cutover gates.
-func RejectUnboundPluginRuntime() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func RejectUnboundPluginRuntime() endpoint.Handler {
+	return func(c *endpoint.Call) {
 		c.Header("Cache-Control", "no-store")
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, map[string]any{
 			"code":    http.StatusServiceUnavailable,
 			"message": "managed plugin instance authorization is not available",
-			"data": gin.H{
+			"data": map[string]any{
 				"state":           "blocked",
 				"errorCode":       "PLUGIN_RUNTIME_IDENTITY_REQUIRED",
 				"automatic_retry": false,

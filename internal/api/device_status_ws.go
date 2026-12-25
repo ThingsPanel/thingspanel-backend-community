@@ -12,9 +12,9 @@ import (
 	"project/pkg/errcode"
 	"project/pkg/global"
 
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
+	"project/pkg/endpoint"
 )
 
 const statusWSWriteTimeout = 10 * time.Second
@@ -30,7 +30,7 @@ func waitStatusWSExit(done <-chan struct{}, worker string) {
 
 // ServeDeviceOnlineStatusWS 通过 WebSocket 提供设备在线状态订阅（新实现）
 // @Router       /api/v1/device/online/status/ws [get]
-func (*TelemetryDataApi) ServeDeviceOnlineStatusWS(c *gin.Context) {
+func (*TelemetryDataApi) ServeDeviceOnlineStatusWS(c *endpoint.Call) {
 	// 升级 WebSocket 连接
 	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
