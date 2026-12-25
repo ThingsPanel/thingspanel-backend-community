@@ -96,6 +96,77 @@ def provision_target_publisher(platform):
     align_target_publisher(platform, services)
 
 
+def provision_reader(role, grants):
+    # This host uses the platform PostgreSQL database for both current and
+    # historical measurements. Never share its application writer with the API.
+    folder = ROOT / 'native-resource-credentials'
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / (role + '.password.private')
+    if path.is_symlink() or folder.is_symlink():
+        raise RuntimeError('Unsafe runtime reader credential path')
+    existing = sql('ThingsPanel', "SELECT (rolcanlogin AND NOT rolsuper AND NOT rolcreatedb "
+                   "AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls "
+                   "AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)) "
+                   "FROM pg_roles r WHERE rolname='" + role + "'")
+    if existing and (existing != 't' or not path.is_file()):
+        raise RuntimeError('Cannot adopt an unmanaged or privileged reader role')
+    if not path.exists():
+        private_write(path, secrets.token_hex(32).encode())
+    password = path.read_text()
+    if not re.fullmatch('[a-f0-9]{64}', password) or path.stat().st_mode & 0o077:
+        raise RuntimeError('Invalid private reader credential')
+    statements = ['BEGIN', "SET LOCAL lock_timeout='5s'"]
+    if not existing:
+        statements.append("CREATE ROLE " + role + " LOGIN PASSWORD '" + password + "'")
+    statements.extend(['ALTER ROLE ' + role + ' SET default_transaction_read_only = on',
+                       'GRANT CONNECT ON DATABASE "ThingsPanel" TO ' + role,
+                       'GRANT USAGE ON SCHEMA public TO ' + role])
+    for table, columns in grants.items():
+        # TimescaleDB propagates column grants to compressed chunks whose
+        # physical columns differ. All columns of telemetry_datas are readings.
+        privilege = 'SELECT' if table == 'telemetry_datas' else 'SELECT (' + columns + ')'
+        statements.append('GRANT ' + privilege + ' ON public.' + table + ' TO ' + role)
+    statements.append('SET LOCAL ROLE ' + role)
+    for table, columns in grants.items():
+        statements.append('SELECT ' + columns + ' FROM public.' + table + ' LIMIT 0')
+    sql('ThingsPanel', ';\n'.join(statements) + ';\nCOMMIT;')
+    return 'postgresql://' + role + ':' + password + '@127.0.0.1:5432/ThingsPanel?sslmode=disable'
+
+
+def provision_device_runtime(service):
+    env = service['environment']
+    if (service.get('network_mode') != 'host' or not env.get('TP_SOURCE_DEPLOYMENT_ID')
+            or len(env.get('TP_AUTOMATION_SERVICE_TOKEN', '')) < 32):
+        raise RuntimeError('Host networking and the community runtime identity are required')
+    # Port 9999 is the standalone Encore community owner. It applies the
+    # credential and acknowledges it before the simulator resolves the binding.
+    values = {'TP_RUNTIME_OWNER_URL': 'http://127.0.0.1:9999',
+              'TP_SIMULATOR_MQTT_BROKER': 'tcp://127.0.0.1:1883',
+              'TP_MQTT_INPUT_PROFILE': 'ingress_v1',
+              'TP_BROKER_OWNER_URL': 'http://127.0.0.1:9801',
+              'TP_HISTORY_READINGS_POSTGRES': 'on'}
+    token = env.get('TP_BROKER_EVIDENCE_TOKEN') or secrets.token_hex(32)
+    if not re.fullmatch('[a-f0-9]{64}', token) or token == env['TP_AUTOMATION_SERVICE_TOKEN']:
+        raise RuntimeError('A dedicated broker evidence identity is required')
+    values['TP_BROKER_EVIDENCE_TOKEN'] = token
+    values['TP_SIMULATOR_POSTGRES_DSN'] = provision_reader('tp47_simulator_reader', {
+        'users': 'id,tenant_id,status',
+        'casbin_rule': 'ptype,v0,v1,v2',
+        'devices': 'id,tenant_id,voucher',
+    })
+    fields = 'device_id,tenant_id,key,ts,number_v,bool_v,string_v'
+    values['TP_CURRENT_READINGS_POSTGRES_DSN'] = provision_reader('tp47_readings_reader', {
+        'devices': 'id,tenant_id',
+        'telemetry_current_datas': fields,
+        'telemetry_datas': fields,
+        'attribute_datas': 'id,' + fields,
+        'event_datas': 'id,tenant_id,device_id,identify,ts,data',
+    })
+    if any(env.get(key) and env[key] != value for key, value in values.items()):
+        raise RuntimeError('Existing device runtime configuration differs from the managed 47 deployment')
+    env.update(values)
+
+
 def main(sha):
     import fcntl
     import yaml
@@ -185,6 +256,7 @@ def main(sha):
         env.setdefault('TP_DEVICE_CONNECTION_ENDPOINT', 'mqtt://c.thingspanel.cn:1883')
         env['TP_BACKGROUND_WORKERS'] = 'on'
         env['TP_RUNTIME_OUTBOX_DISPATCH'] = 'on'
+        provision_device_runtime(compose['services']['encore-api'])
         provision_target_publisher(platform)
         previous = [path.read_bytes() for path in paths]
         next_values = [json.dumps(runtime, indent=2).encode(), json.dumps(compose, indent=2).encode(),
@@ -196,7 +268,8 @@ def main(sha):
             for path, value in zip(paths, previous):
                 private_write(path, value)
             raise
-        print(json.dumps({'status': 'provisioned', 'commit': sha, 'legacy_database_unchanged': True,
+        print(json.dumps({'status': 'provisioned', 'commit': sha, 'legacy_data_preserved': True,
+                          'device_runtime_readers': 'provisioned',
                           'scope': 'new-devices-preserve-legacy', 'restarted': False}))
 
 

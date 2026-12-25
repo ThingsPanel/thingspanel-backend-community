@@ -153,7 +153,9 @@ def wait_version(expected):
  raise RuntimeError('Running version did not match deployed source')
 old_version=run(['env','ENCORE_INFRA_CONFIG_PATH='+str(APP/'configs/community-encore.json'),str(target),'--version'])
 from broker_upgrade import upgrade_broker
-broker_env=upgrade_broker(ROOT, release, SHA, run)
+runtime=pathlib.Path('/opt/tp-community-main-20261028')
+native_env=json.loads((runtime/'compose.encore.private.json').read_text())['services']['encore-api']['environment']
+broker_env=upgrade_broker(ROOT, release, SHA, run, native_env)
 notification_env=prepare_notification_identity(pathlib.Path('/opt/tp-community-main-20261028'))
 notification_env.update(broker_env)
 processes=json.loads(run([PM,'jlist']))

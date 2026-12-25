@@ -6,13 +6,68 @@ import types
 import unittest
 from unittest.mock import patch
 
-# These unit tests inspect archive bytes only; they never acquire a server lock.
+# These unit tests never acquire a server lock or contact the live host.
 try:
     import fcntl
 except ImportError:
     sys.modules.setdefault('fcntl', types.ModuleType('fcntl'))
 
-from provision_native_runtime import migrations
+from provision_native_runtime import migrations, provision_device_runtime, provision_reader
+from broker_upgrade import configure_evidence
+
+
+class DeviceRuntimeProvisionTest(unittest.TestCase):
+    def setUp(self):
+        self.env = {'TP_SOURCE_DEPLOYMENT_ID': 'qa', 'TP_AUTOMATION_SERVICE_TOKEN': 'a'*64}
+        self.service = {'network_mode': 'host', 'environment': self.env}
+
+    @patch('provision_native_runtime.ROOT')
+    @patch('provision_native_runtime.sql')
+    def test_managed_reader_grants_and_existing_role_guard(self, sql, root):
+        folder = root.__truediv__.return_value
+        path = folder.__truediv__.return_value
+        folder.is_symlink.return_value = path.is_symlink.return_value = False
+        path.is_file.return_value = path.exists.return_value = True
+        path.read_text.return_value = 'a'*64
+        path.stat.return_value.st_mode = 0o600
+        sql.return_value = 't'
+        grants = {'telemetry_datas': 'ts,device_id', 'devices': 'id,tenant_id'}
+        provision_reader('tp47_readings_reader', grants)
+        statement = sql.call_args[0][1]
+        self.assertIn('GRANT SELECT ON public.telemetry_datas', statement)
+        self.assertIn('GRANT SELECT (id,tenant_id) ON public.devices', statement)
+        self.assertNotIn('PASSWORD', statement)
+        sql.return_value = 'f'
+        with self.assertRaises(RuntimeError):
+            provision_reader('tp47_readings_reader', grants)
+
+    @patch('provision_native_runtime.provision_reader', side_effect=lambda role, grants: role)
+    def test_independent_readers_and_idempotent_owner(self, reader):
+        provision_device_runtime(self.service)
+        saved = dict(self.env)
+        provision_device_runtime(self.service)
+        self.assertEqual(saved, self.env)
+        self.assertNotEqual(self.env['TP_CURRENT_READINGS_POSTGRES_DSN'], self.env['TP_SIMULATOR_POSTGRES_DSN'])
+        self.assertNotIn('voucher', reader.call_args_list[1][0][1]['devices'])
+        self.assertIn('voucher', reader.call_args_list[0][0][1]['devices'])
+        self.assertEqual('http://127.0.0.1:9999', self.env['TP_RUNTIME_OWNER_URL'])
+        self.assertEqual('tcp://127.0.0.1:1883', self.env['TP_SIMULATOR_MQTT_BROKER'])
+        owner = {}
+        configure_evidence(owner, 'http://127.0.0.1:9801', self.env)
+        self.assertEqual({'TP_BROKER_EVIDENCE_TOKEN': saved['TP_BROKER_EVIDENCE_TOKEN']}, owner['environment'])
+        with self.assertRaises(RuntimeError):
+            configure_evidence(owner, 'http://127.0.0.1:9802', self.env)
+        with self.assertRaises(RuntimeError):
+            configure_evidence(owner, 'http://127.0.0.1:9801', dict(self.env, TP_BROKER_EVIDENCE_TOKEN='b'*64))
+
+    @patch('provision_native_runtime.provision_reader')
+    def test_no_untrusted_endpoint_or_token_reuse(self, reader):
+        with self.assertRaises(RuntimeError):
+            provision_device_runtime(dict(self.service, network_mode='bridge'))
+        self.env['TP_BROKER_EVIDENCE_TOKEN'] = self.env['TP_AUTOMATION_SERVICE_TOKEN']
+        with self.assertRaises(RuntimeError):
+            provision_device_runtime(self.service)
+        reader.assert_not_called()
 
 
 class NativeRuntimeMigrationArchiveTest(unittest.TestCase):

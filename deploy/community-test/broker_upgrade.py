@@ -56,7 +56,18 @@ def credential_environment(broker, owner):
             'TP_BROKER_CELL': env['TP_BROKER_CELL'], 'TP_BROKER_INSTANCE': env['TP_BROKER_INSTANCE']}
 
 
-def upgrade_broker(root, release, sha, run):
+def configure_evidence(owner_service, endpoint, native_env):
+    token = native_env.get('TP_BROKER_EVIDENCE_TOKEN', '')
+    if (len(token) < 32 or token == native_env.get('TP_AUTOMATION_SERVICE_TOKEN')
+            or native_env.get('TP_BROKER_OWNER_URL') != endpoint):
+        raise RuntimeError('Broker evidence endpoint or identity mismatch')
+    env = owner_service.setdefault('environment', {})
+    if env.get('TP_BROKER_EVIDENCE_TOKEN', token) != token:
+        raise RuntimeError('Existing broker evidence identity differs')
+    env['TP_BROKER_EVIDENCE_TOKEN'] = token
+
+
+def upgrade_broker(root, release, sha, run, native_env=None):
     incoming = root / 'incoming'
     manifest = json.loads((incoming / ('broker-' + sha + '.json')).read_text())
     image = incoming / ('broker-' + sha + '.tar.gz')
@@ -81,6 +92,8 @@ def upgrade_broker(root, release, sha, run):
     before = release / 'broker.before.private.json'
     before.write_text(json.dumps(config))
     before.chmod(0o600)
+    if native_env is not None:
+        configure_evidence(config['services'][services[0]], environment['TP_BROKER_OWNER_URL'], native_env)
     run(['docker', 'load', '-i', str(image)])
     tag = 'tp-community-broker:source-' + sha
     if json.loads(run(['docker', 'image', 'inspect', tag]))[0]['Id'] != manifest['image_id']:
