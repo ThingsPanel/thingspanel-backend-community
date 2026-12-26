@@ -29,6 +29,7 @@ COPY sql ./sql
 COPY encore-api/automation/migrations/*.up.sql ./encore-api/automation/migrations/
 COPY encore-api/devicemetadata/migrations/*.up.sql ./encore-api/devicemetadata/migrations/
 COPY encore-api/l3-core/notification/migrations/*.up.sql ./encore-api/l3-core/notification/migrations/
+COPY encore-api/l3-core/connectorcatalog/migrations/*.up.sql ./encore-api/l3-core/connectorcatalog/migrations/
 COPY pkg/global/global.go ./pkg/global/global.go
 COPY static ./static
 COPY files/iphone-1.png files/iphone-2.png files/logo.png ./files/
