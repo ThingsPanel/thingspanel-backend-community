@@ -196,6 +196,27 @@ func openPlatformDialects(t *testing.T) (pg, my *sql.DB) {
 func TestMySQLPlatformSchemaCoversEveryPostgresPlatformTable(t *testing.T) {
 	pg, my := openPlatformDialects(t)
 
+	t.Run("service voucher survives an upgrade and replay", func(t *testing.T) {
+		if _, err := my.Exec(`INSERT INTO service_access
+			(id, name, service_plugin_id, voucher, create_at, update_at, tenant_id)
+			VALUES ('voucher-test', 'test', 'test', REPEAT('v',8192), NOW(), NOW(), 'test')`); err != nil {
+			t.Fatal("long service credential rejected")
+		}
+		statements, err := componentsql.MySQLMigrationStatements("020_service_access_voucher_text.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, statement := range statements {
+			if _, err := my.Exec(statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var intact bool
+		if err := my.QueryRow("SELECT voucher = REPEAT('v',8192) FROM service_access WHERE id='voucher-test'").Scan(&intact); err != nil || !intact {
+			t.Fatal("migration replay changed the stored credential")
+		}
+	})
+
 	// Platform tables that have no MySQL counterpart by design.
 	ignored := map[string]string{
 		"casbin_rule":     "created by the casbin adapter at start-up",
