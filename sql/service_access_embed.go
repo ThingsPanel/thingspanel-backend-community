@@ -2,14 +2,17 @@ package sql
 
 import "embed"
 
-//go:embed service_access/001_create_receipts.sql
+//go:embed service_access/001_create_receipts.sql service_access/002_voucher_text.sql
 var serviceAccessMigrationFiles embed.FS
 
 func ServiceAccessMigrations() ([]NativeBindingMigration, error) {
-	const name = "service_access/001_create_receipts.sql"
-	contents, err := serviceAccessMigrationFiles.ReadFile(name)
-	if err != nil {
-		return nil, err
+	var migrations []NativeBindingMigration
+	for _, name := range []string{"service_access/001_create_receipts.sql", "service_access/002_voucher_text.sql"} {
+		contents, err := serviceAccessMigrationFiles.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		migrations = append(migrations, NativeBindingMigration{FileName: name, Contents: contents})
 	}
-	return []NativeBindingMigration{{FileName: name, Contents: contents}}, nil
+	return migrations, nil
 }

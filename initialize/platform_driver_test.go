@@ -1,10 +1,13 @@
 package initialize
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/ThingsPanel/thingspanel-backend-community/pkg/relational"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 func setViper(t *testing.T, values map[string]interface{}) {
@@ -68,5 +71,19 @@ func TestPostgresOnlyHelpersRejectMySQLDeployment(t *testing.T) {
 	}
 	if _, err := PgConnect(&DbConfig{DbName: "configured", Username: "u", Password: "p"}); err == nil {
 		t.Fatal("PostgreSQL-only connection helper must not bypass the deployment driver")
+	}
+}
+
+func TestPlatformSQLLoggerDoesNotInterpolateVouchers(t *testing.T) {
+	db := &gorm.DB{Config: &gorm.Config{}}
+	configurePlatformSQLLogger(db, relational.PoolOptions{})
+	filter, ok := db.Logger.(gorm.ParamsFilter)
+	if !ok {
+		t.Fatal("SQL logger does not filter parameters")
+	}
+	const statement = "INSERT INTO service_access (voucher) VALUES ($1)"
+	query, args := filter.ParamsFilter(context.Background(), statement, strings.Repeat("x", 8192))
+	if query != statement || len(args) != 0 {
+		t.Fatal("SQL logs must omit bound credential values")
 	}
 }

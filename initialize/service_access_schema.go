@@ -21,6 +21,9 @@ func ApplyServiceAccessSchema(db *gorm.DB) error {
 }
 
 func verifyServiceAccessSchema(tx *gorm.DB) error {
+	if err := verifyNativeColumn(tx, "service_access", "voucher", expectedNativeColumn{dataType: "text", nullable: "NO"}); err != nil {
+		return err
+	}
 	for name, expected := range map[string]expectedNativeColumn{
 		"tenant_id":     {dataType: "text", nullable: "NO"},
 		"operation_key": {dataType: "character varying", length: 200, nullable: "NO"},
