@@ -14,3 +14,6 @@ CREATE TABLE calculated_group_fields (
     FOREIGN KEY (tenant_id, group_id) REFERENCES device_groups (tenant_id, id),
     FOREIGN KEY (tenant_id, model_id, key) REFERENCES calculated_fields (tenant_id, model_id, key)
 );
+
+CREATE TRIGGER trg_tenant_id_immutable BEFORE UPDATE OF tenant_id ON calculated_group_fields
+    FOR EACH ROW EXECUTE FUNCTION reject_tenant_id_reassignment();

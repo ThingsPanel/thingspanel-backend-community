@@ -29,3 +29,9 @@ CREATE TABLE calculated_field_receipts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, subject_id, request_id)
 );
+
+CREATE TRIGGER trg_tenant_id_immutable BEFORE UPDATE OF tenant_id ON calculated_fields
+    FOR EACH ROW EXECUTE FUNCTION reject_tenant_id_reassignment();
+
+CREATE TRIGGER trg_tenant_id_immutable BEFORE UPDATE OF tenant_id ON calculated_field_receipts
+    FOR EACH ROW EXECUTE FUNCTION reject_tenant_id_reassignment();
