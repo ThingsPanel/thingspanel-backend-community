@@ -116,6 +116,10 @@ const unresolvedOnlineSQL = `o.online AND NOT(o.observed_at>=? AND o.observed_at
  ))`
 
 func snapshotTx(tx *gorm.DB, tenant, device, cell string, epoch uint64) (Decision, error) {
+	// Set("delegated_read_only", true) returns a chainable statement. Start a
+	// reusable session so the context lookup cannot leak table or WHERE clauses
+	// into subsequent route checks. This retains the transaction and read flag.
+	tx = tx.Session(&gorm.Session{})
 	var out Decision
 	var counts struct{ Total, Active, Stale, FreshClosed int64 }
 	now := time.Now()

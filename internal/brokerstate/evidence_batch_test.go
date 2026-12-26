@@ -105,3 +105,23 @@ func TestRestartCloseRequiresSameInstanceAndExpiredEvidence(t *testing.T) {
 	}
 	check("unknown")
 }
+
+func TestInspectBatchDelegatedRootDoesNotLeakQueryState(t *testing.T) {
+	s, o := delegatedStateFixture(t)
+	ctx := context.Background()
+	o.Principal.DeviceID = "root"
+	o.RouteEpoch = 9
+	o.Delegation.TargetDeviceID = "root"
+	o.Delegation.TargetRouteEpoch = 9
+	if _, err := s.Apply(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.InspectBatch(ctx, "ta", []string{"root", "da"})
+	if err != nil || len(rows) != 2 || rows[0].Connectivity != "online" {
+		t.Fatalf("batch evidence: %+v %v", rows, err)
+	}
+	evidence, err := s.InspectCurrent(ctx, "ta", "root")
+	if err != nil || evidence.Status != "online" {
+		t.Fatalf("individual evidence: %+v %v", evidence, err)
+	}
+}
