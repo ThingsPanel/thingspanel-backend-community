@@ -15,6 +15,7 @@ import (
 // runtimeConfig explicitly references the existing Community database. It does
 // not declare a new Encore-managed database or guess a resource mapping.
 type runtimeConfig struct {
+	GatewayRedisURL  string `json:"gatewayRedisURL,omitempty"`
 	LabelsFile       string `json:"labelsFile,omitempty"`
 	DatabaseURL      string `json:"databaseURL"`
 	ExpectedDatabase string `json:"expectedDatabase"`

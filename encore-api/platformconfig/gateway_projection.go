@@ -6,6 +6,7 @@ import (
 	"encore.app/platformconfig/store"
 	"encore.dev/beta/errs"
 	"errors"
+	"os"
 )
 
 type GatewayProjection struct {
@@ -16,15 +17,23 @@ type GatewayProjection struct {
 //encore:api private
 func (s *Service) ProjectGatewayMemberships(ctx context.Context, req *GatewayProjection) error {
 	unavailable := &errs.Error{Code: errs.Unavailable, Message: "gateway projection unavailable"}
-	runtime, err := authcore.Load()
-	if err != nil || runtime == nil || runtime.Core == nil || runtime.Core.Redis == nil || s.login == nil {
+	if s.login == nil || req == nil {
 		return unavailable
 	}
-	cache := runtime.Core.Redis
-	if cache.Ping(ctx).Err() != nil {
+	// A legacy JWT deployment owns its sessions in the community backend.
+	// Only this private projection needs its device cache, never a user session.
+	cache := s.gatewayCache
+	if os.Getenv("TP_AUTH_MODE") != "legacy-jwt" {
+		runtime, err := authcore.Load()
+		if err != nil || runtime == nil || runtime.Core == nil {
+			return unavailable
+		}
+		cache = runtime.Core.Redis
+	}
+	if cache == nil || cache.Ping(ctx).Err() != nil {
 		return unavailable
 	}
-	err = s.login.ApplyGatewayMoves(ctx, req.Tenant, req.Moves)
+	err := s.login.ApplyGatewayMoves(ctx, req.Tenant, req.Moves)
 	if errors.Is(err, store.ErrGatewayProjection) {
 		return &errs.Error{Code: errs.FailedPrecondition, Message: "gateway projection refused"}
 	}

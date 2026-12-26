@@ -96,7 +96,7 @@ func validateNativeRuntimeConfiguration(in *NativeRuntimeConfiguration) (*native
 		return nil, fmt.Errorf("%w: runtime configuration digest", ErrNativeRegistrationInvalid)
 	}
 	var cfg nativeRuntimeConfigurationBody
-	if json.Unmarshal(canonical, &cfg) != nil || cfg.DeviceKind != "standalone" || cfg.Access.Mode != "direct" || cfg.Access.Protocol != "mqtt" || cfg.Access.ProviderID != nil || cfg.Access.ServiceInstanceID != nil || cfg.Access.ConnectionDirection != "device_to_platform" {
+	if json.Unmarshal(canonical, &cfg) != nil || (cfg.DeviceKind != "standalone" && cfg.DeviceKind != "gateway") || cfg.Access.Mode != "direct" || cfg.Access.Protocol != "mqtt" || cfg.Access.ProviderID != nil || cfg.Access.ServiceInstanceID != nil || cfg.Access.ConnectionDirection != "device_to_platform" {
 		return nil, ErrNativeRegistrationInvalid
 	}
 	if cfg.Access.Parameters == nil || len(cfg.Access.Parameters) != 0 || cfg.Access.CredentialPolicy == nil || cfg.Access.CredentialPolicy.Kind != "none" || cfg.Access.CredentialPolicy.AutoRegister {
@@ -189,6 +189,9 @@ func projectNativeRuntimeConfiguration(tx *gorm.DB, owner nativeRuntimeRegistrat
 	otherBytes, _ := json.Marshal(map[string]int{"heartbeat": heartbeat, "online_timeout": timeout})
 	other := string(otherBytes)
 	projection := model.DeviceConfig{ID: id, Name: "native-runtime-" + owner.DeviceID, DeviceType: "1", OtherConfig: &other, ProtocolType: &protocol, DeviceConnType: &conn, TenantID: owner.TenantID, CreatedAt: now, UpdatedAt: now}
+	if cfg.DeviceKind == "gateway" {
+		projection.DeviceType = "2"
+	}
 	if cfg.Model != nil {
 		projection.NativeThingModelID = &cfg.Model.ModelID
 		projection.NativeThingModelSnapshotID = &cfg.Model.SnapshotID
