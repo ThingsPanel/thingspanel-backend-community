@@ -31,7 +31,7 @@ func TestNativeRuntimeConfigurationValidation(t *testing.T) {
 	if _, err := validateNativeRuntimeConfiguration(good); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"unscoped", "digest", "trailing", "foreign", "gateway", "unknown", "mapping", "auto-register", "credential-policy", "transport-timeout", "parameters"} {
+	for _, mode := range []string{"unscoped", "digest", "trailing", "foreign", "subdevice", "unknown", "mapping", "auto-register", "credential-policy", "transport-timeout", "parameters"} {
 		t.Run(mode, func(t *testing.T) {
 			in := *good
 			var value map[string]any
@@ -45,8 +45,8 @@ func TestNativeRuntimeConfigurationValidation(t *testing.T) {
 				in.Configuration = append(in.Configuration, []byte(" {}")...)
 			case "foreign":
 				value["access"].(map[string]any)["providerId"] = "foreign"
-			case "gateway":
-				value["deviceKind"] = "gateway"
+			case "subdevice":
+				value["deviceKind"] = "subdevice"
 			case "unknown":
 				value["access"].(map[string]any)["protocol"] = "unknown"
 			case "auto-register":
@@ -93,6 +93,27 @@ func TestNativeRuntimeConfigurationPostgresProjectionAndLeaseFence(t *testing.T)
 	in := NativeRuntimeRegistration{DeviceID: uuid.NewString(), CredentialID: uuid.NewString(), EventID: uuid.NewString(), Change: "activation", DeviceNumber: "configuration-test", Voucher: `{"username":"configuration-secret"}`, RuntimeConfiguration: configurationFixture(1, "qa/{device_number}/v1")}
 	if err := RegisterNativeRuntime(ctx, db, tenant, "dep", in); err != nil {
 		t.Fatal(err)
+	}
+	// Gateways must be projected as type 2 even without a model of their own.
+	gateway := in
+	gateway.DeviceID, gateway.CredentialID, gateway.EventID = uuid.NewString(), uuid.NewString(), uuid.NewString()
+	gateway.Name, gateway.DeviceNumber = "gateway", "gateway-configuration-test"
+	gateway.Voucher = `{"username":"gateway-configuration-secret"}`
+	var config map[string]any
+	if err := json.Unmarshal(in.RuntimeConfiguration.Configuration, &config); err != nil {
+		t.Fatal(err)
+	}
+	config["deviceKind"], config["model"] = "gateway", nil
+	config["topicMappings"], config["processingScripts"] = []any{}, []any{}
+	rawGateway, _ := json.Marshal(config)
+	sumGateway := sha256.Sum256(rawGateway)
+	gateway.RuntimeConfiguration = &NativeRuntimeConfiguration{Generation: 1, Digest: hex.EncodeToString(sumGateway[:]), Configuration: rawGateway}
+	if err := RegisterNativeRuntime(ctx, db, tenant, "dep", gateway); err != nil {
+		t.Fatal(err)
+	}
+	var kind string
+	if err := db.Raw("SELECT c.device_type FROM device_configs c JOIN devices d ON c.id=d.device_config_id WHERE d.id=?", gateway.DeviceID).Scan(&kind).Error; err != nil || kind != "2" {
+		t.Fatalf("gateway projection kind=%q err=%v", kind, err)
 	}
 	initialBinding := NativeRuntimeLifecycle{DeviceID: in.DeviceID, EventID: uuid.NewString(), Kind: "template_binding", Generation: 1, RuntimeConfiguration: in.RuntimeConfiguration}
 	if err := ApplyNativeRuntimeLifecycle(ctx, db, tenant, "dep", initialBinding); err != nil {
@@ -326,6 +347,29 @@ func TestNativeRuntimeConfigurationPostgresProjectionAndLeaseFence(t *testing.T)
 			if err != nil || evidence.Status != want {
 				t.Fatalf("%s seconds policy applied=%v evidence=%+v error=%v", mode, expired, evidence, err)
 			}
+		}
+	}
+}
+
+func TestGatewayRequiresFrozenDirectMQTT(t *testing.T) {
+	for _, protocol := range []string{"mqtt", "MODBUS_TCP"} {
+		in := configurationFixture(1, "qa/{device_number}/up")
+		var v map[string]any
+		if err := json.Unmarshal(in.Configuration, &v); err != nil {
+			t.Fatal(err)
+		}
+		v["deviceKind"] = "gateway"
+		v["access"].(map[string]any)["protocol"] = protocol
+		in.Configuration, _ = json.Marshal(v)
+		digest := sha256.Sum256(in.Configuration)
+		in.Digest = hex.EncodeToString(digest[:])
+		cfg, err := validateNativeRuntimeConfiguration(in)
+		if protocol == "mqtt" {
+			if err != nil || cfg.DeviceKind != "gateway" {
+				t.Fatal(err)
+			}
+		} else if err == nil {
+			t.Fatal("accepted connector as direct MQTT")
 		}
 	}
 }
