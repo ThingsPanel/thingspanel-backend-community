@@ -210,7 +210,7 @@ jobs:
           INCLUDE_BACKEND: ${{ inputs.deploy_backend }}
         run: |
           set -euo pipefail
-          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts)
+          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts -o ServerAliveInterval=20 -o ServerAliveCountMax=9)
           scp "${args[@]}" deploy/community-test/artifact_transfer.py root@47.92.253.145:/opt/tp-community-actions/incoming/
           python3 deploy/community-test/artifact_transfer.py --key "$RUNNER_TEMP/community-deploy-key" --artifact-id "$NATIVE_ARTIFACT_ID" "encore-$GITHUB_SHA.tar.gz"
           if [ "$INCLUDE_BACKEND" = true ]; then
@@ -221,7 +221,7 @@ jobs:
         if: inputs.deploy_runtime
         run: |
           set -euo pipefail
-          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts)
+          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts -o ServerAliveInterval=20 -o ServerAliveCountMax=9)
           scp "${args[@]}" deploy/community-test/rollout_preflight.py deploy/community-test/provision_native_runtime.py deploy/community-test/upgrade_platform_config.py root@47.92.253.145:/opt/tp-community-actions/incoming/
           scp "${args[@]}" deploy/community-test/upgrade_acceptance.py root@47.92.253.145:/opt/tp-community-actions/incoming/
           ssh "${args[@]}" root@47.92.253.145 "if test -f /opt/tp-community-actions/rollout-mode.private.json; then python3 /opt/tp-community-actions/incoming/provision_native_runtime.py '$GITHUB_SHA'; fi"
@@ -230,7 +230,7 @@ jobs:
         if: inputs.deploy_runtime && inputs.deploy_backend
         run: |
           set -euo pipefail
-          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts)
+          args=(-i "$RUNNER_TEMP/community-deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/community-test/known_hosts -o ServerAliveInterval=20 -o ServerAliveCountMax=9)
           scp "${args[@]}" deploy/community-test/broker_upgrade.py deploy/community-test/deploy_backend.py deploy/community-test/notification_identity.py root@47.92.253.145:/opt/tp-community-actions/incoming/
       - name: Upload source and deploy native services
         if: inputs.deploy_runtime
