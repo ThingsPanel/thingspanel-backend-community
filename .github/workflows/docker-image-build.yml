@@ -25,6 +25,7 @@ jobs:
           - component: backend
             image: thingspanel-go
             dockerfile: Dockerfile
+            target: community
           - component: broker
             image: thingspanel-mosquitto
             dockerfile: deploy/mosquitto-community/Dockerfile.production
@@ -36,6 +37,31 @@ jobs:
         env:
           REQUESTED_TAG: ${{ inputs.version }}
         run: python3 deploy/release/release.py select-tag --version "$REQUESTED_TAG"
+      - uses: actions/setup-go@v5
+        if: matrix.component == 'backend'
+        with:
+          go-version-file: community-api/go.mod
+          cache-dependency-path: |
+            go.sum
+            community-api/go.sum
+      - name: Install pinned Encore CLI
+        if: matrix.component == 'backend'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$RUNNER_TEMP/encore"
+          echo "ENCORE_INSTALL=$RUNNER_TEMP/encore" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/encore/bin" >> "$GITHUB_PATH"
+      - name: Build standalone community API for both Linux architectures
+        if: matrix.component == 'backend'
+        id: community
+        run: |
+          set -euo pipefail
+          output=$(mktemp -d "$RUNNER_TEMP/community.XXXXXX")
+          bash deploy/release/build-community.sh "$VERSION" "$output"
+          echo "context=community-binaries=$output" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -56,6 +82,8 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          build-contexts: ${{ steps.community.outputs.context }}
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
