@@ -15,17 +15,17 @@ import (
 	"encore.dev"
 )
 
-//encore:api auth raw method=GET,PUT path=/api/v2/devices/:deviceID/control-bindings
+//encore:api auth raw sensitive method=GET,PUT path=/api/v2/devices/:deviceID/control-bindings
 func (s *Service) DeviceControlBindings(w http.ResponseWriter, r *http.Request) {
-	forwardDeviceControl(w, r, "bindings")
+	forwardDeviceControl(w, r, "bindings", encore.CurrentRequest().PathParams.Get("deviceID"))
 }
 
-//encore:api auth raw method=POST path=/api/v2/devices/:deviceID/control-executions
+//encore:api auth raw sensitive method=POST path=/api/v2/devices/:deviceID/control-executions
 func (s *Service) ExecuteDeviceControl(w http.ResponseWriter, r *http.Request) {
-	forwardDeviceControl(w, r, "executions")
+	forwardDeviceControl(w, r, "executions", encore.CurrentRequest().PathParams.Get("deviceID"))
 }
 
-func forwardDeviceControl(w http.ResponseWriter, r *http.Request, action string) {
+func forwardDeviceControl(w http.ResponseWriter, r *http.Request, action, rawID string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(status int) { w.WriteHeader(status); _ = json.NewEncoder(w).Encode(map[string]int{"code": status}) }
@@ -34,7 +34,7 @@ func forwardDeviceControl(w http.ResponseWriter, r *http.Request, action string)
 		fail(403)
 		return
 	}
-	id, err := nativeReadUUID(encore.CurrentRequest().PathParams.Get("deviceID"))
+	id, err := nativeReadUUID(rawID)
 	if err != nil || r.URL.RawQuery != "" {
 		fail(400)
 		return
