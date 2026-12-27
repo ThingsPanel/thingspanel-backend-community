@@ -356,6 +356,9 @@ var operations = map[string]bool{
 	"GET /files/*filepath":                                             true,
 	"GET /health":                                                      true,
 	"POST /internal/automation/api/v1/:kind/datas/pub":                 true,
+	"GET /internal/automation/controls/:deviceID/bindings":             true,
+	"PUT /internal/automation/controls/:deviceID/bindings":             true,
+	"POST /internal/automation/controls/:deviceID/executions":          true,
 	"GET /internal/automation/devices":                                 true,
 	"POST /internal/automation/runtime-devices/lifecycle":              true,
 	"POST /internal/automation/runtime-devices/register":               true,
@@ -1553,6 +1556,16 @@ func (s *Service) CommunityHealth(w http.ResponseWriter, r *http.Request) { s.ex
 //encore:api public raw sensitive method=POST path=/internal/automation/api/v1/:kind/datas/pub
 func (s *Service) CommunityInternalAutomationApiV1KindDatasPub(w http.ResponseWriter, r *http.Request) {
 	s.execute("/internal/automation/api/v1/:kind/datas/pub", w, r)
+}
+
+//encore:api public raw sensitive method=GET,PUT path=/internal/automation/controls/:deviceID/bindings
+func (s *Service) CommunityInternalAutomationControlsDeviceIDBindings(w http.ResponseWriter, r *http.Request) {
+	s.execute("/internal/automation/controls/:deviceID/bindings", w, r)
+}
+
+//encore:api public raw sensitive method=POST path=/internal/automation/controls/:deviceID/executions
+func (s *Service) CommunityInternalAutomationControlsDeviceIDExecutions(w http.ResponseWriter, r *http.Request) {
+	s.execute("/internal/automation/controls/:deviceID/executions", w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/internal/automation/devices

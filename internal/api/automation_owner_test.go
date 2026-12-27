@@ -12,9 +12,9 @@ func TestAutomationOwnerAuthRunsBeforeDeviceOrCommandProcessing(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
 	router := endpoint.NewCatalog()
 	RegisterAutomationOwnerRoutes(router, nil)
-	for _, path := range []string{"/internal/automation/devices", "/internal/automation/runtime-devices/register", "/internal/automation/runtime-modbus/disable", "/internal/automation/api/v1/telemetry/datas/pub"} {
+	for _, path := range []string{"/internal/automation/controls/one/bindings", "/internal/automation/controls/one/executions", "/internal/automation/devices", "/internal/automation/runtime-devices/register", "/internal/automation/runtime-modbus/disable", "/internal/automation/api/v1/telemetry/datas/pub"} {
 		method := "GET"
-		if strings.Contains(path, "/pub") || strings.Contains(path, "/register") || strings.HasSuffix(path, "/disable") {
+		if strings.HasSuffix(path, "/executions") || strings.Contains(path, "/pub") || strings.Contains(path, "/register") || strings.HasSuffix(path, "/disable") {
 			method = "POST"
 		}
 		r := httptest.NewRequest(method, path, strings.NewReader(`{"device_id":"forged"}`))

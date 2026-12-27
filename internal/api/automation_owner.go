@@ -24,6 +24,9 @@ func RegisterAutomationOwnerRoutes(router *endpoint.Catalog, db *gorm.DB) {
 		c.Set("automation_owner_tenant", tenant)
 		c.Next()
 	})
+	group.GET("/controls/:deviceID/bindings", deviceControlOwner(db))
+	group.PUT("/controls/:deviceID/bindings", deviceControlOwner(db))
+	group.POST("/controls/:deviceID/executions", deviceControlOwner(db))
 	group.POST("/runtime-modbus/disable", func(c *endpoint.Call) {
 		var body struct {
 			DeviceID string `json:"deviceId"`
