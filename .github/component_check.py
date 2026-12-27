@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 SCOPE = re.compile('(^|/)(go\\.(mod|sum)|[^/]*(device|command|tenant_config|casbin)[^/]*\\.go)$|/devicemetadata/', re.I)
+DEPENDENCIES = re.compile('(^|/)go\\.mod$', re.I)
 FORBIDDEN = re.compile('=>\\s*(?:\\.{1,2}[/\\\\]|/|[A-Za-z]:[/\\\\])', re.I)
 
 
@@ -17,7 +18,7 @@ def check(paths, additions, body):
     if any(FORBIDDEN.search(line) for line in additions):
         raise ValueError('设备接口、控制和依赖变更须说明回执、权限及兼容测试。禁止新增指向本机目录的 Go 替换。')
     for key in ('组件', '来源', '验证', '回退'):
-        match = re.search(r'^\s*' + key + r'[：:][ \t]*([^\r\n]+)', body, re.M)
+        match = re.search(r'^[ \t]*' + key + r'[：:][ \t]*([^\r\n]+)', body, re.M)
         if not match or match[1].strip().lower() in {
             '', '-', 'todo', '待补充', '名称', '仓内路径或固定版本', '实际结果', '具体办法'
         }:
@@ -34,7 +35,7 @@ if __name__ == '__main__':
     if len(sys.argv) != 2 or not re.fullmatch('[a-fA-F0-9]{7,40}', sys.argv[1]):
         sys.exit('请传入基线提交 SHA')
     paths = diff('--name-only', '-z').split('\0')
-    files = [':(literal)' + p for p in paths if SCOPE.search(p)]
+    files = [':(literal)' + p for p in paths if DEPENDENCIES.search(p)]
     patch = diff('--unified=0', files=files).splitlines() if files else []
     additions = (line[1:] for line in patch if line.startswith('+') and not line.startswith('+++ '))
     try:
