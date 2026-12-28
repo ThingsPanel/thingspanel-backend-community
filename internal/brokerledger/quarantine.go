@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -13,9 +14,12 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	bc "project/internal/brokercontract"
+	"project/internal/brokerdelegate"
 )
 
 const (
+	PluginTargetOutsideScope       = "plugin_target_outside_scope"
 	QuarantineBodyLimit            = 2 << 20
 	QuarantineTopicLimit           = 65535
 	QuarantineReasonLimit          = 256
@@ -34,13 +38,14 @@ var (
 // Rejection contains only the trusted scope and opaque original message data.
 // It deliberately has no username, password, token, or auth metadata fields.
 type Rejection struct {
-	TenantID   string
-	DeviceID   string
-	BrokerCell string
-	RouteEpoch uint64
-	Topic      string
-	Body       []byte
-	Reason     string
+	PluginContextID string
+	TenantID        string
+	DeviceID        string
+	BrokerCell      string
+	RouteEpoch      uint64
+	Topic           string
+	Body            []byte
+	Reason          string
 }
 
 type quarantineRow struct {
@@ -86,28 +91,8 @@ func (s *Store) RecordRejection(ctx context.Context, rejection Rejection) (id st
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('brokerquarantine'),hashtext(?))`, rejection.TenantID).Error; err != nil {
 			return err
 		}
-		var binding struct {
-			BrokerCell string
-			RouteEpoch int64
-			Phase      string
-		}
-		br := tx.Raw(`SELECT broker_cell,route_epoch,phase FROM broker_transport_bindings WHERE tenant_id=? AND device_id=? FOR UPDATE`, rejection.TenantID, rejection.DeviceID).Scan(&binding)
-		if br.Error != nil {
-			return br.Error
-		}
-		if br.RowsAffected != 1 {
-			return ErrQuarantineFenced
-		}
-		if rejection.Reason == "retired_transport_route" {
-			retired, e := auditedRouteRetired(tx, rejection.TenantID, rejection.DeviceID, rejection.BrokerCell, int64(rejection.RouteEpoch), bindingRow{BrokerCell: binding.BrokerCell, RouteEpoch: binding.RouteEpoch, Phase: binding.Phase})
-			if e != nil {
-				return e
-			}
-			if !retired {
-				return ErrQuarantineFenced
-			}
-		} else if binding.BrokerCell != rejection.BrokerCell || binding.RouteEpoch != int64(rejection.RouteEpoch) || binding.Phase != "active" {
-			return ErrQuarantineFenced
+		if err := verifyRejectionScope(tx, rejection); err != nil {
+			return err
 		}
 
 		var existing quarantineRow
@@ -155,6 +140,51 @@ func (s *Store) RecordRejection(ctx context.Context, rejection Rejection) (id st
 		return "", false, err
 	}
 	return id, duplicate, nil
+}
+
+func verifyRejectionScope(tx *gorm.DB, r Rejection) error {
+	if r.Reason == PluginTargetOutsideScope {
+		// A service has no transport binding. Recheck the immutable grant and
+		// original packet before committing a rejection under that service.
+		grant, err := brokerdelegate.ReadContext(tx, r.PluginContextID)
+		if err != nil {
+			return err
+		}
+		env, err := bc.ParseIngress(r.Topic, r.Body, bc.TrustedMetadata{
+			Principal:  bc.Principal{Kind: bc.PrincipalService, TenantID: r.TenantID, DeviceID: r.DeviceID},
+			BrokerCell: r.BrokerCell, BrokerInstance: grant.BrokerInstance, RouteEpoch: &r.RouteEpoch,
+		})
+		if err != nil || !grant.MatchesIngress(env) || env.Metadata.RetainedReplay {
+			return ErrQuarantineFenced
+		}
+		var hint struct {
+			DeviceID string `json:"device_id"`
+		}
+		if bc.ValidateUniqueJSON(env.Values) != nil || json.Unmarshal(env.Values, &hint) != nil || !grant.ExcludesTarget(hint.DeviceID) {
+			return ErrQuarantineFenced
+		}
+		return nil
+	}
+	var binding bindingRow
+	br := tx.Raw(`SELECT broker_cell,route_epoch,phase FROM broker_transport_bindings WHERE tenant_id=? AND device_id=? FOR UPDATE`, r.TenantID, r.DeviceID).Scan(&binding)
+	if br.Error != nil {
+		return br.Error
+	}
+	if br.RowsAffected != 1 {
+		return ErrQuarantineFenced
+	}
+	if r.Reason == "retired_transport_route" {
+		retired, err := auditedRouteRetired(tx, r.TenantID, r.DeviceID, r.BrokerCell, int64(r.RouteEpoch), binding)
+		if err != nil {
+			return err
+		}
+		if !retired {
+			return ErrQuarantineFenced
+		}
+	} else if binding.BrokerCell != r.BrokerCell || binding.RouteEpoch != int64(r.RouteEpoch) || binding.Phase != "active" {
+		return ErrQuarantineFenced
+	}
+	return nil
 }
 
 func validateRejection(r Rejection) error {

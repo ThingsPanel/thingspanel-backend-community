@@ -163,7 +163,13 @@ func (a *Adapter) HandleIngressMessage(topic string, body []byte, retained bool)
 	}
 	var pluginCanonicalTopic string
 	var pluginIngress bool
+	original := env
 	env, pluginCanonicalTopic, pluginIngress, err = a.normalizePluginIngress(env)
+	if errors.Is(err, errPluginTargetOutsideScope) {
+		// The payload target is untrusted. Quarantine against the authenticated
+		// service, never the device it tried to address.
+		return a.rejectTrustedIngress(topic, body, original, brokerledger.PluginTargetOutsideScope, err)
+	}
 	if err != nil {
 		return err
 	}

@@ -82,6 +82,7 @@ jobs:
         run: |
           go test -count=1 ./internal/brokercommands
           go test -count=1 ./internal/brokerstate -run '^TestPendingCurrent'
+          go test -count=1 ./internal/adapter/mqttadapter -run '^TestPluginQuarantinePostgres$'
           go test -count=1 ./internal/service -run '^(TestExpectedDataIngressPostgresAdmissionDispatchRetryAndScope|TestNativeRuntimeLifecycleOwnershipReplayAndLeaseFence|TestNativeDeletionRetainsRestartSafeIdentity|TestNativeRuntimeConfigurationPostgresProjectionAndLeaseFence)$'
       - name: Verify notification cutover against PostgreSQL
         working-directory: encore-api

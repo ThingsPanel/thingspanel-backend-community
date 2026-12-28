@@ -24,7 +24,7 @@ func check(tx *gorm.DB, tenant string, d *bc.Delegation, admission, locked bool)
 	if tx == nil || d == nil || d.Validate() != nil {
 		return brokerroute.ErrFenced
 	}
-	ctx, err := readContext(tx, d.ContextID)
+	ctx, err := ReadContext(tx, d.ContextID)
 	if err != nil {
 		return err
 	}
@@ -49,15 +49,8 @@ func check(tx *gorm.DB, tenant string, d *bc.Delegation, admission, locked bool)
 	return brokerroute.Check(tx, scope, admission)
 }
 
-type pluginContext struct {
-	ID                                       string
-	Principal                                bc.Principal
-	BrokerCell, BrokerInstance, ConnectionID string
-	Targets                                  []bc.PluginTarget
-	IssuedAt, ExpiresAt                      time.Time
-}
-
-func readContext(tx *gorm.DB, id string) (pluginContext, error) {
+// ReadContext revalidates the immutable grant in the caller's transaction.
+func ReadContext(tx *gorm.DB, id string) (bc.PluginContext, error) {
 	var row struct {
 		ID                                       string
 		PrincipalJSON, TargetsJSON               []byte
@@ -66,12 +59,12 @@ func readContext(tx *gorm.DB, id string) (pluginContext, error) {
 	}
 	err := tx.Table("broker_plugin_contexts").Where("id=?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return pluginContext{}, brokerroute.ErrFenced
+		return bc.PluginContext{}, brokerroute.ErrFenced
 	}
 	if err != nil {
-		return pluginContext{}, err
+		return bc.PluginContext{}, err
 	}
-	var out pluginContext
+	var out bc.PluginContext
 	if json.Unmarshal(row.PrincipalJSON, &out.Principal) != nil || json.Unmarshal(row.TargetsJSON, &out.Targets) != nil || bc.ValidatePrincipal(out.Principal) != nil || len(out.Targets) == 0 || len(out.Targets) > bc.MaxPluginTargets {
 		return out, brokerroute.ErrFenced
 	}
