@@ -1359,3 +1359,19 @@ func (*DeviceApi) ListBundleInstallations(c *endpoint.Call) {
 
 	c.Set("data", response)
 }
+
+// CreatePortableHTTPServiceAccess is an explicit tenant-local setup operation,
+// never called automatically on market installation.
+func (*DeviceApi) CreatePortableHTTPServiceAccess(c *endpoint.Call) {
+	var req model.CreatePortableHTTPServiceAccessReq
+	if !BindAndValidate(c, &req) {
+		return
+	}
+	claims := c.MustGet("claims").(*utils.UserClaims)
+	data, err := service.GroupApp.DeviceTemplate.CreatePortableHTTPServiceAccess(c.Request.Context(), req, claims, communitySessionAuthorization(c))
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	c.Set("data", data)
+}

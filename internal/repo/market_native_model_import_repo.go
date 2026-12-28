@@ -117,3 +117,16 @@ func LockMarketNativeModelImport(tx *gorm.DB, id string) (*MarketNativeModelImpo
 	}
 	return &current, nil
 }
+
+// FindCompleteNativeImportByConfig verifies the tenant-owned immutable import
+// identity before an explicit portable service setup; neither a foreign config
+// nor an arbitrary template metadata marker can become a market import.
+func FindCompleteNativeImportByConfig(ctx context.Context, tenant, config string) (*MarketNativeModelImport, error) {
+	var row MarketNativeModelImport
+	err := global.DB.WithContext(ctx).Table("market_native_model_imports").
+		Where("tenant_id = ? AND local_device_config_id = ? AND status = 'COMPLETE'", tenant, config).Take(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}

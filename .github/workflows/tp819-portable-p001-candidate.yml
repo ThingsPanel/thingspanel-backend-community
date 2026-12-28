@@ -1,0 +1,83 @@
+name: TP819 portable P001 CE candidate (isolated only)
+on:
+  push:
+    branches: [tp819/t001-portable-http-service]
+permissions:
+  contents: read
+jobs:
+  test-and-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      TP819_PROJECT: tp819-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: community-api/go.mod
+          cache-dependency-path: |
+            go.sum
+            community-api/go.sum
+      - name: Exact source safety and native export regression
+        run: |
+          set -euo pipefail
+          go test ./internal/service ./internal/api ./router/apps -run 'TestPortableP001|TestBuildNativeDeviceTemplateMarketPackage|TestPublishNativeDeviceConfigUsesNativeMarketPackageBuilder' -count=1
+          go run ./cmd/community-routes
+          git diff --exit-code HEAD -- community-api/community/routes.go
+      - name: Build only disposable Linux amd64 community binary
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/encore" "$RUNNER_TEMP/ce-candidate-build"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$RUNNER_TEMP/encore"
+          export ENCORE_INSTALL="$RUNNER_TEMP/encore" PATH="$RUNNER_TEMP/encore/bin:$PATH" CGO_ENABLED=0
+          printf 'package community\n\nconst buildVersion = "v1.4.9"\n' > community-api/community/version.go
+          (cd community-api && encore build docker tp819-ce-community-build:local --arch=amd64 --services=community --skip-config)
+          container=$(docker create --platform linux/amd64 tp819-ce-community-build:local)
+          docker cp "$container:/artifacts/0/build/encore_app_out" "$RUNNER_TEMP/ce-candidate-build/ThingsPanel-Go"
+          docker rm "$container"
+          chmod +x "$RUNNER_TEMP/ce-candidate-build/ThingsPanel-Go"
+          go version -m "$RUNNER_TEMP/ce-candidate-build/ThingsPanel-Go" | grep -F 'GOARCH=amd64'
+          git checkout -- community-api/community/version.go
+          cat > "$RUNNER_TEMP/ce-candidate-build/Dockerfile" <<'DOCKER'
+          FROM registry.cn-hangzhou.aliyuncs.com/thingspanel/thingspanel-go@sha256:eb1409e8804845420f634a74c314ffc6debd580e52c19d4e6ce8cb8d8e7b0281
+          ARG SOURCE
+          LABEL org.opencontainers.image.revision=$SOURCE tp819.candidate_only=true
+          COPY --chmod=755 ThingsPanel-Go /go/src/app/ThingsPanel-Go
+          DOCKER
+          docker build --platform linux/amd64 --build-arg SOURCE="$(git rev-parse HEAD)" -t tp819-ce-portable-p001:local "$RUNNER_TEMP/ce-candidate-build"
+          docker image inspect tp819-ce-portable-p001:local --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+      - name: Actual isolated CE candidate platform (no registry or market publication)
+        run: |
+          set -euo pipefail
+          harness="$RUNNER_TEMP/p001-harness"
+          mkdir "$harness"
+          git -C "$harness" init -q
+          git -C "$harness" fetch --depth=1 https://github.com/ThingsPanel/thingspanel-connector-http-poll.git 43191cbfedd61ce83c138781cac5a1fa7488f4c4
+          git -C "$harness" checkout --detach FETCH_HEAD
+          python3 ci/tp819-portable-p001/prepare-harness.py "$harness" "$PWD"
+          export TP819_LAB_DIR="$RUNNER_TEMP/$TP819_PROJECT/stack"
+          export TP819_EVIDENCE="$RUNNER_TEMP/$TP819_PROJECT/evidence"
+          source_sha=$(git rev-parse HEAD)
+          cd "$harness"
+          rc=0
+          sudo env "PATH=$PATH" "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_OS=$RUNNER_OS" "RUNNER_ARCH=$RUNNER_ARCH" "RUNNER_TEMP=$RUNNER_TEMP" "TP819_PROJECT=$TP819_PROJECT" "TP819_PUBLIC_DIGEST_SMOKE=1" "TP819_LAB_DIR=$TP819_LAB_DIR" "TP819_EVIDENCE=$TP819_EVIDENCE" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$PWD" bash ci/v1410/run.sh || rc=$?
+          if sudo test -f "$TP819_EVIDENCE/acceptance.txt"; then
+            printf 'CE candidate exact source %s\n' "$source_sha" | sudo tee -a "$TP819_EVIDENCE/acceptance.txt"
+            sudo chown "$(id -u):$(id -g)" "$(dirname "$TP819_LAB_DIR")" "$TP819_EVIDENCE" "$TP819_EVIDENCE/acceptance.txt"
+            if sudo test -f "$TP819_EVIDENCE/native-proof.json"; then sudo chown "$(id -u):$(id -g)" "$TP819_EVIDENCE/native-proof.json"; fi
+          fi
+          exit "$rc"
+      - name: Sanitized candidate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TP819-CE-portable-P001-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/acceptance.txt
+            ${{ runner.temp }}/${{ env.TP819_PROJECT }}/evidence/native-proof.json
+          if-no-files-found: warn
+          retention-days: 14

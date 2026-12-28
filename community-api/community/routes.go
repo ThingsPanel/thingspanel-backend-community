@@ -191,6 +191,7 @@ var operations = map[string]bool{
 	"POST /api/v1/device/template/market/install":                      true,
 	"GET /api/v1/device/template/market/list":                          true,
 	"POST /api/v1/device/template/market/login":                        true,
+	"POST /api/v1/device/template/market/portable-http-service/access": true,
 	"POST /api/v1/device/template/market/publish":                      true,
 	"POST /api/v1/device/template/market/refresh":                      true,
 	"GET /api/v1/device/template/menu":                                 true,
@@ -955,6 +956,11 @@ func (s *Service) CommunityDeviceTemplateMarketList(w http.ResponseWriter, r *ht
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/login
 func (s *Service) CommunityDeviceTemplateMarketLogin(w http.ResponseWriter, r *http.Request) {
 	s.execute("/api/v1/device/template/market/login", w, r)
+}
+
+//encore:api public raw sensitive method=POST path=/api/v1/device/template/market/portable-http-service/access
+func (s *Service) CommunityDeviceTemplateMarketPortableHttpServiceAccess(w http.ResponseWriter, r *http.Request) {
+	s.execute("/api/v1/device/template/market/portable-http-service/access", w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/publish
