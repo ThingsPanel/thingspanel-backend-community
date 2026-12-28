@@ -86,6 +86,7 @@ func configurePlatformSQLLogger(db *gorm.DB, pool relational.PoolOptions) {
 		SlowThreshold:             slowThreshold,
 		LogLevel:                  logger.LogLevel(pool.LogLevel),
 		IgnoreRecordNotFoundError: true,
+		ParameterizedQueries:      true, // Never interpolate credentials into error or slow-query logs.
 		Colorful:                  true,
 	})
 }
