@@ -255,6 +255,8 @@ var operations = map[string]bool{
 	"DELETE /api/v1/open/keys/:id":                                     true,
 	"GET /api/v1/operation_logs":                                       true,
 	"GET /api/v1/plugin/catalog":                                       true,
+	"POST /api/v1/plugin/commands/claim":                               true,
+	"POST /api/v1/plugin/commands/complete":                            true,
 	"POST /api/v1/plugin/device/config":                                true,
 	"POST /api/v1/plugin/devices":                                      true,
 	"POST /api/v1/plugin/heartbeat":                                    true,
@@ -1170,6 +1172,16 @@ func (s *Service) CommunityOperationLogs(w http.ResponseWriter, r *http.Request)
 //encore:api public raw sensitive method=GET path=/api/v1/plugin/catalog
 func (s *Service) CommunityPluginCatalog(w http.ResponseWriter, r *http.Request) {
 	s.execute("/api/v1/plugin/catalog", w, r)
+}
+
+//encore:api public raw sensitive method=POST path=/api/v1/plugin/commands/claim
+func (s *Service) CommunityPluginCommandsClaim(w http.ResponseWriter, r *http.Request) {
+	s.execute("/api/v1/plugin/commands/claim", w, r)
+}
+
+//encore:api public raw sensitive method=POST path=/api/v1/plugin/commands/complete
+func (s *Service) CommunityPluginCommandsComplete(w http.ResponseWriter, r *http.Request) {
+	s.execute("/api/v1/plugin/commands/complete", w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/device/config

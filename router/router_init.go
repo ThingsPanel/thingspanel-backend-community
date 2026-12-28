@@ -158,6 +158,8 @@ func RouterInit() *endpoint.Catalog {
 			v1.POST("plugin/devices", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandleDeviceConfigForProtocolPluginByProtocolType)
 			v1.POST("plugin/service/access/list", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandlePluginServiceAccessList)
 			v1.POST("plugin/service/access", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandlePluginServiceAccess)
+			v1.POST("plugin/commands/claim", middleware.RequireManagedPluginRuntime(), pluginidentity.PluginClaimCommand)
+			v1.POST("plugin/commands/complete", middleware.RequireManagedPluginRuntime(), pluginidentity.PluginCompleteCommand)
 			v1.POST("login", controllers.Login)
 			v1.GET("verification/code", controllers.HandleVerificationCode)
 			v1.POST("reset/password", controllers.ResetPassword)
