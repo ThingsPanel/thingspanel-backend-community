@@ -23,6 +23,10 @@ func (*DeviceTemplate) InstallFromMarket(ctx context.Context, req model.InstallF
 		})
 	}
 
+	portableRequired, err := validatePortableP001Import(fullData)
+	if err != nil {
+		return nil, errcode.NewWithMessage(errcode.CodeParamError, "invalid portable HTTP service package")
+	}
 	definition, err := decodeMarketTemplateDefinition(fullData.TemplateDefinition)
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeParamError, "market template definition is invalid")
@@ -48,6 +52,7 @@ func (*DeviceTemplate) InstallFromMarket(ctx context.Context, req model.InstallF
 		if err != nil {
 			return nil, err
 		}
+		result.PortableServiceAccessRequired = portableRequired
 		return result, nil
 	}
 
@@ -73,6 +78,12 @@ func checkMissingPlugins(deps []model.PluginDependency) []model.PluginDependency
 
 	var missing []model.PluginDependency
 	for _, dep := range deps {
+		if dep == portableP001Dependency() {
+			if _, err := loadPortableP001Installation(context.Background()); err != nil {
+				missing = append(missing, dep)
+				continue
+			}
+		}
 		p, err := dal.GetServicePluginByServiceIdentifier(dep.PluginName)
 		if err != nil || p == nil {
 			missing = append(missing, dep)

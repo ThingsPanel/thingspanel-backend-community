@@ -101,16 +101,17 @@ type MarketLoginRsp struct {
 // PublishToMarketReq 发布到市场请求 (本地接口接收)
 // 发布单位是 device_config，包含凭证协议配置和它引用的 device_template（物模型+面板）
 type PublishToMarketReq struct {
-	CoverURL       string `json:"cover_url"`
-	DeviceConfigID string `json:"device_config_id" validate:"required,max=36"` // 设备配置ID（主键）
-	MarketToken    string `json:"market_token" validate:"required"`            // 用户在市场的登录 token
-	MarketName     string `json:"market_name"`                                 // 市场展示名称
-	Brand          string `json:"brand"`                                       // 品牌
-	Model          string `json:"model"`                                       // 型号
-	Category       string `json:"category"`                                    // 分类
-	Version        string `json:"version"`                                     // 版本号
-	Author         string `json:"author"`                                      // 作者
-	Description    string `json:"description"`                                 // 描述
+	PortableServiceAccessID string `json:"portable_service_access_id,omitempty" validate:"omitempty,max=36"`
+	CoverURL                string `json:"cover_url"`
+	DeviceConfigID          string `json:"device_config_id" validate:"required,max=36"` // 设备配置ID（主键）
+	MarketToken             string `json:"market_token" validate:"required"`            // 用户在市场的登录 token
+	MarketName              string `json:"market_name"`                                 // 市场展示名称
+	Brand                   string `json:"brand"`                                       // 品牌
+	Model                   string `json:"model"`                                       // 型号
+	Category                string `json:"category"`                                    // 分类
+	Version                 string `json:"version"`                                     // 版本号
+	Author                  string `json:"author"`                                      // 作者
+	Description             string `json:"description"`                                 // 描述
 }
 
 // DeviceConfigPayload 设备配置（凭证+协议）
@@ -224,8 +225,17 @@ type MarketTemplateFullData struct {
 
 // InstallFromMarketRsp 安装响应（含插件缺失警告）
 type InstallFromMarketRsp struct {
-	DeviceConfigID string             `json:"device_config_id"`
-	DeviceTemplate *DeviceTemplate    `json:"device_template"`
-	DeviceConfig   *DeviceConfig      `json:"device_config"` // 安装后创建的设备配置
-	MissingPlugins []PluginDependency `json:"missing_plugins,omitempty"`
+	PortableServiceAccessRequired bool               `json:"portable_service_access_required,omitempty"`
+	DeviceConfigID                string             `json:"device_config_id"`
+	DeviceTemplate                *DeviceTemplate    `json:"device_template"`
+	DeviceConfig                  *DeviceConfig      `json:"device_config"` // 安装后创建的设备配置
+	MissingPlugins                []PluginDependency `json:"missing_plugins,omitempty"`
+}
+
+// CreatePortableHTTPServiceAccessReq is an explicit tenant-local setup step after model import.
+type CreatePortableHTTPServiceAccessReq struct {
+	DeviceConfigID string `json:"device_config_id" validate:"required,max=36"`
+	Endpoint       string `json:"endpoint" validate:"required,max=512"`
+	AuthorizedCIDR string `json:"authorized_cidr" validate:"required,max=128"`
+	OperationKey   string `json:"operation_key" validate:"required,max=200"`
 }

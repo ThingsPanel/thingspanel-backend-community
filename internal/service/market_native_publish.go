@@ -32,6 +32,9 @@ func publishNativeDeviceConfig(ctx context.Context, req model.PublishToMarketReq
 		return nil, err
 	}
 	marketReq.PluginDependencies = getPluginDependenciesFromProtocol(dc)
+	if err := applyPortableP001Publish(ctx, req, dc, marketReq); err != nil {
+		return nil, errcode.NewWithMessage(errcode.CodeParamError, "portable HTTP source does not match the authorized supported profile")
+	}
 	marketUserID := marketSubject(req.MarketToken)
 	apiResp, err := NewMarketClient().PublishTemplate(ctx, req.MarketToken, marketUserID, marketReq)
 	if err != nil {

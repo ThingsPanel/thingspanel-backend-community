@@ -43,6 +43,9 @@ func (*DeviceTemplate) PublishToMarket(ctx context.Context, req model.PublishToM
 			"error": fmt.Sprintf("failed to find device config: %s", err.Error()),
 		})
 	}
+	if req.PortableServiceAccessID != "" && (claims.Authority != "TENANT_ADMIN" || claims.Delegated) {
+		return nil, errcode.New(errcode.CodeNoPermission)
+	}
 	if dc.NativeThingModelID != nil && strings.TrimSpace(*dc.NativeThingModelID) != "" {
 		return publishNativeDeviceConfig(ctx, req, dc, communityAuthorization, publicOrigin)
 	}

@@ -151,6 +151,7 @@ func (*Device) InitDevice(Router *endpoint.Scope) {
 			deviceTemplateMarketApi.GET("/detail/:market_id", api.Controllers.DeviceApi.GetMarketTemplateDetail)
 			// 从市场安装模板
 			deviceTemplateMarketApi.POST("/install", api.Controllers.DeviceApi.InstallFromMarket)
+			deviceTemplateMarketApi.POST("/portable-http-service/access", api.Controllers.DeviceApi.CreatePortableHTTPServiceAccess)
 		}
 	}
 
