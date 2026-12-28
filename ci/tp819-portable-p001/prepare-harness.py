@@ -28,6 +28,6 @@ candidate_id=$(docker image inspect tp819-ce-portable-p001:local --format '{{.Id
 note "PASS running exact CE candidate backend $candidate_id; remaining official stock services unchanged"
 ''')
 s=s.replace("note 'PASS actual platform Web/native APIs, scheduler, notification authentication, backend API v1.4.9'","note 'PASS candidate CE backend with exact stock v1.4.10 other components and API v1.4.9 version compatibility'")
-s=s.replace('target-authorized-manual-service-mapping|target-current','source-actual-linked-service|denied-cross-tenant-source|denied-fabricated-source|denied-nonowner-source|denied-linked-legacy-source-omission|denied-owner-cidr-mismatch|exact-target-voucher-and-idempotent-instance|denied-cross-tenant-config|target-portable-service-remapping|target-current')
+s=s.replace('target-authorized-manual-service-mapping|target-current','source-actual-linked-service|denied-cross-tenant-source|denied-fabricated-source|denied-nonowner-source|denied-linked-legacy-source-omission|denied-owner-cidr-mismatch|denied-outside-installed-allowlist|denied-target-nonowner|exact-target-voucher-and-idempotent-instance|denied-cross-tenant-config|target-portable-service-remapping|target-current')
 s=s.replace("P001 real platform acceptance: Linux x86_64 GitHub-hosted Docker Engine, no registry/market publication, synthetic fixtures only","CE candidate portable P001 acceptance: Linux x86_64 disposable GitHub runner; no registry/market publication")
 p.write_text(s)

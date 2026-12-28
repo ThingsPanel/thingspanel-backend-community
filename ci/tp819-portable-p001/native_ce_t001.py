@@ -66,6 +66,11 @@ def main():
                 except RuntimeError:pass
                 else:raise AssertionError('mismatched CIDR accepted')
             print('CE PASS denied-owner-cidr-mismatch',flush=True)
+            outside={'device_config_id':config_id,'endpoint':'http://172.31.219.241:8080/getOutputData','authorized_cidr':'172.31.219.241/32','operation_key':'tp819-ce-denied-installed-cidr'}
+            try:api('POST','/api/v1/device/template/market/portable-http-service/access',token,outside)
+            except RuntimeError:print('CE PASS denied-outside-installed-allowlist',flush=True)
+            else:raise AssertionError('endpoint outside installed owner allowlist accepted')
+
             params={'device_config_id':config_id,'endpoint':cfg['endpoint'],'authorized_cidr':'172.31.219.240/32','operation_key':'tp819-ce-t001-target-portable'}
             a=api('POST','/api/v1/device/template/market/portable-http-service/access',token,params)
             again=api('POST','/api/v1/device/template/market/portable-http-service/access',token,params)
@@ -163,6 +168,12 @@ def main():
     try:api('POST','/api/v1/device/template/market/portable-http-service/access',dst,{'device_config_id':cid,'endpoint':'http://172.31.219.240:8080/getOutputData','authorized_cidr':'172.31.219.240/32','operation_key':'tp819-ce-cross-tenant-denied'})
     except RuntimeError:print('CE PASS denied-cross-tenant-config',flush=True)
     else:raise AssertionError('cross-tenant mapping accepted')
+    target_user={'email':'tp819-lab-target-nonowner@example.invalid','password':'Aa9!'+secrets.token_hex(12)}
+    api('POST','/api/v1/user',dst,{**target_user,'name':'TP819 Native Target User','phone_number':'2025550103','remark':'isolated local-only user'})
+    target_unprivileged=login(target_user)
+    try:api('POST','/api/v1/device/template/market/portable-http-service/access',target_unprivileged,{'device_config_id':destid,'endpoint':'http://172.31.219.240:8080/getOutputData','authorized_cidr':'172.31.219.240/32','operation_key':'tp819-ce-denied-target-user'})
+    except RuntimeError:print('CE PASS denied-target-nonowner',flush=True)
+    else:raise AssertionError('target tenant nonowner accepted')
     info=stage('target-portable-service-remapping',lambda:stage_service_bind(dst,destid,'T001-TARGET',portable=True))
     assert info['access_id']!=source_info['access_id']
     subprocess.run(['python3','tools/scope_sync.py','once','--stack-dir',os.getcwd()],check=True,stdout=subprocess.DEVNULL)
