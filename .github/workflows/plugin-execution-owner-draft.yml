@@ -31,5 +31,7 @@ jobs:
           go-version-file: go.mod
       - name: Isolated owner claim concurrency and scope tests
         run: go test -count=1 -run TestPostgresPluginExecution -v ./internal/brokercommands
+      - name: Regenerate and verify Encore route inventory
+        run: go run ./cmd/community-routes && git diff --exit-code HEAD -- community-api/community/routes.go
       - name: Compile and test runtime route integration
         run: go test -run '^$' ./internal/api ./router
