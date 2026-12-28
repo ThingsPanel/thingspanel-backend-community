@@ -125,6 +125,7 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 		return nil, 0, telemetryPointCount(batch), errors.New("trusted telemetry database unavailable")
 	}
 	duplicatesCommitted := 0
+	var queuedDirect bool
 	// A large batch includes route lock wait, history, current values and
 	// durable effects. A deadline during COMMIT cannot be safely retried.
 	timeout := 5 * time.Second
@@ -183,7 +184,7 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 				return e
 			}
 		}
-		queuedDirect := direct && w.pipelineEnabled()
+		queuedDirect = direct && w.pipelineEnabled()
 		budgets := map[string]*telemetryEffectBudget{}
 		loadBudget := func(tenant string) error {
 			budget := &telemetryEffectBudget{}
@@ -345,6 +346,9 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 	}
 	if err = tx.Commit().Error; err != nil {
 		return nil, 0, failed, &telemetryCommitUnknown{err: err}
+	}
+	if queuedDirect && len(accepted) > 0 {
+		signalProjection(w.historyWake)
 	}
 	if duplicatesCommitted > 0 {
 		w.metrics.addTelemetryDuplicates(int64(duplicatesCommitted))

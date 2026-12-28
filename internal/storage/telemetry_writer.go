@@ -29,6 +29,8 @@ type telemetryWriter struct {
 	history       TelemetryHistoryStore
 	debug         *diagnostics.DebugRecorder
 	debugCancel   context.CancelFunc
+	historyWake   chan struct{}
+	latestWake    chan struct{}
 
 	buffer   []*telemetryBatchItem // 批次缓冲区
 	bufferMu sync.Mutex            // 缓冲区锁
@@ -61,6 +63,8 @@ func newTelemetryWriter(db *gorm.DB, logger Logger, config Config, metrics *metr
 		buffer:        make([]*telemetryBatchItem, 0, config.TelemetryBatchSize),
 		stopCh:        make(chan struct{}),
 		doneCh:        make(chan struct{}),
+		historyWake:   make(chan struct{}, 2), // One pending hint per history worker.
+		latestWake:    make(chan struct{}, 1),
 	}
 }
 

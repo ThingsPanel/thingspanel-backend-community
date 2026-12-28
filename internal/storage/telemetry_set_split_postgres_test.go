@@ -46,6 +46,7 @@ func TestTrustedTelemetrySplitReplay(t *testing.T) {
 func TestTrustedTelemetryPipelineCheckpoint(t *testing.T) {
 	f := newTelemetryBrokerFixture(t)
 	t.Setenv("TP_TELEMETRY_PIPELINE", "1")
+	t.Setenv("TP_TELEMETRY_FANOUT", "0")
 	w := telemetryBrokerWriter(f)
 	w.brokerIngress = true
 	var batch []*telemetryBatchItem
@@ -57,6 +58,9 @@ func TestTrustedTelemetryPipelineCheckpoint(t *testing.T) {
 	accepted, _, _, err := w.commitTrustedTelemetry(batch)
 	if err != nil || len(accepted) != 2 {
 		t.Fatalf("accepted %d: %v", len(accepted), err)
+	}
+	if len(w.historyWake) != 1 || len(w.latestWake) != 0 {
+		t.Fatal("committed batch must wake history only")
 	}
 	if _, _, _, err := w.commitTrustedTelemetry(batch); err != nil {
 		t.Fatal(err)
@@ -122,6 +126,7 @@ func TestTrustedTelemetryPackedProjection(t *testing.T) {
 
 func TestTrustedTelemetryCombinedProjection(t *testing.T) {
 	f := newTelemetryBrokerFixture(t)
+	w := telemetryBrokerWriter(f)
 	add := func(v float64) {
 		if err := enqueuePoints(f.db, []TelemetryData{{TenantID: "t", DeviceID: "d", TS: 1000, Key: "a", NumberV: &v}, {TenantID: "t", DeviceID: "d", TS: 1000, Key: "b", NumberV: &v}}); err != nil {
 			t.Fatal(err)
@@ -131,7 +136,7 @@ func TestTrustedTelemetryCombinedProjection(t *testing.T) {
 	if err := f.db.Exec("ALTER TABLE telemetry_current_datas ADD CONSTRAINT reject_current CHECK(false)").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := projectCombined(f.db, nil); err == nil {
+	if _, err := w.projectCombined(f.db); err == nil {
 		t.Fatal("latest failure not detected")
 	}
 	assertTelemetryCount(t, f.db, "telemetry_datas", "tenant_id=?", "t", 0)
@@ -139,14 +144,20 @@ func TestTrustedTelemetryCombinedProjection(t *testing.T) {
 	if err := f.db.Exec("ALTER TABLE telemetry_current_datas DROP CONSTRAINT reject_current").Error; err != nil {
 		t.Fatal(err)
 	}
-	if found, err := projectCombined(f.db, nil); !found || err != nil {
+	if found, err := w.projectCombined(f.db); !found || err != nil {
 		t.Fatalf("initial projection %v %v", found, err)
+	}
+	if len(w.latestWake) != 0 {
+		t.Fatal("rollback and complete projection need no latest worker")
 	}
 	assertTelemetryCount(t, f.db, "broker_telemetry_batches", "history_done=?", false, 0)
 	assertTelemetryCount(t, f.db, "telemetry_current_datas", "number_v=?", 12, 2)
 	add(99)
-	if found, err := projectCombined(f.db, nil); !found || err != nil {
+	if found, err := w.projectCombined(f.db); !found || err != nil {
 		t.Fatalf("retry %v %v", found, err)
+	}
+	if len(w.latestWake) != 1 {
+		t.Fatal("conflict must wake latest after history commit")
 	}
 	assertTelemetryCount(t, f.db, "broker_telemetry_batches", "history_done=?", true, 1)
 	if found, err := projectPoints(f.db, true); !found || err != nil {

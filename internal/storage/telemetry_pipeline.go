@@ -123,7 +123,7 @@ func projectBatch(db *gorm.DB, latest bool, metrics *metricsCollector) (bool, er
 	return job.ID != 0, err
 }
 
-func projectCombined(db *gorm.DB, metrics *metricsCollector) (bool, error) {
+func (w *telemetryWriter) projectCombined(db *gorm.DB) (bool, error) {
 	var job struct {
 		ID                   int64
 		PointCount, Inserted int
@@ -146,15 +146,68 @@ func projectCombined(db *gorm.DB, metrics *metricsCollector) (bool, error) {
 		}
 		return nil
 	})
-	if err == nil && job.ID != 0 && job.Inserted == job.PointCount && metrics != nil {
-		metrics.addTelemetryWritten(int64(job.PointCount))
+	if err == nil && job.ID != 0 {
+		if job.Inserted != job.PointCount {
+			signalProjection(w.latestWake)
+		} else if w.metrics != nil {
+			w.metrics.addTelemetryWritten(int64(job.PointCount))
+		}
 	}
 	return job.ID != 0, err
 }
 
+// Hints are coalesced. The database remains authoritative across processes and restarts.
+func signalProjection(wake chan<- struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+type projectionStep func(*gorm.DB) (bool, error)
+
+// Rotate the first choice for fairness, probing each queue at most once per pass.
+func alternateProjections(first, second projectionStep) projectionStep {
+	return func(db *gorm.DB) (bool, error) {
+		step := first
+		first, second = second, first
+		if found, err := step(db); found || err != nil {
+			return found, err
+		}
+		return first(db)
+	}
+}
+
+func (w *telemetryWriter) projectHistory(db *gorm.DB) (bool, error) {
+	found, err := w.projectCombined(db)
+	if err == nil || db.Statement.Context.Err() != nil {
+		return found, err
+	}
+	// If the current table is unavailable, commit history independently.
+	w.logger.Warnf("combined telemetry projection failed; trying history alone: %v", err)
+	found, err = projectBatch(db, false, w.metrics)
+	if found && err == nil {
+		signalProjection(w.latestWake)
+	}
+	return found, err
+}
+
 func (w *telemetryWriter) consumePoints(ctx context.Context, latest bool) {
-	fanout := brokerledger.FanoutEnabled() && !latest
-	prefer := fanout
+	wake, step := w.historyWake, w.projectHistory
+	if latest {
+		wake = w.latestWake
+		step = func(db *gorm.DB) (bool, error) { return projectBatch(db, true, w.metrics) }
+	} else if brokerledger.FanoutEnabled() {
+		step = alternateProjections(func(db *gorm.DB) (bool, error) {
+			return projectFanout(db, w.metrics)
+		}, step)
+	}
+	w.runProjection(ctx, latest, wake, step)
+}
+
+func (w *telemetryWriter) runProjection(ctx context.Context, latest bool, wake <-chan struct{}, step projectionStep) {
+	const minIdle, maxIdle = 25 * time.Millisecond, 2 * time.Second
+	idle := minIdle
 	for {
 		select {
 		case <-ctx.Done():
@@ -164,46 +217,32 @@ func (w *telemetryWriter) consumePoints(ctx context.Context, latest bool) {
 		default:
 		}
 		run, cancel := context.WithTimeout(ctx, 30*time.Second)
-		db := w.db.WithContext(run)
-		var found bool
-		var err error
-		if fanout && prefer {
-			found, err = projectFanout(db, w.metrics)
-		}
-		if !found && err == nil {
-			if latest {
-				found, err = projectBatch(db, true, w.metrics)
-			} else {
-				found, err = projectCombined(db, w.metrics)
-				// The combined transaction is atomic. If the current table is
-				// unavailable, persist history independently and let the other worker retry.
-				if err != nil && run.Err() == nil {
-					w.logger.Warnf("combined telemetry projection failed; trying history alone: %v", err)
-					found, err = projectBatch(db, false, w.metrics)
-				}
-			}
-		}
-		if fanout {
-			prefer = !prefer || !found
-			if prefer && !found && err == nil {
-				found, err = projectFanout(db, w.metrics)
-			}
-		}
+		found, err := step(w.db.WithContext(run))
 		cancel()
 		if found && err == nil {
+			idle = minIdle
 			continue
 		}
-		wait := 25 * time.Millisecond
+		wait, hint := idle, wake
 		if err != nil {
 			w.logger.Warnf("telemetry projection latest=%t: %v", latest, err)
-			wait = time.Second
+			wait, hint = time.Second, nil // New arrivals must not bypass the error retry delay.
 		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
 		case <-w.stopCh:
+			timer.Stop()
 			return
-		case <-time.After(wait):
+		case <-hint:
+			timer.Stop()
+			idle = minIdle
+		case <-timer.C:
+			if err == nil {
+				idle = min(2*idle, maxIdle)
+			}
 		}
 	}
 }

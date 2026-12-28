@@ -38,7 +38,7 @@ relational:
       idle_conns: 5 # 空闲连接池中的最大连接数，建议为open_conns的百分之5-20之间
       open_conns: 50 # 最大打开连接数,timescaledb默认为100,考虑到其他服务也会使用数据库，建议这里设置为50
       # SQL日志级别 (1-静音 2-错误 3-警告 4-信息)
-      log_level: 4 # 默认1
+      log_level: 3 # 保留慢查询和错误
       # 慢SQL阈值（毫秒）。慢SQL会在sqlloglevel大于等于3时输出。
       slow_threshold_ms: 200 # 默认200毫秒
 

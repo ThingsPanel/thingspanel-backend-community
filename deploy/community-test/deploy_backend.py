@@ -163,6 +163,8 @@ process=next(p for p in processes if p['name']=='thingspanel-backend-community')
 ecosystem=release/'backend.ecosystem.private.json'
 notification_env.update(ENCORE_INFRA_CONFIG_PATH=str(APP/'configs/community-encore.json'), ENCORE_LISTEN_ADDR='0.0.0.0:9999', TP_COMMUNITY_CONFIG_FILE=str(config))
 spec=backend_process_spec(process,notification_env)
+# The existing private YAML enables every SQL trace. Preserve explicit PM2 overrides.
+spec['env'].setdefault('GOTP_RELATIONAL_POSTGRES_PLATFORM_LOG_LEVEL','3')
 spec['kill_timeout']=35000
 private_json(ecosystem,{'apps':[spec]})
 previous_ecosystem=release/'backend-before.ecosystem.private.json'
