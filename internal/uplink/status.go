@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 
@@ -201,6 +202,9 @@ func (f *StatusUplink) processMessage(msg *DeviceMessage) {
 		}
 		// 离线时保留TTL key(不删除),等待自然过期或业务消息刷新
 	}
+	if !expiryLeaseStillExpired(f.ctx, global.REDIS, f.logger, device.ID, sourceOf(msg)) {
+		return
+	}
 
 	// 4. 更新数据库状态
 	statusChanged, err := dal.UpdateDeviceStatus(device.ID, status)
@@ -222,6 +226,34 @@ func (f *StatusUplink) processMessage(msg *DeviceMessage) {
 		return
 	}
 	f.afterStatusChange(device, status, msg.Metadata)
+}
+
+func expiryLeaseStillExpired(parent context.Context, client *redis.Client, logger *logrus.Logger, deviceID, source string) bool {
+	keyType := ""
+	switch source {
+	case "heartbeat_expired":
+		keyType = "heartbeat"
+	case "timeout_expired":
+		keyType = "timeout"
+	default:
+		return true
+	}
+	if client == nil {
+		logger.WithFields(logrus.Fields{"device_id": deviceID, "source": source}).Warn("Cannot verify expired lease; skipping offline transition")
+		return false
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	exists, err := client.Exists(ctx, fmt.Sprintf("device:%s:%s", deviceID, keyType)).Result()
+	if err != nil {
+		logger.WithError(err).WithFields(logrus.Fields{"device_id": deviceID, "source": source}).Warn("Cannot verify expired lease; skipping offline transition")
+		return false
+	}
+	if exists > 0 {
+		logger.WithFields(logrus.Fields{"device_id": deviceID, "source": source}).Debug("Ignoring delayed expiry notification because the lease was refreshed")
+		return false
+	}
+	return true
 }
 
 func (f *StatusUplink) afterStatusChange(device *model.Device, status int16, metadata map[string]interface{}) {

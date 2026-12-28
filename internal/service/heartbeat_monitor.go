@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -117,6 +118,17 @@ func (m *HeartbeatMonitor) handleExpiredKey(msg *redis.Message) {
 	}
 
 	deviceID := parts[1]
+	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Second)
+	defer cancel()
+	exists, err := m.redis.Exists(ctx, msg.Payload).Result()
+	if err != nil {
+		m.logger.WithError(err).WithFields(logrus.Fields{"device_id": deviceID, "key_type": keyType}).Warn("Cannot verify expired heartbeat key; skipping offline transition")
+		return
+	}
+	if exists > 0 {
+		m.logger.WithFields(logrus.Fields{"device_id": deviceID, "key_type": keyType}).Debug("Ignoring stale heartbeat expiry notification because the lease was refreshed")
+		return
+	}
 
 	m.logger.WithFields(logrus.Fields{
 		"device_id": deviceID,
