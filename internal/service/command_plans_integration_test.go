@@ -264,7 +264,7 @@ func TestCommandPlanServicePreviewAuthorizeSubmitLifecycle(t *testing.T) {
 
 func commandPlanSessionToken(t *testing.T, key, userID, tenant, authority string) string {
 	t.Helper()
-	claims := utils.UserClaims{ID: userID, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
+	claims := utils.UserClaims{ID: userID, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{Id: "native-fixture", ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
 	if err != nil {
 		t.Fatal("sign isolated user session")

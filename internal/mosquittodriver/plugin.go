@@ -80,15 +80,7 @@ func (d *Driver) pluginFrameTarget(g bc.Grant, frame bc.CommandFrame) bool {
 		if frameRoot != root || frameEpoch != epoch {
 			continue
 		}
-		selectedParts := parts
-		if frame.LegacyTelemetryID {
-			prefix, canonical, ok := bc.SplitControlledDownlinkTopic(frame.CanonicalTopic)
-			if !target.LegacyTelemetryID || !ok || prefix != target.TopicPrefix || frame.WireTopic != target.TopicPrefix+"devices/telemetry/control/"+target.DeviceID {
-				continue
-			}
-			selectedParts = strings.Split(canonical, "/")
-		}
-		if !controlledTopicTargetsNumber(selectedParts, target.DeviceNumber) {
+		if !controlledTopicTargetsNumber(parts, target.DeviceNumber) {
 			continue
 		}
 		if d.cfg.RuntimeFencing {
@@ -121,11 +113,6 @@ func controlledTopicTargetsNumber(parts []string, number string) bool {
 
 func pluginSubscribeFilterAllowed(g bc.Grant, filter string) bool {
 	for _, target := range g.PluginTargets {
-		// This admits only the subscription request. READ/MESSAGE_OUT still
-		// checks finite owner target topics and the durable private frame.
-		if target.LegacyTelemetryID && filter == target.TopicPrefix+"#" {
-			return true
-		}
 		prefix := target.TopicPrefix
 		candidate := filter
 		if strings.HasPrefix(candidate, prefix) {

@@ -31,11 +31,12 @@ func TestMCPGateway(t *testing.T) {
 	}))
 	defer s.Close()
 	t.Setenv("TP_MCP_URL", s.URL)
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	RegisterMCPRoutes(r)
+	handler := r.HTTPHandler()
 	for _, p := range []string{"", "/install", "/uninstall"} {
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/mcp"+p, nil))
+		handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/mcp"+p, nil))
 		if w.Code != 401 {
 			t.Fatal(p, w.Code)
 		}

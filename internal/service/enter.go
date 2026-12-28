@@ -28,12 +28,6 @@ type ServiceGroup struct {
 	DeviceConfig
 	DataScript
 	Casbin
-	Alarm
-	Scene
-	SceneAutomation
-	SceneAutomationLog
-	Automate
-	AutomateTask
 	SysFunction
 	VisPlugin
 	ServicePlugin

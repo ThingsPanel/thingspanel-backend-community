@@ -28,7 +28,8 @@ func TestServiceIdentityRequiresCredentialDeploymentAndTenant(t *testing.T) {
 	if isolatedConfigTest(t) {
 		return
 	}
-	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
+	t.Setenv("GOTP_AUTOMATION_MODE", "native")
+	t.Setenv("GOTP_AUTOMATION_BASE_URL", "http://localhost:8000")
 	token := strings.Repeat("t", 32)
 	t.Setenv("GOTP_AUTOMATION_TOKEN", token)
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
@@ -51,7 +52,7 @@ func TestDeliverCarriesTrustedTenantOutsideTheBody(t *testing.T) {
 	if isolatedConfigTest(t) {
 		return
 	}
-	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
+	t.Setenv("GOTP_AUTOMATION_MODE", "native")
 	token := strings.Repeat("s", 32)
 	t.Setenv("GOTP_AUTOMATION_TOKEN", token)
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
@@ -85,7 +86,7 @@ func TestDeliverDoesNotTreatHTML200AsAccepted(t *testing.T) {
 	if isolatedConfigTest(t) {
 		return
 	}
-	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
+	t.Setenv("GOTP_AUTOMATION_MODE", "native")
 	t.Setenv("GOTP_AUTOMATION_TOKEN", strings.Repeat("s", 32))
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>frontend</html>")) }))

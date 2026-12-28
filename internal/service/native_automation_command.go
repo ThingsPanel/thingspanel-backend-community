@@ -30,7 +30,7 @@ func nativeAutomationScope(deployment, tenant, scope string) string {
 }
 
 func SubmitNativeAutomationCommand(ctx context.Context, req NativeCommand) (string, error) {
-	if !automationbridge.NativeEnabled() || !isIngressV1Commands() || req.TenantID == "" || req.DeviceID == "" || req.DeploymentID == "" || req.DeploymentID != automationbridge.Deployment() || req.Key == "" || req.Scope == "" || req.Generation < 1 {
+	if !automationbridge.Configured() || !isIngressV1Commands() || req.TenantID == "" || req.DeviceID == "" || req.DeploymentID == "" || req.DeploymentID != automationbridge.Deployment() || req.Key == "" || req.Scope == "" || req.Generation < 1 {
 		return "", brokercommands.ErrRejected
 	}
 	if _, _, err := expectedDownlinkType(req.Kind); err != nil {
@@ -87,7 +87,7 @@ func SubmitNativeAutomationCommand(ctx context.Context, req NativeCommand) (stri
 }
 
 func ValidateNativeAutomationCommand(ctx context.Context, tx *gorm.DB, row brokercommands.Row) error {
-	if !automationbridge.NativeEnabled() {
+	if !automationbridge.Configured() {
 		return brokercommands.ErrFenced
 	}
 	if row.Intent != nativeAutomationPrefix+"attribute" && row.Intent != nativeAutomationPrefix+"command" {

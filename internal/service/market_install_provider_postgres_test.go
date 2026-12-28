@@ -69,7 +69,7 @@ func marketInstallGrantFixture(t *testing.T, suppliedSteps ...model.MarketInstal
 	if _, err := global.CasbinEnforcer.AddNamedGroupingPolicy("g", user, "a08-grant-fixture-role"); err != nil {
 		t.Fatal(err)
 	}
-	claims := &utils.UserClaims{ID: user, TenantID: tenant, Authority: "TENANT_ADMIN", AuthVersion: 3, Delegated: true, ActorID: actor, ActorVersion: 7, StandardClaims: jwt.StandardClaims{ExpiresAt: time.Now().Add(time.Hour).Unix()}}
+	claims := &utils.UserClaims{ID: user, TenantID: tenant, Authority: "TENANT_ADMIN", AuthVersion: 3, Delegated: true, ActorID: actor, ActorVersion: 7, StandardClaims: jwt.StandardClaims{Id: "native-fixture", ExpiresAt: time.Now().Add(time.Hour).Unix()}}
 	rawToken := "fixture-user-session-" + uuid.NewString()
 	if err := global.REDIS.Set(ctx, rawToken, "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestMarketInstallAuthorizationPostgresRedis(t *testing.T) {
 		if _, err := AuthorizeMarketInstallStep(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		if err := (&User{}).Logout(rawToken); err != nil {
+		if err := global.REDIS.Del(ctx, rawToken, dal.AppPushSessionKey(rawToken)).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := AuthorizeMarketInstallStep(ctx, req); err == nil {

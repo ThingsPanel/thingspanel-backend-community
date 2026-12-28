@@ -22,6 +22,15 @@ type lifecycleMQTTClient struct {
 func (c *lifecycleMQTTClient) Disconnect(uint)   { c.disconnects.Add(1) }
 func (c *lifecycleMQTTClient) IsConnected() bool { return true }
 
+func connectLifecycleAdapter(s *MQTTService, ctx context.Context) error {
+	return s.connectAdapter(ctx, func(*mqttadapter.Adapter) error { return nil })
+}
+func connectLifecycleClient(config mqttadapter.MQTTConfig, client mqtt.Client) (mqtt.Client, error) {
+	if !config.ManualAck || config.BeforeConnect == nil {
+		return nil, errors.New("missing reliable ingress handshake")
+	}
+	return client, config.BeforeConnect(client)
+}
 func lifecycleService() *MQTTService {
 	return &MQTTService{
 		app: &Application{
@@ -42,14 +51,14 @@ func TestMQTTServiceSubscriptionFailureDisconnectsAndDoesNotPublishAdapter(t *te
 	client := &lifecycleMQTTClient{}
 	service := lifecycleService()
 	service.starting = true
-	service.clientFactory = func(context.Context, mqttadapter.MQTTConfig, *logrus.Logger) (mqtt.Client, error) {
-		return client, nil
+	service.clientFactory = func(_ context.Context, config mqttadapter.MQTTConfig, _ *logrus.Logger) (mqtt.Client, error) {
+		return connectLifecycleClient(config, client)
 	}
 	service.subscribe = func(context.Context, *mqttadapter.Adapter, mqtt.Client) error {
 		return errors.New("subscription rejected")
 	}
 
-	err := service.initMQTTAdapter(context.Background())
+	err := connectLifecycleAdapter(service, context.Background())
 	if err == nil {
 		t.Fatal("expected subscription error")
 	}
@@ -69,7 +78,7 @@ func TestMQTTServiceReconnectCallbackResubscribesAfterAdapterIsReady(t *testing.
 	var onConnect func(mqtt.Client)
 	service.clientFactory = func(_ context.Context, config mqttadapter.MQTTConfig, _ *logrus.Logger) (mqtt.Client, error) {
 		onConnect = config.OnConnectCallback
-		return client, nil
+		return connectLifecycleClient(config, client)
 	}
 	var subscriptions atomic.Int32
 	service.subscribe = func(ctx context.Context, _ *mqttadapter.Adapter, _ mqtt.Client) error {
@@ -81,7 +90,7 @@ func TestMQTTServiceReconnectCallbackResubscribesAfterAdapterIsReady(t *testing.
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := service.initMQTTAdapter(ctx); err != nil {
+	if err := connectLifecycleAdapter(service, ctx); err != nil {
 		t.Fatalf("initialize adapter: %v", err)
 	}
 	if onConnect == nil {
@@ -120,7 +129,7 @@ func TestMQTTServiceStopCancelsConcurrentStartup(t *testing.T) {
 
 	startResult := make(chan error, 1)
 	go func() {
-		// The factory is entered after MqttInit and after StartContext publishes
+		// The factory is entered after StartContext publishes
 		// its cancel function, so Stop must be able to interrupt it.
 		startResult <- service.StartContext(context.Background())
 	}()
@@ -156,7 +165,7 @@ func TestMQTTServiceRecoversSubscriptionWithoutAnotherDisconnect(t *testing.T) {
 	var reconnect func(mqtt.Client)
 	service.clientFactory = func(_ context.Context, c mqttadapter.MQTTConfig, _ *logrus.Logger) (mqtt.Client, error) {
 		reconnect = c.OnConnectCallback
-		return client, nil
+		return connectLifecycleClient(c, client)
 	}
 	var attempts atomic.Int32
 	service.subscribe = func(context.Context, *mqttadapter.Adapter, mqtt.Client) error {
@@ -167,7 +176,7 @@ func TestMQTTServiceRecoversSubscriptionWithoutAnotherDisconnect(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := service.initMQTTAdapter(ctx); err != nil {
+	if err := connectLifecycleAdapter(service, ctx); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})

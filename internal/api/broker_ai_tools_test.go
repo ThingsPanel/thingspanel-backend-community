@@ -16,11 +16,11 @@ import (
 	"project/pkg/endpoint"
 )
 
-func brokerAITestRouter() *endpoint.Catalog {
+func brokerAITestRouter() http.Handler {
 
-	router := endpoint.NewCatalog()
-	RegisterBrokerAIToolRoutes(router)
-	return router
+	scope := endpoint.NewScope()
+	RegisterBrokerAIToolRoutes(scope)
+	return scope.HTTPHandler()
 }
 
 func brokerAITestRequest(router http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -41,7 +41,6 @@ func assertNoStore(t *testing.T, recorder *httptest.ResponseRecorder) {
 }
 
 func TestBrokerAIToolRoutesAreFixedPOSTOnly(t *testing.T) {
-	router := brokerAITestRouter()
 	want := []string{
 		"/api/v1/broker-ai/delegations",
 		"/api/v1/broker-ai/delegations/:id/revoke",
@@ -51,7 +50,10 @@ func TestBrokerAIToolRoutesAreFixedPOSTOnly(t *testing.T) {
 		"/api/v1/broker-ai/tools/commands.getResult",
 	}
 	registered := make(map[string]bool)
-	for _, route := range router.Routes() {
+	scope := endpoint.NewScope()
+	RegisterBrokerAIToolRoutes(scope)
+	router := scope.HTTPHandler()
+	for _, route := range scope.Operations() {
 		if route.Method != http.MethodPost {
 			t.Fatalf("unexpected method %s for %s", route.Method, route.Path)
 		}

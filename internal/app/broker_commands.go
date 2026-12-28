@@ -53,7 +53,7 @@ func (w *brokerCommandWorker) sweepStaleDispatches(ctx context.Context) error {
 
 func startBrokerCommandWorker(ctx context.Context, adapter *mqttadapter.Adapter, logger *logrus.Logger) (*brokerCommandWorker, error) {
 	if viper.GetString("mqtt.input_profile") != "ingress_v1" {
-		return nil, nil
+		return nil, errors.New("durable commands require ingress_v1")
 	}
 	if global.DB != nil {
 		if err := requirePostgresBrokerControlPlane(global.DB); err != nil {

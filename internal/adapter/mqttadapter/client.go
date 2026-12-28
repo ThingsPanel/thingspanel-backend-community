@@ -28,14 +28,6 @@ type MQTTConfig struct {
 	OnConnectCallback func(client mqtt.Client)       // 连接成功回调（用于重新订阅）
 }
 
-// CreateMQTTClient 创建 MQTT 客户端（Adapter 专用）。
-// 为兼容现有调用方保留此入口；新的生命周期代码应传递明确的 context。
-func CreateMQTTClient(config MQTTConfig, logger *logrus.Logger) (mqtt.Client, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), connectStartupLimit)
-	defer cancel()
-	return CreateMQTTClientContext(ctx, config, logger)
-}
-
 // CreateMQTTClientContext 创建 MQTT 客户端，并在 ctx 取消时终止启动重试。
 // 每次连接等待都有上限；整体启动期限由调用方 ctx 决定。
 func CreateMQTTClientContext(ctx context.Context, config MQTTConfig, logger *logrus.Logger) (mqtt.Client, error) {

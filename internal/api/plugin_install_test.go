@@ -45,11 +45,11 @@ func (a *stubAgent) Revoke(context.Context, string, uint64, string) error   { re
 func (a *stubAgent) Retire(context.Context, string, uint64) error           { return nil }
 func (a *stubAgent) Status(context.Context) error                           { return nil }
 
-func installRouter(t *testing.T, authority string) (*endpoint.Catalog, *stubAgent) {
+func installRouter(t *testing.T, authority string) (http.Handler, *stubAgent) {
 	return installRouterWithClaims(t, utils.UserClaims{Authority: authority, TenantID: "tn1"})
 }
 
-func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*endpoint.Catalog, *stubAgent) {
+func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (http.Handler, *stubAgent) {
 
 	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -63,7 +63,7 @@ func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*endpoint.C
 	installOnce.Do(func() {
 		installEngine = &plugininstall.Engine{Repo: plugininstall.NewRepo(func() *gorm.DB { return db }), Agent: agent, Owner: "t", Timing: plugininstall.DefaultTiming()}
 	})
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.Use(func(c *endpoint.Call) {
 		c.Set("claims", &claims)
 		c.Next()
@@ -75,7 +75,7 @@ func installRouterWithClaims(t *testing.T, claims utils.UserClaims) (*endpoint.C
 	r.POST("/plugin/installs", PluginInstallCreate)
 	r.GET("/plugin/installs/:id", PluginInstallGet)
 	r.DELETE("/plugin/installs/:id", PluginInstallUninstall)
-	return r, agent
+	return r.HTTPHandler(), agent
 }
 
 func doJSON(r http.Handler, method, path, body string) *httptest.ResponseRecorder {

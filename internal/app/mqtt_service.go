@@ -8,9 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"project/initialize"
 	"project/internal/adapter/mqttadapter"
-	"project/mqtt"
 
 	mqtt_client "github.com/eclipse/paho.mqtt.golang"
 	"github.com/sirupsen/logrus"
@@ -60,7 +58,7 @@ func (s *MQTTService) Name() string {
 	return "MQTT服务"
 }
 
-// Start 兼容 Service 接口；独立取消由 Stop 提供。
+// Start 由服务管理器调用，Stop 负责取消。
 func (s *MQTTService) Start() error {
 	return s.StartContext(context.Background())
 }
@@ -138,10 +136,6 @@ func (s *MQTTService) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := mqtt.MqttInit(); err != nil {
-		return err
-	}
-	initialize.NewAutomateLimiter()
 	if err := s.initMQTTAdapter(ctx); err != nil {
 		logrus.WithError(err).Error("Failed to initialize MQTT Adapter")
 		return err
@@ -152,6 +146,15 @@ func (s *MQTTService) start(ctx context.Context) error {
 
 // initMQTTAdapter 初始化 MQTT Adapter（创建独立的 MQTT 客户端）
 func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
+	return s.connectAdapter(ctx, func(adapter *mqttadapter.Adapter) error {
+		if err := adapter.ConfigureIngressFromConfig(); err != nil {
+			return fmt.Errorf("failed to configure MQTT ingress: %w", err)
+		}
+		return s.configureBrokerIngress(ctx, adapter)
+	})
+}
+
+func (s *MQTTService) connectAdapter(ctx context.Context, configure func(*mqttadapter.Adapter) error) error {
 	if s.app == nil {
 		return errors.New("application is nil")
 	}
@@ -175,10 +178,7 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 				return fmt.Errorf("failed to configure target publisher: %w", err)
 			}
 		}
-		if err := adapter.ConfigureIngressFromConfig(); err != nil {
-			return fmt.Errorf("failed to configure MQTT ingress: %w", err)
-		}
-		if err := s.configureBrokerIngress(ctx, adapter); err != nil {
+		if err := configure(adapter); err != nil {
 			return fmt.Errorf("failed to initialize reliable MQTT ingress: %w", err)
 		}
 		adapter.RegisterIngressRoutes(client)
@@ -190,7 +190,7 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 		Username:      username,
 		Password:      password,
 		ClientID:      clientID,
-		ManualAck:     viper.GetString("mqtt.input_profile") == "ingress_v1",
+		ManualAck:     true,
 		BeforeConnect: prepareAdapter,
 		OnConnectCallback: func(client mqtt_client.Client) {
 			if ctx.Err() != nil {
@@ -231,13 +231,8 @@ func (s *MQTTService) initMQTTAdapter(ctx context.Context) error {
 	}
 	adapter := adapterRef.Load()
 	if adapter == nil {
-		// Test factories must honor BeforeConnect for persistent-session tests.
-		// This fallback also preserves legacy injectable factories.
-		if err := prepareAdapter(client); err != nil {
-			mqttadapter.DisconnectMQTTClient(client, s.logger())
-			return err
-		}
-		adapter = adapterRef.Load()
+		mqttadapter.DisconnectMQTTClient(client, s.logger())
+		return errors.New("MQTT client connected without ingress routes")
 	}
 	if err := ctx.Err(); err != nil {
 		mqttadapter.DisconnectMQTTClient(client, s.logger())

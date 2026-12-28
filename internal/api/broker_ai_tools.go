@@ -27,7 +27,7 @@ const (
 // four fixed tool operations. The caller must invoke it before global
 // OperationLogs and before the v1 JWTAuth middleware group: OperationLogs
 // captures complete POST bodies, while delegated bearer tokens are not JWTs.
-func RegisterBrokerAIToolRoutes(router *endpoint.Catalog) {
+func RegisterBrokerAIToolRoutes(router *endpoint.Scope) {
 	router.POST("/api/v1/broker-ai/delegations", issueBrokerAIToolDelegation)
 	router.POST("/api/v1/broker-ai/delegations/:id/revoke", revokeBrokerAIToolDelegation)
 	router.POST("/api/v1/broker-ai/tools/devices.describe", executeBrokerAITool("devices.describe"))

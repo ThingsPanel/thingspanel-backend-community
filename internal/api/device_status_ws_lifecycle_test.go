@@ -92,7 +92,6 @@ func TestStatusWSLifecycle(t *testing.T) {
 	oldHooks := logrus.StandardLogger().ReplaceHooks(make(logrus.LevelHooks))
 	logrus.AddHook(timeouts)
 	t.Cleanup(func() { logrus.StandardLogger().ReplaceHooks(oldHooks) })
-	t.Setenv("TP_AUTH_OWNER", "")
 	redisClient := startWSAuthTestRedis(t)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -121,129 +120,111 @@ func TestStatusWSLifecycle(t *testing.T) {
 	}
 
 	api := &TelemetryDataApi{}
-	for _, tc := range []struct {
-		name    string
-		handler endpoint.Handler
-		batch   bool
-	}{{"single", api.ServeDeviceStatusByWS, false}, {"batch", api.ServeDeviceOnlineStatusWS, true}} {
-		for _, kind := range []string{"client-close", "write-failure", "blocked-write-peer-close"} {
-			t.Run(tc.name+"/"+kind, func(t *testing.T) {
-				done := make(chan struct{})
-				router := endpoint.NewCatalog()
-				router.GET("/ws", func(c *endpoint.Call) { defer close(done); tc.handler(c) })
-				server := httptest.NewUnstartedServer(router)
-				listener := &statusFaultListener{Listener: server.Listener, accepted: make(chan *statusFaultConn, 1)}
-				server.Listener = listener
-				server.Start()
-				defer server.Close()
-				u, _ := url.Parse(server.URL)
-				u.Scheme = "ws"
-				u.Path = "/ws"
-				conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
-				if err != nil {
-					t.Fatal(err)
+	for _, kind := range []string{"client-close", "write-failure", "blocked-write-peer-close"} {
+		t.Run("batch/"+kind, func(t *testing.T) {
+			done := make(chan struct{})
+			router := endpoint.NewScope()
+			router.GET("/ws", func(c *endpoint.Call) { defer close(done); api.ServeDeviceOnlineStatusWS(c) })
+			server := httptest.NewUnstartedServer(router.HTTPHandler())
+			listener := &statusFaultListener{Listener: server.Listener, accepted: make(chan *statusFaultConn, 1)}
+			server.Listener = listener
+			server.Start()
+			defer server.Close()
+			u, _ := url.Parse(server.URL)
+			u.Scheme = "ws"
+			u.Path = "/ws"
+			conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			serverConn := <-listener.accepted
+			initial := map[string]interface{}{"x-api-key": "status-test-key", "device_ids": []string{"status-owned"}}
+			if err := conn.WriteJSON(initial); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			_, initialFrame, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("initial frame: %v", err)
+			}
+			var rows []map[string]interface{}
+			if json.Unmarshal(initialFrame, &rows) != nil || len(rows) != 1 || rows[0]["device_id"] != "status-owned" {
+				t.Fatalf("batch initial=%s", initialFrame)
+			}
+			channel := "device:status-owned:status"
+			wait := func(pred func() bool, label string) {
+				t.Helper()
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					if pred() {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
 				}
-				defer conn.Close()
-				serverConn := <-listener.accepted
-				initial := map[string]interface{}{"x-api-key": "status-test-key"}
-				if tc.batch {
-					initial["device_ids"] = []string{"status-owned"}
-				} else {
-					initial["device_id"] = "status-owned"
-				}
-				if err := conn.WriteJSON(initial); err != nil {
+				t.Fatalf("timed out waiting for %s", label)
+			}
+			wait(func() bool { return redisClient.PubSubNumSub(context.Background(), channel).Val()[channel] == 1 }, "subscription")
+			if kind == "client-close" {
+				if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
 					t.Fatal(err)
 				}
 				_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-				_, initialFrame, err := conn.ReadMessage()
+				_, update, err := conn.ReadMessage()
 				if err != nil {
-					t.Fatalf("initial frame: %v", err)
+					t.Fatalf("status update: %v", err)
 				}
-				if tc.batch {
-					var rows []map[string]interface{}
-					if json.Unmarshal(initialFrame, &rows) != nil || len(rows) != 1 || rows[0]["device_id"] != "status-owned" {
-						t.Fatalf("batch initial=%s", initialFrame)
-					}
-				} else {
-					var row map[string]interface{}
-					if json.Unmarshal(initialFrame, &row) != nil || row["is_online"] != float64(0) {
-						t.Fatalf("single initial=%s", initialFrame)
-					}
+				var row map[string]interface{}
+				if json.Unmarshal(update, &row) != nil || row["is_online"] != float64(1) {
+					t.Fatalf("status update=%s", update)
 				}
-				channel := "device:status-owned:status"
-				wait := func(pred func() bool, label string) {
-					t.Helper()
-					deadline := time.Now().Add(3 * time.Second)
-					for time.Now().Before(deadline) {
-						if pred() {
-							return
-						}
-						time.Sleep(10 * time.Millisecond)
-					}
-					t.Fatalf("timed out waiting for %s", label)
+				if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
+					t.Fatal(err)
 				}
-				wait(func() bool { return redisClient.PubSubNumSub(context.Background(), channel).Val()[channel] == 1 }, "subscription")
-				if kind == "client-close" {
-					if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
-						t.Fatal(err)
-					}
-					_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-					_, update, err := conn.ReadMessage()
-					if err != nil {
-						t.Fatalf("status update: %v", err)
-					}
-					var row map[string]interface{}
-					if json.Unmarshal(update, &row) != nil || row["is_online"] != float64(1) {
-						t.Fatalf("status update=%s", update)
-					}
-					if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
-						t.Fatal(err)
-					}
-					_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-					_, pong, err := conn.ReadMessage()
-					if err != nil || string(pong) != "pong" {
-						t.Fatalf("pong=%q err=%v", pong, err)
-					}
-					_ = conn.Close()
-				} else if kind == "write-failure" {
-					wait(func() bool { return serverConn.reading.Load() }, "server blocked read")
-					serverConn.failWrite.Store(true)
-					if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					wait(func() bool { return serverConn.reading.Load() }, "server blocked read")
-					serverConn.blockWrite.Store(true)
-					if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
-						t.Fatal(err)
-					}
-					select {
-					case <-serverConn.blocked:
-					case <-time.After(3 * time.Second):
-						t.Fatal("server write did not enter the barrier")
-					}
-					_ = conn.Close()
+				_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+				_, pong, err := conn.ReadMessage()
+				if err != nil || string(pong) != "pong" {
+					t.Fatalf("pong=%q err=%v", pong, err)
+				}
+				_ = conn.Close()
+			} else if kind == "write-failure" {
+				wait(func() bool { return serverConn.reading.Load() }, "server blocked read")
+				serverConn.failWrite.Store(true)
+				if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				wait(func() bool { return serverConn.reading.Load() }, "server blocked read")
+				serverConn.blockWrite.Store(true)
+				if err := redisClient.Publish(context.Background(), channel, `{"is_online":1}`).Err(); err != nil {
+					t.Fatal(err)
 				}
 				select {
-				case <-done:
-				case <-time.After(5 * time.Second):
-					t.Fatal("handler or workers did not exit")
+				case <-serverConn.blocked:
+				case <-time.After(3 * time.Second):
+					t.Fatal("server write did not enter the barrier")
 				}
-				if kind == "write-failure" && serverConn.failedWrites.Load() == 0 {
-					t.Fatal("write failure was not injected")
+				_ = conn.Close()
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("handler or workers did not exit")
+			}
+			if kind == "write-failure" && serverConn.failedWrites.Load() == 0 {
+				t.Fatal("write failure was not injected")
+			}
+			if kind == "blocked-write-peer-close" {
+				select {
+				case <-serverConn.writeExited:
+				default:
+					t.Fatal("blocked write did not exit")
 				}
-				if kind == "blocked-write-peer-close" {
-					select {
-					case <-serverConn.writeExited:
-					default:
-						t.Fatal("blocked write did not exit")
-					}
-				}
-				if timeouts.count.Load() != 0 {
-					t.Fatal("worker join timed out")
-				}
-				wait(func() bool { return redisClient.PubSubNumSub(context.Background(), channel).Val()[channel] == 0 }, "PubSub exit")
-			})
-		}
+			}
+			if timeouts.count.Load() != 0 {
+				t.Fatal("worker join timed out")
+			}
+			wait(func() bool { return redisClient.PubSubNumSub(context.Background(), channel).Val()[channel] == 0 }, "PubSub exit")
+		})
 	}
 }

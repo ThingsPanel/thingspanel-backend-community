@@ -98,13 +98,6 @@ func registerNativeAutomationScheduler(app *Application) error {
 	default:
 		return errors.New("invalid automation scheduler source")
 	}
-	config, err := automationbridge.ReadConfig()
-	if err != nil {
-		return err
-	}
-	if config.Mode != "native" {
-		return nil
-	}
 	client, err := automationbridge.NewClient()
 	if err != nil {
 		return err

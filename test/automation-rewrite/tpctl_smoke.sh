@@ -7,12 +7,13 @@
 # that its exit codes tell a script what happened without reading Chinese.
 #
 # Usage:
-#   cd encore-api && TP_AUTH_MODE=dev encore run --port 14000
+#   Use a provisioned native service and export TPCTL_TOKEN and TPCTL_VIEWER_TOKEN.
 #   bash test/automation-rewrite/tpctl_smoke.sh
 set -u
 
 BASE="${TPCTL_BASE_URL:-http://127.0.0.1:14000}"
-TOKEN="${TPCTL_TOKEN:-a26-user:e2e-a26:tenant_admin:*}"
+TOKEN="${TPCTL_TOKEN:?native session required}"
+: "${TPCTL_VIEWER_TOKEN:?viewer session required}"
 TPCTL="${TPCTL:-/tmp/tpctl}"
 TMP="$(mktemp -d)"
 trap 'if [ -n "${KEEP:-}" ]; then echo "TMP kept: $TMP"; else rm -rf "$TMP"; fi' EXIT
@@ -215,7 +216,7 @@ check "同意图幂等键一致" 0 $?
 
 # ---------------------------------------------------------------------------
 say "9. 无权限 / 结果未知"
-run_to deny --token "someone-else:e2e-a26:tenant_viewer:*" rules get "$RULE_ID"
+TPCTL_TOKEN="$TPCTL_VIEWER_TOKEN" run_to deny rules get "$RULE_ID"
 code=$?
 if [ "$code" = "0" ] || [ "$code" = "5" ]; then
   check "不同角色按权限拒绝或允许" "$code" "$code"

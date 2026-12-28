@@ -7,14 +7,12 @@ import (
 	"log"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/redis/go-redis/v9"
@@ -39,52 +37,9 @@ func wsStringPointer(value string) *string { return &value }
 
 func startWSAuthTestRedis(t *testing.T) *redis.Client {
 	t.Helper()
-	binary, err := exec.LookPath("redis-server")
-	if err != nil {
-		t.Skip("redis-server unavailable for isolated websocket auth test")
-	}
-	dir, err := os.MkdirTemp("/tmp", "wsa-")
-	if err != nil {
-		t.Fatal("create short isolated websocket Redis directory")
-	}
-	socketPath := filepath.Join(dir, "r.sock")
-	cmd := exec.Command(binary, "--port", "0", "--unixsocket", socketPath, "--unixsocketperm", "700", "--save", "", "--appendonly", "no")
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(dir)
-		t.Fatal("start isolated websocket Redis")
-	}
-	client := redis.NewClient(&redis.Options{Network: "unix", Addr: socketPath, MaxRetries: 0, DialTimeout: 100 * time.Millisecond})
-	waitDone := make(chan struct{})
-	var processErr error
-	go func() {
-		processErr = cmd.Wait()
-		close(waitDone)
-	}()
-	t.Cleanup(func() {
-		_ = client.Close()
-		select {
-		case <-waitDone:
-		default:
-			_ = cmd.Process.Kill()
-			<-waitDone
-		}
-		_ = os.RemoveAll(dir)
-	})
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := client.Ping(context.Background()).Err(); err == nil {
-			return client
-		}
-		select {
-		case <-waitDone:
-			t.Fatalf("isolated websocket Redis exited during startup: %v", processErr)
-		default:
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("isolated websocket Redis Unix socket did not become ready")
-	return nil
+	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr(), MaxRetries: -1})
+	t.Cleanup(func() { _ = client.Close() })
+	return client
 }
 
 func (r *wsAuthSQLRecorder) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
@@ -107,9 +62,45 @@ func (r *wsAuthSQLRecorder) snapshot() []string {
 	return append([]string(nil), r.queries...)
 }
 
+func TestStatusWSRejectsInvalidInitialFrame(t *testing.T) {
+	router := endpoint.NewScope()
+	router.GET("/ws", (&TelemetryDataApi{}).ServeDeviceOnlineStatusWS)
+	server := httptest.NewServer(router.HTTPHandler())
+	defer server.Close()
+	for _, tc := range []struct {
+		name    string
+		payload map[string]any
+		want    string
+	}{
+		{"retired single device", map[string]any{"device_id": "d"}, "device_ids"},
+		{"comma list", map[string]any{"device_ids": "d,e"}, "device_ids"},
+		{"invalid member", map[string]any{"device_ids": []any{"d", 42}}, "device_ids"},
+		{"missing credentials", map[string]any{"device_ids": []string{"d"}}, "authentication failed"},
+		{"retired credential", map[string]any{"device_ids": []string{"d"}, "apikey": "key"}, "authentication failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.WriteJSON(tc.payload); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_, msg, err := conn.ReadMessage()
+			if err != nil || !strings.Contains(string(msg), tc.want) {
+				t.Fatalf("initial frame response %q, error %v", msg, err)
+			}
+			if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseAbnormalClosure, websocket.CloseNormalClosure) {
+				t.Fatalf("expected connection to close after rejection, got %v", err)
+			}
+		})
+	}
+}
+
 func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testing.T) {
 
-	t.Setenv("TP_AUTH_OWNER", "")
 	redisClient := startWSAuthTestRedis(t)
 	recorder := &wsAuthSQLRecorder{Interface: logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Info})}
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: recorder})
@@ -164,7 +155,8 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 	if err := db.Create(&model.TelemetryCurrentData{DeviceID: "ws-foreign", Key: "temperature", T: time.Now(), TenantID: wsStringPointer("ws-tenant-b")}).Error; err != nil {
 		t.Fatal("seed isolated telemetry")
 	}
-	adminToken, err := utils.NewJWT([]byte("isolated-ws-auth-jwt-key")).GenerateToken(utils.UserClaims{ID: "root-ws", Authority: "SYS_ADMIN"})
+	seedSessionAccount(t, db, "root-ws", "", "SYS_ADMIN")
+	adminToken, err := nativeTestToken("isolated-ws-auth-jwt-key", utils.UserClaims{ID: "root-ws", Authority: "SYS_ADMIN"})
 	if err != nil {
 		t.Fatal("sign isolated SYS_ADMIN token")
 	}
@@ -180,17 +172,17 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 		batch   bool
 	}{
 		{name: "telemetry current", handler: api.ServeCurrentDataByWS, kind: "telemetry"},
-		{name: "device status", handler: api.ServeDeviceStatusByWS, kind: "status"},
+
 		{name: "telemetry keys", handler: api.ServeCurrentDataByKey, kind: "telemetry"},
 		{name: "batch status", handler: api.ServeDeviceOnlineStatusWS, kind: "status", batch: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			request := func(payload map[string]interface{}) (*websocket.Conn, <-chan error) {
-				router := endpoint.NewCatalog()
+				router := endpoint.NewScope()
 				done := make(chan error, 1)
 				router.GET("/ws", func(c *endpoint.Call) { tc.handler(c); done <- nil })
-				server := httptest.NewServer(router)
+				server := httptest.NewServer(router.HTTPHandler())
 				t.Cleanup(server.Close)
 				u, _ := url.Parse(server.URL)
 				u.Scheme = "ws"
@@ -208,11 +200,7 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 			payload := func(deviceID, credentialField, credential string) map[string]interface{} {
 				m := map[string]interface{}{}
 				if tc.batch {
-					if strings.Contains(deviceID, ",") {
-						m["device_ids"] = deviceID
-					} else {
-						m["device_ids"] = []string{deviceID}
-					}
+					m["device_ids"] = strings.Split(deviceID, ",")
 				} else {
 					m["device_id"] = deviceID
 				}
@@ -268,7 +256,7 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 				{name: "SYS_ADMIN cross tenant", field: "token", value: adminToken, device: "ws-foreign"},
 			}
 			if tc.batch {
-				identities = append(identities, struct{ name, field, value, device, observed string }{name: "tenant owner CSV deduplicates", field: "x-api-key", value: "ws-api-key-a", device: "ws-owned, ws-owned", observed: "ws-owned"})
+				identities = append(identities, struct{ name, field, value, device, observed string }{name: "tenant owner batch deduplicates", field: "x-api-key", value: "ws-api-key-a", device: "ws-owned, ws-owned", observed: "ws-owned"})
 			}
 			for _, identity := range identities {
 				t.Run(identity.name, func(t *testing.T) {
@@ -285,7 +273,7 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 							DeviceID string `json:"device_id"`
 						}
 						if err != nil || json.Unmarshal(data, &initial) != nil || len(initial) != 1 || initial[0].DeviceID != deviceID {
-							t.Fatalf("CSV initial response not deduplicated: %s, err=%v", data, err)
+							t.Fatalf("batch initial response not deduplicated: %s, err=%v", data, err)
 						}
 					}
 					waitFor := func() bool {
@@ -342,9 +330,7 @@ func TestWSHandlersRejectUnauthorizedBeforeSensitiveReadOrSubscription(t *testin
 					if isSubscribed() {
 						t.Errorf("authorized %s subscription remained after handler exit", identity.name)
 					}
-					// ServeDeviceStatusByWS currently leaves its local writer goroutine
-					// blocked on Send after the handler returns; this test verifies the
-					// handler and Redis subscription cleanup, not writer goroutine exit.
+
 				})
 			}
 		})

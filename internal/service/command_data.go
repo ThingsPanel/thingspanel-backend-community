@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
-	"time"
-
+	"github.com/go-basic/uuid"
+	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 	"project/initialize"
 	"project/internal/brokercommands"
 	"project/internal/dal"
@@ -19,27 +18,14 @@ import (
 	"project/pkg/constant"
 	"project/pkg/errcode"
 	"project/pkg/global"
-
-	"github.com/go-basic/uuid"
-	"github.com/sirupsen/logrus"
-	"gorm.io/gorm"
+	"strconv"
+	"strings"
 )
-
-const commandStatusTimeout = 30 * time.Second
 
 type commandAuthorizationKey struct{}
 
-type CommandData struct {
-	downlinkBus *downlink.Bus // ✨ 依赖注入
-}
+type CommandData struct{}
 
-// SetDownlinkBus 设置 downlink Bus（在 Application 初始化时调用）
-func (c *CommandData) SetDownlinkBus(bus *downlink.Bus) {
-	c.downlinkBus = bus
-}
-
-// PutMessage 下发命令（改造为异步模式，支持多层网关）
-// 保持原有的 CommandPutMessage 接口签名
 func (c *CommandData) CommandPutMessage(ctx context.Context, operatorID string, putMessageReq *model.PutMessageForCommand, operationType string) error {
 	_, err := c.commandPutMessageWithResult(ctx, operatorID, putMessageReq, operationType, "", false)
 	return err
@@ -57,11 +43,7 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 	if putMessageReq == nil {
 		return "", errcode.NewWithMessage(errcode.CodeParamError, "command request is required")
 	}
-	durableCommands := isIngressV1Commands()
-	if !durableCommands && (putMessageReq.IdempotencyKey != "" || putMessageReq.ExpiresAt != nil) {
-		return "", errcode.NewWithMessage(errcode.CodeParamError, "idempotency_key and expires_at require mqtt.input_profile=ingress_v1")
-	}
-	if durableCommands && enforceTenant && putMessageReq.IdempotencyKey != "" && len(hooks) == 0 {
+	if enforceTenant && putMessageReq.IdempotencyKey != "" && len(hooks) == 0 {
 		caller, intent, err := durableCommandIdentity(operationType, operatorID)
 		if err != nil {
 			return "", err
@@ -106,10 +88,6 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 			}
 		}
 	}
-	if !durableCommands && c.downlinkBus == nil {
-		return "", fmt.Errorf("downlink service not available")
-	}
-
 	// 2. 使用完整 UUID 作为 message_id，避免短 ID 碰撞导致回执关联错误
 	messageId := uuid.New()
 
@@ -143,16 +121,7 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 		return "", errcode.NewWithMessage(errcode.CodeParamError, "value is not a valid JSON")
 	}
 
-	// 5. 处理多层网关数据嵌套
-	transformedData := commandData
-	if !durableCommands {
-		transformedData, err = transformCommandDataForMultiLevelGateway(commandData, device, deviceType)
-		if err != nil {
-			return "", fmt.Errorf("failed to transform command data: %w", err)
-		}
-	}
-
-	jsonData, err := json.Marshal(transformedData)
+	jsonData, err := json.Marshal(commandData)
 	if err != nil {
 		return "", errcode.NewWithMessage(errcode.CodeParamError, "command data is not a valid JSON")
 	}
@@ -172,7 +141,6 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 	// 7. Build the downlink before persisting it. ingress_v1 stores this exact
 	// logical request and command log together; the dispatcher later replaces
 	// MessageID with the durable row ID before publishing.
-	transformedDataStr := string(jsonData)
 	msg := &downlink.Message{
 		DeviceID:       device.ID,                         // 原始设备ID（用于日志关联）
 		DeviceNumber:   targetDeviceNumber,                // 目标设备编号
@@ -184,89 +152,27 @@ func (c *CommandData) commandPutMessageWithResult(ctx context.Context, operatorI
 		TopicPrefix:    topicPrefix, // 协议插件前缀
 		MessageID:      messageId,
 	}
-	if durableCommands {
-		return c.submitDurableCommand(ctx, operatorID, tenantID, putMessageReq, operationType, device, targetDevice, msg, deviceType, commandData, hooks...)
-	}
-	if err := c.createCommandLogForPut(device, messageId, putMessageReq.Identify, &transformedDataStr, operationType); err != nil {
-		logrus.WithError(err).Error("Failed to create command log")
-		return "", fmt.Errorf("failed to create command log: %w", err)
-	}
-	c.downlinkBus.PublishCommand(msg)
-
-	logrus.WithFields(logrus.Fields{
-		"device_id":            device.ID,
-		"target_device_id":     targetDevice.ID,
-		"target_device_number": targetDeviceNumber,
-		"device_type":          deviceType,
-		"message_id":           messageId,
-		"identify":             putMessageReq.Identify,
-	}).Info("Command sent via downlink")
-	return messageId, nil
+	return c.submitDurableCommand(ctx, operatorID, tenantID, putMessageReq, operationType, device, targetDevice, msg, deviceType, commandData, hooks...)
 }
 
 // GetCommandStatus 按租户查询单条命令状态；不存在或不属于该租户统一返回 not_found。
 func (*CommandData) GetCommandStatus(ctx context.Context, messageID, tenantID string) (*model.CommandStatusResponse, error) {
-	if isIngressV1Commands() {
-		store := brokercommands.New(global.DB)
-		row, err := store.GetScoped(ctx, tenantID, messageID)
-		if errors.Is(err, brokercommands.ErrNotFound) {
-			// Cutover may still have scoped legacy operations in flight. Preserve
-			// their receipt lookup; never fall back to a global message_id query.
-			return legacyCommandStatus(ctx, messageID, tenantID)
-		}
-		if err != nil {
-			return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{"sql_error": err.Error()})
-		}
-		response := &model.CommandStatusResponse{DeviceID: row.DeviceID, MessageID: row.ID, Status: row.State, CreatedAt: row.CreatedAt}
-		if row.Intent == "expected.command" {
-			response.ExpectedID = row.IdempotencyKey
-		}
-		if row.LastError != "" {
-			response.ErrorMessage = &row.LastError
-		}
-		return response, nil
+	store := brokercommands.New(global.DB)
+	row, err := store.GetScoped(ctx, tenantID, messageID)
+	if errors.Is(err, brokercommands.ErrNotFound) {
+		return &model.CommandStatusResponse{MessageID: messageID, Status: "not_found"}, nil
 	}
-	return legacyCommandStatus(ctx, messageID, tenantID)
-}
-
-func legacyCommandStatus(ctx context.Context, messageID, tenantID string) (*model.CommandStatusResponse, error) {
-	log, err := dal.GetCommandSetLogByMessageIDAndTenant(ctx, messageID, tenantID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &model.CommandStatusResponse{MessageID: messageID, Status: "not_found"}, nil
-		}
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{"sql_error": err.Error()})
 	}
-
-	status := "accepted"
-	if log.Status != nil {
-		switch *log.Status {
-		case "0":
-			status = "accepted"
-		case "1":
-			status = "published"
-		case "2":
-			status = "publish_failed"
-		case "3":
-			status = "device_succeeded"
-		case "4":
-			status = "device_failed"
-		default:
-			status = "unknown"
-		}
+	response := &model.CommandStatusResponse{DeviceID: row.DeviceID, MessageID: row.ID, Status: row.State, CreatedAt: row.CreatedAt}
+	if row.Intent == "expected.command" {
+		response.ExpectedID = row.IdempotencyKey
 	}
-	if (status == "accepted" || status == "published") && time.Since(log.CreatedAt) >= commandStatusTimeout {
-		status = "timeout"
+	if row.LastError != "" {
+		response.ErrorMessage = &row.LastError
 	}
-
-	return &model.CommandStatusResponse{
-		MessageID:    messageID,
-		Status:       status,
-		RawStatus:    log.Status,
-		ErrorMessage: log.ErrorMessage,
-		CreatedAt:    log.CreatedAt,
-		Response:     log.RspDatum,
-	}, nil
+	return response, nil
 }
 
 func buildCommandData(identify string, value *string) (map[string]interface{}, error) {
@@ -283,24 +189,6 @@ func buildCommandData(identify string, value *string) (map[string]interface{}, e
 	}
 	commandData["params"] = json.RawMessage(valueStr)
 	return commandData, nil
-}
-
-// createCommandLogForPut 创建命令日志（for PutMessageForCommand）
-func (c *CommandData) createCommandLogForPut(device *model.Device, messageId, identify string, value *string, operationType string) error {
-	status := "0" // pending
-	log := &model.CommandSetLog{
-		ID:            uuid.New(),
-		DeviceID:      device.ID,
-		OperationType: &operationType,
-		MessageID:     &messageId,
-		Identify:      &identify,
-		Datum:         value, // 直接使用 *string
-		Status:        &status,
-		ErrorMessage:  nil,
-		CreatedAt:     time.Now(),
-	}
-
-	return dal.CreateCommandSetLog(log)
 }
 
 // resolveDeviceInfo 处理多层网关，返回目标设备、目标设备编号和Topic前缀
@@ -473,118 +361,9 @@ func findTopLevelGatewayForCommand(deviceInfo *model.Device, deviceType string) 
 	return currentDevice, nil
 }
 
-// transformCommandDataForMultiLevelGateway 为多层网关构建命令数据格式（保留原有方法）
-func transformCommandDataForMultiLevelGateway(payloadMap map[string]interface{}, deviceInfo *model.Device, deviceType string) (map[string]interface{}, error) {
-	// 根据设备类型和是否有父网关构建不同的输出数据结构
-	var outputData map[string]interface{}
-
-	if deviceType == "3" { // 子设备
-		if deviceInfo.SubDeviceAddr == nil {
-			return nil, fmt.Errorf("子设备的SubDeviceAddr为空")
-		}
-
-		// 查找子设备的直接父网关（可能是子网关）
-		parentGateway, err := initialize.GetDeviceCacheById(*deviceInfo.ParentID)
-		if err != nil {
-			return nil, fmt.Errorf("获取父设备信息失败: %v", err)
-		}
-
-		// 如果父网关是子网关（有parent_id），需要嵌套结构
-		if parentGateway.ParentID != nil {
-			// 父网关是子网关，需要构建嵌套的sub_gateway_data结构
-			if parentGateway.SubDeviceAddr == nil {
-				return nil, fmt.Errorf("父网关的SubDeviceAddr为空")
-			}
-			outputData = buildNestedSubGatewayDataForCommand(parentGateway, *deviceInfo.SubDeviceAddr, payloadMap)
-		} else {
-			// 父网关是顶层网关，直接构建sub_device_data
-			outputData = map[string]interface{}{
-				"sub_device_data": map[string]interface{}{
-					*deviceInfo.SubDeviceAddr: payloadMap,
-				},
-			}
-		}
-	} else if deviceType == "2" { // 网关设备
-		if deviceInfo.ParentID != nil {
-			// 子网关：构建为sub_gateway_data格式
-			if deviceInfo.SubDeviceAddr == nil {
-				return nil, fmt.Errorf("子网关的SubDeviceAddr为空")
-			}
-			outputData = map[string]interface{}{
-				"sub_gateway_data": map[string]interface{}{
-					*deviceInfo.SubDeviceAddr: map[string]interface{}{
-						"gateway_data": payloadMap,
-					},
-				},
-			}
-		} else {
-			// 顶层网关：构建为gateway_data格式
-			outputData = map[string]interface{}{
-				"gateway_data": payloadMap,
-			}
-		}
-	} else {
-		// 直连设备（deviceType == "1" 或其他）：不需要嵌套，直接返回原始数据
-		outputData = payloadMap
-	}
-
-	return outputData, nil
-}
-
-// buildNestedSubGatewayDataForCommand 递归构建多层子网关的嵌套命令数据结构（保留原有方法）
-func buildNestedSubGatewayDataForCommand(gateway *model.Device, subDeviceAddr string, payloadMap map[string]interface{}) map[string]interface{} {
-	if gateway.ParentID == nil {
-		// 到达顶层网关，构建最内层结构
-		return map[string]interface{}{
-			"sub_device_data": map[string]interface{}{
-				subDeviceAddr: payloadMap,
-			},
-		}
-	}
-
-	// 递归查找父网关并构建嵌套结构
-	parentGateway, err := initialize.GetDeviceCacheById(*gateway.ParentID)
-	if err != nil {
-		// 如果出错，返回当前层级的结构
-		return map[string]interface{}{
-			"sub_gateway_data": map[string]interface{}{
-				*gateway.SubDeviceAddr: map[string]interface{}{
-					"sub_device_data": map[string]interface{}{
-						subDeviceAddr: payloadMap,
-					},
-				},
-			},
-		}
-	}
-
-	// 构建当前层级的嵌套结构
-	innerData := buildNestedSubGatewayDataForCommand(parentGateway, subDeviceAddr, payloadMap)
-
-	// 如果父网关也是子网关，继续嵌套
-	if parentGateway.ParentID != nil {
-		return map[string]interface{}{
-			"sub_gateway_data": map[string]interface{}{
-				*gateway.SubDeviceAddr: innerData,
-			},
-		}
-	} else {
-		// 父网关是顶层网关
-		return map[string]interface{}{
-			"sub_gateway_data": map[string]interface{}{
-				*gateway.SubDeviceAddr: map[string]interface{}{
-					"sub_device_data": map[string]interface{}{
-						subDeviceAddr: payloadMap,
-					},
-				},
-			},
-		}
-	}
-}
-
-// GetCommandSetLogsDataListByPage 获取命令下发日志（分页）
 func (c *CommandData) GetCommandSetLogsDataListByPage(req model.GetCommandSetLogsListByPageReq) (map[string]interface{}, error) {
 	// 查询日志列表
-	logs, total, err := dal.GetCommandSetLogsByPage(&req, isIngressV1Commands())
+	logs, total, err := dal.GetCommandSetLogsByPage(&req)
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),

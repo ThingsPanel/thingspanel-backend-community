@@ -7,31 +7,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/casbin/casbin/v2"
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/sirupsen/logrus"
 	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	mqttadapter "project/internal/adapter/mqttadapter"
 	"project/internal/brokercommands"
 	bc "project/internal/brokercontract"
 	"project/internal/brokercontrol"
-	"project/internal/downlink"
 	"project/internal/model"
-	"project/internal/processor"
 	"project/internal/query"
 	"project/internal/service"
 	"project/internal/uplink"
 	"project/pkg/constant"
 	"project/pkg/global"
-
-	"github.com/casbin/casbin/v2"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/sirupsen/logrus"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 // TestDurableCommandNativeMosquittoPostgresE2E exercises the public command
@@ -145,8 +141,7 @@ func TestDurableCommandNativeMosquittoPostgresE2E(t *testing.T) {
 	}
 
 	downlinkCtx, downlinkCancel := context.WithCancel(ctx)
-	downlinkBus := downlink.NewBus(16)
-	downlinkService := &DownlinkServiceWrapper{bus: downlinkBus, ctx: downlinkCtx, cancel: downlinkCancel, logger: logger, processor: processor.NewScriptProcessor()}
+	downlinkService := &DownlinkServiceWrapper{ctx: downlinkCtx, cancel: downlinkCancel, logger: logger}
 	app.downlinkService = downlinkService
 	if err := downlinkService.Start(); err != nil {
 		t.Fatalf("start real durable downlink worker: %v", err)
@@ -305,45 +300,12 @@ func TestDurableCommandNativeMosquittoPostgresE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A reliable device event creates a durable automation effect. Its machine
-	// policy, not the prior human command caller, authorizes the resulting command.
-	sceneID, conditionID, actionID := "scene-native-command-e2e", "condition-native-command-e2e", "action-native-command-e2e"
-	if err := db.Create(&model.SceneAutomation{ID: sceneID, Name: "native command automation", Enabled: "Y", TenantID: nativeE2ETenant, Creator: "fixture", Updator: "fixture", CreatedAt: time.Now().UTC()}).Error; err != nil {
-		t.Fatal(err)
-	}
-	triggerType, triggerParam, triggerOperator := model.TRIGGER_PARAM_TYPE_EVT, "alarm", "="
-	triggerValue := `{"match_mode":"field","conditions":[{"field":"state","operator":"=","value":"on"}]}`
-	if err := db.Create(&model.DeviceTriggerCondition{ID: conditionID, SceneAutomationID: sceneID, Enabled: "Y", GroupID: "g1", TriggerConditionType: model.DEVICE_TRIGGER_CONDITION_TYPE_ONE, TriggerSource: stringPtr(nativeE2EDevice), TriggerParamType: &triggerType, TriggerParam: &triggerParam, TriggerOperator: &triggerOperator, TriggerValue: triggerValue, TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
-	}
-	actionType, actionParam, actionValue := "CMD", "setPower", `{"method":"setPower","params":{"value":99}}`
-	if err := db.Create(&model.SceneActionInfo{ID: actionID, SceneID: sceneID, ActionTarget: nativeE2EDevice, ActionType: model.AUTOMATE_ACTION_TYPE_ONE, ActionParamType: &actionType, ActionParam: &actionParam, ActionValue: &actionValue, CreatedAt: time.Now().UTC(), TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
-	}
 	automationEvent := []byte(`{"source_event_id":"automation-event-native-e2e","method":"alarm","params":{"state":"on"}}`)
 	publishNativeE2E(t, ctx, device, "devices/event/alarm", automationEvent)
 	waitNativeE2EReceipt(t, db, "automation-event-native-e2e", "processed")
-	waitNativeE2E(t, 10*time.Second, "automation durable command request", func() bool {
-		return nativeE2ECount(t, db, "broker_command_requests") == 3 && nativeE2ECount(t, db, "broker_automation_actions") == 1
-	})
-	var automation struct {
-		CommandID string `gorm:"column:command_id"`
-		State     string `gorm:"column:state"`
-		Policy    string `gorm:"column:policy_sha256"`
-	}
-	if err := db.Table("broker_automation_actions").Select("command_id,state,policy_sha256").Where("effect_id IN (SELECT id FROM broker_ingress_effects WHERE receipt_id IN (SELECT id FROM broker_ingress_receipts WHERE source_event_id=?))", "automation-event-native-e2e").Take(&automation).Error; err != nil {
-		t.Fatal(err)
-	}
-	var autoCommand brokercommands.Row
-	if err := db.Where("id=? AND tenant_id=?", automation.CommandID, nativeE2ETenant).Take(&autoCommand).Error; err != nil {
-		t.Fatal(err)
-	}
-	if automation.State != "accepted" || len(automation.Policy) != 64 || autoCommand.CallerID != "automation:"+sceneID || autoCommand.Intent != "automation.command" || autoCommand.CallerID == user.ID {
-		t.Fatalf("automation did not use scoped machine policy: action=%+v command caller=%q intent=%q", automation, autoCommand.CallerID, autoCommand.Intent)
-	}
-	var prepared brokercommands.PreparedCommand
-	if err := json.Unmarshal(autoCommand.Payload, &prepared); err != nil || prepared.Automation == nil || prepared.Automation.SceneID != sceneID || prepared.Automation.ActionID != actionID || prepared.Automation.PolicySHA256 != automation.Policy {
-		t.Fatalf("durable command lacks matching policy proof: proof=%+v err=%v", prepared.Automation, err)
+	autoCommand := waitNativeOwnerCommand(t, db, "event")
+	if autoCommand.CallerID == user.ID {
+		t.Fatal("automation used a human identity")
 	}
 	var automationPayload []byte
 	select {
@@ -357,8 +319,8 @@ func TestDurableCommandNativeMosquittoPostgresE2E(t *testing.T) {
 	}
 	// Duplicate source delivery cannot mint another command or delivery.
 	publishNativeE2E(t, ctx, device, "devices/event/alarm", automationEvent)
-	waitNativeE2E(t, 5*time.Second, "automation duplicate ingress ACK", func() bool { return nativeE2ECount(t, db, "broker_automation_actions") == 1 })
-	if status, err := commandService.GetCommandStatus(ctx, automation.CommandID, nativeE2ETenant); err != nil || status.Status != brokercommands.StateBrokerAccepted {
+	waitNativeE2EReceipt(t, db, "automation-event-native-e2e", "processed")
+	if status, err := commandService.GetCommandStatus(ctx, autoCommand.ID, nativeE2ETenant); err != nil || status.Status != brokercommands.StateBrokerAccepted {
 		t.Fatalf("automation status lookup=%+v err=%v", status, err)
 	}
 	select {
@@ -366,13 +328,13 @@ func TestDurableCommandNativeMosquittoPostgresE2E(t *testing.T) {
 		t.Fatalf("duplicate event caused second automation delivery: %s", duplicate)
 	case <-time.After(300 * time.Millisecond):
 	}
-	publishNativeE2E(t, ctx, device, "devices/command/response/"+automation.CommandID, []byte(`{"result":0}`))
+	publishNativeE2E(t, ctx, device, "devices/command/response/"+autoCommand.ID, []byte(`{"result":0}`))
 	waitNativeE2E(t, 10*time.Second, "automation device ACK", func() bool {
-		status, err := commandService.GetCommandStatus(ctx, automation.CommandID, nativeE2ETenant)
+		status, err := commandService.GetCommandStatus(ctx, autoCommand.ID, nativeE2ETenant)
 		return err == nil && status.Status == brokercommands.StateDeviceReportedSuccess
 	})
-	if err := db.Raw("SELECT state FROM broker_automation_actions WHERE command_id=?", automation.CommandID).Scan(&automation.State).Error; err != nil || automation.State != "accepted" {
-		t.Fatalf("automation action audit was not preserved after ACK: state=%q err=%v", automation.State, err)
+	if n := nativeE2ECount(t, db, "broker_command_requests"); n != 3 {
+		t.Fatalf("duplicate automation request, got %d commands", n)
 	}
 
 	// Once accepted, retry identity is based on client input. Device state and

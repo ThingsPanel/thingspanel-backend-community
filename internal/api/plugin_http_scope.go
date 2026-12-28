@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"strings"
 
 	"gorm.io/gorm"
 	"project/internal/middleware"
@@ -49,17 +48,6 @@ func sharedHTTPInstallationLive(id *middleware.PluginRuntimeIdentity) bool {
 	var n int64
 	err := global.DB.Model(&plugininstall.Installation{}).Where("tenant_id = ? AND plugin_id = ? AND generation = ? AND desired = ? AND state IN ?", "", "http-adapter", id.Generation, plugininstall.DesiredEnabled, []string{plugininstall.StateInstalling, plugininstall.StateEnabled}).Count(&n).Error
 	return err == nil && n == 1
-}
-
-// Once enrolled, an HTTP installation cannot be reached through the old
-// headerless compatibility route, including after disable or uninstall.
-func legacyHTTPClaimed(service string) bool {
-	if !strings.EqualFold(strings.TrimSpace(service), "HTTP") || global.DB == nil {
-		return false
-	}
-	var n int64
-	err := global.DB.Model(&plugininstall.Installation{}).Where("tenant_id = ? AND plugin_id = ? AND generation > 0", "", "http-adapter").Count(&n).Error
-	return err != nil || n > 0
 }
 
 func sharedHTTPDeviceAllowed(id *middleware.PluginRuntimeIdentity, d *model.Device) bool {

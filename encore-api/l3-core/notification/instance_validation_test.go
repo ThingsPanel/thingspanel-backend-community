@@ -2,21 +2,18 @@ package notification
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"encore.app/l3-core/notification/contract"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"encore.app/l3-core/notification/contract"
 )
 
 type validationSessionFixture struct{}
@@ -27,20 +24,17 @@ func (validationTenantDirectory) Exists(_ context.Context, tenantID string) (boo
 	return tenantID != "", nil
 }
 
-func (validationSessionFixture) CheckUserSession(context.Context, string, UserPrincipal) error {
-	return nil
-}
+var fixturePrincipals sync.Map
 
+func (validationSessionFixture) CheckUserSession(_ context.Context, raw string) (UserPrincipal, error) {
+	p, ok := fixturePrincipals.Load(raw)
+	if !ok {
+		return UserPrincipal{}, ErrIdentityUnauthorized
+	}
+	return p.(UserPrincipal), nil
+}
 func makeValidationTestToken(key, userID, tenantID string) string {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	claimsJSON, _ := json.Marshal(map[string]any{
-		"id": userID, "tenant_id": tenantID, "authority": "TENANT_ADMIN", "exp": time.Now().Add(time.Hour).Unix(),
-	})
-	claims := base64.RawURLEncoding.EncodeToString(claimsJSON)
-	unsigned := header + "." + claims
-	mac := hmac.New(sha256.New, []byte(key))
-	_, _ = mac.Write([]byte(unsigned))
-	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return makePluginGrantToken(key, userID, tenantID, "TENANT_ADMIN")
 }
 
 func newValidationHTTPHandler(t *testing.T, store *Store, client *SafePluginClient) http.Handler {
@@ -63,8 +57,6 @@ func newValidationHTTPHandler(t *testing.T, store *Store, client *SafePluginClie
 
 func TestDisabledInstanceCanBeValidatedWithoutChangingConfigOrSending(t *testing.T) {
 	const jwtKey = "fixture-validation-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, db := newMigratedTestStore(t)
 	var validateCalls, sendCalls atomic.Int32
 	var validationRequest contract.PluginValidateRequestV1

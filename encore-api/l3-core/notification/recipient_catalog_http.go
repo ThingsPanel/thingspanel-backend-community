@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"encore.app/l3-core/notification/contract"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"encore.app/l3-core/notification/contract"
-	"github.com/google/uuid"
 )
 
 //encore:api public raw method=GET path=/api/v2/notification-recipients
@@ -50,8 +49,6 @@ func (h *NotificationHTTPHandler) catalogMembers(r *http.Request, tenant string,
 		// Native auth verifies the user in-process. Use only the configured
 		// directory origin and transport, never its service credential.
 		base, client = directory.base+"/api/v1", directory.client
-	} else if session, ok := management.sessions.(*LegacySessionChecker); ok && session != nil {
-		base, client = strings.TrimSuffix(session.endpoint, "/notification/session-context"), session.client
 	}
 	if client == nil {
 		return ErrLegacyDirectoryUnavailable

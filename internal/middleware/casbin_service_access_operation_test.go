@@ -42,7 +42,7 @@ func TestServiceAccessOperationQueryUsesCurrentCreationPermission(t *testing.T) 
 	request := func(claims interface{}, path string, want int) {
 		t.Helper()
 		called := false
-		router := endpoint.NewCatalog()
+		router := endpoint.NewScope()
 		router.Use(func(c *endpoint.Call) {
 			if claims != nil {
 				c.Set("claims", claims)
@@ -52,7 +52,7 @@ func TestServiceAccessOperationQueryUsesCurrentCreationPermission(t *testing.T) 
 		router.GET("/api/v1/service/access/operations/:key", func(c *endpoint.Call) { called = true; c.Status(http.StatusNoContent) })
 		router.GET("/api/v1/unregistered-legacy-probe", func(c *endpoint.Call) { called = true; c.Status(http.StatusNoContent) })
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		router.HTTPHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != want || called != (want == http.StatusNoContent) {
 			t.Fatalf("status=%d handler=%v want=%d", response.Code, called, want)
 		}

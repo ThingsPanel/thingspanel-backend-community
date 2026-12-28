@@ -4,16 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-
-	"project/internal/downlink"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"project/internal/brokercommands"
 	"project/internal/model"
 	"project/internal/query"
 	"project/pkg/global"
-
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
+	"strings"
+	"testing"
 )
 
 type fakeServiceDownlinkLookup struct {
@@ -243,7 +241,6 @@ func TestDownlinkEntrypointsLoadServiceRelationFromDatabase(t *testing.T) {
 
 	commandValue := `"on"`
 	command := &CommandData{}
-	command.SetDownlinkBus(downlink.NewBus(1))
 	_, commandErr := command.CommandPutMessageWithResult(context.Background(), "user-1", &model.PutMessageForCommand{
 		DeviceID: device.ID,
 		Identify: "switch",
@@ -260,13 +257,13 @@ func TestDownlinkEntrypointsLoadServiceRelationFromDatabase(t *testing.T) {
 		Value:    `{"switch":true}`,
 	}, "1")
 
-	for name, callErr := range map[string]error{
-		"command":   commandErr,
-		"attribute": attributeErr,
-		"telemetry": telemetryErr,
-	} {
-		if callErr == nil || !strings.Contains(callErr.Error(), "no service_access_id") {
-			t.Errorf("%s downlink error = %v, want missing service_access_id from the database-loaded service device", name, callErr)
+	if commandErr == nil || !strings.Contains(commandErr.Error(), "no service_access_id") {
+		t.Errorf("missing service route must be rejected: %v", commandErr)
+	}
+	// Standard controls check the caller before resolving any device route.
+	for _, err := range []error{attributeErr, telemetryErr} {
+		if !errors.Is(err, brokercommands.ErrRejected) {
+			t.Errorf("unregistered caller was not rejected: %v", err)
 		}
 	}
 }
@@ -279,13 +276,6 @@ func TestBuildCommandDataPreservesGenericCommandPayload(t *testing.T) {
 	}
 	if data["method"] != "switch" || string(data["params"].(json.RawMessage)) != `"on"` {
 		t.Fatalf("command payload = %#v, want method=switch params=\"on\"", data)
-	}
-	transformed, err := transformCommandDataForMultiLevelGateway(data, &model.Device{DeviceNumber: "native-42"}, "1")
-	if err != nil {
-		t.Fatalf("transform native command: %v", err)
-	}
-	if transformed["method"] != "switch" || string(transformed["params"].(json.RawMessage)) != `"on"` {
-		t.Fatalf("native command was unexpectedly nested: %#v", transformed)
 	}
 	if _, err := buildCommandData("switch", ptr("not-json")); err == nil {
 		t.Fatal("invalid JSON command value was accepted")

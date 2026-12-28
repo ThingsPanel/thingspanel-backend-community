@@ -112,10 +112,9 @@ type ValidationRuntimeResolver interface {
 	ResolveRegistrationRuntime(ctx context.Context, tenantID, registrationID string) (PluginRuntime, error)
 }
 
-// UserSessionChecker asks the legacy service to validate the original user
-// token against its JWT + Redis session middleware. It fails closed.
+// UserSessionChecker resolves a verified session to its current principal.
 type UserSessionChecker interface {
-	CheckUserSession(ctx context.Context, bearer string, expected UserPrincipal) error
+	CheckUserSession(ctx context.Context, raw string) (UserPrincipal, error)
 }
 
 type PluginManifestClient interface {

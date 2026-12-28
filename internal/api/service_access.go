@@ -147,7 +147,7 @@ func (*ServiceAccessApi) HandlePluginServiceAccessList(c *endpoint.Call) {
 	if !ok {
 		return
 	}
-	if identity != nil && identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
+	if identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
 		scopeDenied(c)
 		return
 	}
@@ -157,7 +157,7 @@ func (*ServiceAccessApi) HandlePluginServiceAccessList(c *endpoint.Call) {
 		return
 	}
 	// Platform-installed service instances consume each tenant's access points; tenant-issued identities stay local.
-	if list, isList := resp.([]map[string]interface{}); isList && identity != nil {
+	if list, isList := resp.([]map[string]interface{}); isList {
 		own := make([]map[string]interface{}, 0, len(list))
 		for _, item := range list {
 			if tenant, _ := item["tenant_id"].(string); pluginIdentityCanAccessTenant(identity, tenant) {
@@ -189,17 +189,13 @@ func (*ServiceAccessApi) HandlePluginServiceAccess(c *endpoint.Call) {
 	if !ok {
 		return
 	}
-	if identity != nil && identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
+	if identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
 		scopeDenied(c)
 		return
 	}
 	resp, err := service.GroupApp.ServiceAccess.GetPluginServiceAccess(&req)
 	if err != nil {
 		c.Error(err)
-		return
-	}
-	if identity == nil {
-		c.Set("data", resp)
 		return
 	}
 	// The access point must belong to the identity's scope and to the identity's own service plugin.

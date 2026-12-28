@@ -20,7 +20,6 @@ import (
 
 	"encore.app/automation/domain"
 	"encore.app/automation/ingress"
-	"encore.app/automation/legacy"
 	"encore.app/automation/ports"
 	"encore.app/automation/runtime"
 	"encore.app/automation/store"
@@ -152,7 +151,6 @@ func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*Rule
 	rule := &store.Rule{
 		ID: runtime.NewID(), TenantID: tenantID, Name: req.Name, Kind: def.Kind,
 		Enabled: req.Enabled, Definition: def, DefinitionHash: domain.DefinitionHash(def),
-		LegacyID: req.LegacyID,
 	}
 	if err := rt.ValidateSceneReferences(ctx, tenantID, rule.ID, def); err != nil {
 		return nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
@@ -336,53 +334,6 @@ func (s *Service) ListRules(ctx context.Context, req *ListRulesRequest) (*ListRu
 		return nil, internal(err)
 	}
 	out.Total = total
-	return out, nil
-}
-
-// ResolveLegacyRef maps an id from the old console onto the rule that now owns
-// it (A30).
-//
-// The old App and the old panel still send `scene.id` and
-// `scene_automations.id`. Those two id spaces are not the same object and were
-// never unique across kinds, so this reports ambiguity instead of choosing: a
-// compat adapter that silently picks the first match turns "activate the
-// hallway scene" into "run some other rule".
-//
-//encore:api auth method=GET path=/v1/legacy-refs/:legacyId
-func (s *Service) ResolveLegacyRef(ctx context.Context, legacyId string) (*LegacyRefResponse, error) {
-	legacyID := legacyId
-	tenantID, err := mustTenant()
-	if err != nil {
-		return nil, err
-	}
-	rt, err := s.rtOrErr()
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(legacyID) == "" {
-		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "legacy id 不能为空"}
-	}
-	candidates, err := rt.Store().FindRulesByLegacyID(ctx, tenantID, legacyID, 5)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if len(candidates) == 0 {
-		return nil, detailError(errs.NotFound, "这个旧 id 还没有迁移到新规则", ErrorDetail{
-			Code: "legacy_ref_missing", Field: "legacy_id",
-		})
-	}
-	out := &LegacyRefResponse{
-		LegacyID:   legacyID,
-		RuleID:     candidates[0].ID,
-		Kind:       string(candidates[0].Kind),
-		Name:       candidates[0].Name,
-		Enabled:    candidates[0].Enabled,
-		Ambiguous:  len(candidates) > 1,
-		Candidates: make([]string, 0, len(candidates)),
-	}
-	for _, c := range candidates {
-		out.Candidates = append(out.Candidates, c.ID)
-	}
 	return out, nil
 }
 
@@ -970,30 +921,6 @@ func (s *Service) SubmitAlarmEvent(ctx context.Context, id string, req *AlarmEve
 	}, nil
 }
 
-// ReconcileAlarms reports this service's own alarm counters so the migration tool
-// can diff them against the legacy alarm_info / alarm_history rows.
-//
-//encore:api auth method=GET path=/v1/alarm-reconcile
-func (s *Service) ReconcileAlarms(ctx context.Context) (*AlarmReconcileResponse, error) {
-	tenantID, err := mustTenant()
-	if err != nil {
-		return nil, err
-	}
-	rt, err := s.rtOrErr()
-	if err != nil {
-		return nil, err
-	}
-	st, err := rt.Store().AlarmStatsOf(ctx, tenantID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	return &AlarmReconcileResponse{
-		ActiveEpisodes: st.ActiveEpisodes, TotalEpisodes: st.TotalEpisodes,
-		Transitions: st.Transitions, ByPolicy: st.ByPolicy,
-		ByState: st.ByState, ByLevel: st.ByLevel,
-	}, nil
-}
-
 func alarmResponse(e *store.Episode) AlarmResponse {
 	out := AlarmResponse{
 		ID: e.ID, PolicyID: e.PolicyID, PolicyKey: e.PolicyKey, SubjectID: e.SubjectID,
@@ -1041,137 +968,6 @@ func (s *Service) ListAlarmTransitions(ctx context.Context, id string) (*ListTra
 		out.Transitions = append(out.Transitions, TransitionResponse{
 			ID: t.ID, Kind: t.Kind, Seq: t.Seq, Revision: t.Revision, Epoch: t.Epoch,
 			Evidence: string(evidence), CreatedAt: t.CreatedAt,
-		})
-	}
-	return out, nil
-}
-
-// ---------------------------------------------------------------------------
-// A13 legacy scene migration
-// ---------------------------------------------------------------------------
-
-// legacySnapshot answers the migration questions from the snapshot the caller
-// supplied, plus this service's own alarm policies.
-//
-// The split matters: device and scene existence come from the legacy database,
-// which only the caller can read; the alarm policy mapping comes from here,
-// because that is where the policy now lives. Neither side guesses about the
-// other.
-type legacySnapshot struct {
-	scenes  map[string]*legacy.Scene
-	devices map[string]bool
-	configs map[string]bool
-	resolve func(legacyAlarmID string) (string, string, bool, error)
-}
-
-func (l *legacySnapshot) SceneExists(id string) (bool, error) {
-	_, ok := l.scenes[id]
-	return ok, nil
-}
-
-func (l *legacySnapshot) DeviceExists(id string) (bool, error) { return l.devices[id], nil }
-
-func (l *legacySnapshot) DeviceConfigExists(id string) (bool, error) { return l.configs[id], nil }
-
-func (l *legacySnapshot) AlarmPolicyFor(id string) (string, string, bool, error) {
-	return l.resolve(id)
-}
-
-func (l *legacySnapshot) Load(id string) (*legacy.Scene, error) { return l.scenes[id], nil }
-
-func toLegacyScene(in *LegacySceneInput) *legacy.Scene {
-	out := &legacy.Scene{ID: in.ID, Name: in.Name}
-	for _, a := range in.Actions {
-		out.Actions = append(out.Actions, legacy.Action{
-			ID: a.ID, Target: a.Target, Type: a.Type, ParamType: a.ParamType,
-			Param: a.Param, Value: a.Value, ContinueOnFailure: a.ContinueOnFailure,
-		})
-	}
-	return out
-}
-
-// PlanLegacyScene is the side-effect-free migration preview for one old scene.
-//
-// It classifies the scene, maps every action, reports every problem at once, and
-// returns the exact definition the migration would publish. Nothing is written:
-// the operator compares the plan with the old behaviour first, which is what makes
-// "迁移前后行为可对照" a fact instead of a promise.
-//
-//encore:api auth method=POST path=/v1/legacy/scene-plan
-func (s *Service) PlanLegacyScene(ctx context.Context, req *LegacyScenePlanRequest) (*LegacyScenePlanResponse, error) {
-	tenantID, err := mustTenant()
-	if err != nil {
-		return nil, err
-	}
-	rt, err := s.rtOrErr()
-	if err != nil {
-		return nil, err
-	}
-
-	snap := &legacySnapshot{
-		scenes:  map[string]*legacy.Scene{},
-		devices: map[string]bool{},
-		configs: map[string]bool{},
-	}
-	scene := toLegacyScene(&req.Scene)
-	if scene.ID == "" {
-		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "scene.id 必填"}
-	}
-	snap.scenes[scene.ID] = scene
-	for i := range req.Graph {
-		g := toLegacyScene(&req.Graph[i])
-		if g.ID != "" {
-			snap.scenes[g.ID] = g
-		}
-	}
-	for _, d := range req.Devices {
-		snap.devices[d] = true
-	}
-	for _, c := range req.DeviceConfigs {
-		snap.configs[c] = true
-	}
-	// The legacy alarm id is what the old form stored in action_target. The
-	// mapping is by legacy_id, which the migration writes onto the policy so the
-	// active alarm keeps its identity.
-	snap.resolve = func(legacyAlarmID string) (string, string, bool, error) {
-		rule, gerr := rt.Store().GetRuleByLegacyID(ctx, tenantID, legacyAlarmID)
-		if gerr != nil {
-			if errors.Is(gerr, store.ErrNotFound) {
-				return "", "", false, nil
-			}
-			return "", "", false, gerr
-		}
-		if rule.Kind != domain.KindAlarm {
-			return "", "", false, nil
-		}
-		return rule.ID, rule.PolicyKey(), true, nil
-	}
-
-	plan := legacy.Build(scene, snap)
-	out := &LegacyScenePlanResponse{
-		SceneID: plan.SceneID, Name: plan.Name, Shape: string(plan.Shape),
-		Migratable: plan.OK(), Definition: plan.Definition,
-		ContinuedSteps: plan.ContinuedSteps,
-	}
-	for i, m := range plan.Mapping {
-		out.Mapping = append(out.Mapping, LegacyStepMappingResponse{
-			Index: i, LegacyActionID: m.LegacyActionID, LegacyType: m.LegacyType,
-			StepKind: m.StepKind, Target: m.Target,
-			ContinueOnFailure: m.ContinueOnFailure, Note: m.Note,
-		})
-	}
-	for _, iss := range plan.Issues {
-		out.Issues = append(out.Issues, LegacyIssueResponse{
-			Code: iss.Code, Field: iss.Field, Message: iss.Message,
-		})
-	}
-	// A scene that activates other scenes can still loop even when every single
-	// action resolves. Check the graph, not just the rows.
-	if path, iss := legacy.CheckCycles(scene.ID, snap); iss != nil {
-		out.Migratable = false
-		out.CyclePath = path
-		out.Issues = append(out.Issues, LegacyIssueResponse{
-			Code: iss.Code, Field: iss.Field, Message: iss.Message,
 		})
 	}
 	return out, nil
@@ -1584,7 +1380,7 @@ func init() {
 		"deployment", cfg.DeploymentID,
 		"community_base_url", cfg.CommunityBaseURL != "",
 		"notification_url", cfg.NotificationURL != "",
-		"auth_mode", envOr("TP_AUTH_MODE", "legacy-jwt"),
+		"auth_mode", os.Getenv("TP_AUTH_MODE"),
 	)
 }
 

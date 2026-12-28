@@ -15,5 +15,5 @@ func TelemetryPipelineEnabled() bool {
 }
 
 func FanoutEnabled() bool {
-	return defaultOn("TP_TELEMETRY_FANOUT") && TelemetryPipelineEnabled() && strings.EqualFold(strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_MODE")), "native")
+	return defaultOn("TP_TELEMETRY_FANOUT") && TelemetryPipelineEnabled()
 }

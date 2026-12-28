@@ -1,5 +1,7 @@
 """Generate private native wiring without contacting Docker or existing installs."""
 import base64
+import hashlib
+from urllib.parse import quote
 import json
 from pathlib import Path
 import secrets
@@ -55,14 +57,22 @@ def generate(root, manifest, password, config):
     backend_sha, frontend_sha = manifest['backend']['sha'], manifest['frontend']['sha']
     images = {'backend': 'tp-local-backend:' + backend_sha, 'frontend': 'tp-local-frontend:' + frontend_sha,
               'encore': 'tp-local-encore:' + backend_sha, 'broker': 'tp-local-broker:' + backend_sha}
-    common = {'TP_AUTH_MODE': 'legacy-jwt', 'TP_JWT_KEY': jwt, 'TP_LOCAL_DB_PASSWORD': password,
-              'TP_COMMUNITY_BASE_URL': 'http://backend:9999', 'TP_COMMUNITY_SESSION_BASE_URL': 'http://backend:9999',
+    write(private / 'auth-owner.json', {
+        'databaseDriver': 'postgres', 'databaseUrl': 'postgresql://postgres:' + quote(password, safe='') + '@postgres:5432/ThingsPanel?sslmode=disable',
+        'redisUrl': 'redis://:' + redis_password + '@redis:6379/1', 'signingKey': jwt, 'sameOriginOnly': True,
+        'sessionSeconds': 360000, 'maxFailures': 5, 'lockSeconds': 900,
+    })
+    auth_mount = mount('auth-owner.json', '/run/config/auth-owner.json')
+    common = {'TP_AUTH_MODE': 'native', 'TP_AUTH_CONFIG_FILE': '/run/config/auth-owner.json',
+              'TP_AUTH_PRIVACY_READY': '1', 'TP_AUTH_INFRA_CONFIG_PATH': '/run/config/runtime.json',
+              'TP_MQTT_INPUT_PROFILE': 'ingress_v1', 'TP_LOCAL_DB_PASSWORD': password,
+              'TP_COMMUNITY_BASE_URL': 'http://backend:9999', 'TP_AUTH_BASE_URL': 'http://encore-api:14000',
               'TP_AUTOMATION_SERVICE_TOKEN': automation, 'TP_SOURCE_DEPLOYMENT_ID': deployment,
               'ENCORE_INFRA_CONFIG_PATH': '/run/config/runtime.json'}
     # Reserved pending credentials are NOT activated: no verified scoped service identity exists.
     account = {'email': 'local-native@example.invalid', 'password': secrets.token_urlsafe(32)}
     write(private / 'native-account.json', account)
-    encore_env = dict(common, PORT='14000', ENCORE_LISTEN_ADDR='0.0.0.0:14000',
+    encore_env = dict(common, TP_AUTH_INFRA_SHA256=hashlib.sha256((private / 'runtime.encore.json').read_bytes()).hexdigest(), PORT='14000', ENCORE_LISTEN_ADDR='0.0.0.0:14000',
         TP_RUNTIME_OUTBOX_DISPATCH='on', TP_BACKGROUND_WORKERS='on',
         METADATA_CREDENTIAL_KEYRING_B64=keyring(), METADATA_CREDENTIAL_ACTIVE_KEY_REF='main')
     config['services'].update({
@@ -89,13 +99,13 @@ def generate(root, manifest, password, config):
                 'TP_THINGMODEL_NATIVE_URL': 'http://encore-api:14000'},
             'volumes': [str(root / 'files') + ':/go/src/app/files']},
         'encore-api': {'image': images['encore'], 'ports': ['127.0.0.1:24000:14000'], 'environment': encore_env,
-            'volumes': [mount('runtime.encore.json', '/run/config/runtime.json')]},
+            'volumes': [auth_mount, mount('runtime.encore.json', '/run/config/runtime.json')]},
         'notification-core': {'image': images['encore'], 'ports': ['127.0.0.1:28091:18091'],
-            'environment': dict(common, PORT='18091', ENCORE_LISTEN_ADDR='0.0.0.0:18091',
+            'environment': dict(common, TP_AUTH_INFRA_SHA256=hashlib.sha256((private / 'runtime.notification.json').read_bytes()).hexdigest(), PORT='18091', ENCORE_LISTEN_ADDR='0.0.0.0:18091',
                 NOTIFICATION_ENCORE_INFRA_CONFIG_PATH='/run/config/runtime.json', NOTIFICATION_KEYRING_B64=keyring(),
                 NOTIFICATION_ACTIVE_KEY_REF='main', NOTIFICATION_LEGACY_BASE_URL='https://frontend:8443',
                 SSL_CERT_FILE='/run/config/internal-ca.pem'),
-            'volumes': [mount('runtime.notification.json', '/run/config/runtime.json'), mount('internal-ca.pem', '/run/config/internal-ca.pem')]},
+            'volumes': [auth_mount, mount('runtime.notification.json', '/run/config/runtime.json'), mount('internal-ca.pem', '/run/config/internal-ca.pem')]},
         'frontend': {'image': images['frontend'], 'ports': ['127.0.0.1:18080:8080'],
             'volumes': [str(root / 'nginx.conf') + ':/etc/nginx/nginx.conf:ro',
                         mount('internal.crt', '/run/config/internal.crt'), mount('internal.key', '/run/config/internal.key')]}})

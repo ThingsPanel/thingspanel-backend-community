@@ -17,7 +17,7 @@ import (
 // logging. This is a purpose-limited assertion from the existing permission
 // owner; it is not a dictionary data API and never accepts a user bearer token
 // as a substitute for the dedicated deployment credential.
-func RegisterDictionaryAuthorizationRoutes(router *endpoint.Catalog) {
+func RegisterDictionaryAuthorizationRoutes(router *endpoint.Scope) {
 	router.POST("/internal/platformconfig/authorize", handleDictionaryAuthorization)
 }
 

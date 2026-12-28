@@ -8,21 +8,22 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/casbin/casbin/v2"
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	jwt "github.com/golang-jwt/jwt"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/viper"
+	"gorm.io/gorm"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	mqttadapter "project/internal/adapter/mqttadapter"
 	"project/internal/brokercommands"
 	bc "project/internal/brokercontract"
 	"project/internal/brokercontrol"
 	"project/internal/brokerstate"
-	"project/internal/downlink"
 	"project/internal/model"
 	"project/internal/processor"
 	"project/internal/query"
@@ -31,13 +32,9 @@ import (
 	"project/internal/uplink"
 	"project/pkg/global"
 	"project/pkg/utils"
-
-	"github.com/casbin/casbin/v2"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-	jwt "github.com/golang-jwt/jwt"
-	"github.com/sirupsen/logrus"
-	"github.com/spf13/viper"
-	"gorm.io/gorm"
+	"strings"
+	"testing"
+	"time"
 )
 
 // TestPlannedCommandNativeMosquittoPostgresE2E proves the SQL013 plan lifecycle
@@ -245,7 +242,7 @@ func TestPlannedCommandNativeMosquittoPostgresE2E(t *testing.T) {
 	})
 
 	dlCtx, dlCancel := context.WithCancel(ctx)
-	dl := &DownlinkServiceWrapper{bus: downlink.NewBus(8), ctx: dlCtx, cancel: dlCancel, logger: logger, processor: processor.NewScriptProcessor()}
+	dl := &DownlinkServiceWrapper{ctx: dlCtx, cancel: dlCancel, logger: logger}
 	app.downlinkService = dl
 	if err := dl.Start(); err != nil {
 		t.Fatalf("start production durable command dispatcher: %v", err)
@@ -524,7 +521,7 @@ func assertNativeJSONField(t *testing.T, payload []byte, key string, want any) {
 
 func commandPlanNativeSessionToken(t *testing.T, key, userID, tenant, authority string) string {
 	t.Helper()
-	claims := utils.UserClaims{ID: userID, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
+	claims := utils.UserClaims{ID: userID, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{Id: "native-fixture", ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
 	if err != nil {
 		t.Fatal("sign isolated command-plan user session")
@@ -777,22 +774,6 @@ func runCustomTopicScriptNativeSmoke(t *testing.T, ctx context.Context, db *gorm
 			return db.Table("event_datas").Where("tenant_id=? AND device_id=? AND identify=?", nativeE2ETenant, nativeE2ECustomDevice, "door_alarm").Count(&count).Error == nil && count > 0
 		})
 
-		// B/D execute through the public Handler entry points and the real cached
-		// Lua processor. A capture publisher lets these legacy script families be
-		// asserted without claiming a device wire delivery.
-		capture := &nativeScriptCapturePublisher{}
-		scriptLogger := logrus.New()
-		scriptLogger.SetOutput(io.Discard)
-		handler := downlink.NewHandler(capture, processor.NewScriptProcessor(), scriptLogger)
-		handler.HandleTelemetry(ctx, &downlink.Message{DeviceNumber: nativeE2ECustomNumber, DeviceConfigID: nativeE2ECustomConfig, Type: downlink.MessageTypeTelemetry, Data: json.RawMessage(`{"setpoint":18}`)})
-		handler.HandleAttributeSet(ctx, &downlink.Message{DeviceNumber: nativeE2ECustomNumber, DeviceConfigID: nativeE2ECustomConfig, Type: downlink.MessageTypeAttributeSet, Data: json.RawMessage(`{"target":"eco"}`)})
-		if len(capture.messages) != 2 || capture.messages[0].topic != "telemetry/"+nativeE2ECustomNumber || string(capture.messages[0].payload) != `{"control":{"setpoint":18}}` || capture.messages[1].topic != "attribute_set/"+nativeE2ECustomNumber || string(capture.messages[1].payload) != `{"attribute":{"target":"eco"}}` {
-			t.Fatalf("B/D legacy encode outputs=%+v", capture.messages)
-		}
-
-		// Ingress-v1 manual APIs persist a PreparedCommand and dispatch through
-		// the durable Adapter; this proves the same B/D scripts reach custom wire
-		// topics instead of relying on the legacy Handler-only capture above.
 		telemetryControl := &service.TelemetryData{}
 		if err := telemetryControl.TelemetryPutMessage(ctx, claims.ID, &model.PutMessage{DeviceID: nativeE2ECustomDevice, Value: `{"setpoint":19}`}, "1"); err != nil {
 			t.Fatalf("custom B ingress-v1 telemetry control API: %v", err)
@@ -874,18 +855,6 @@ func runCustomTopicScriptNativeSmoke(t *testing.T, ctx context.Context, db *gorm
 			return err == nil && row.State == brokercommands.StateDeviceReportedSuccess
 		})
 	})
-}
-
-type nativeCapturedScriptMessage struct {
-	topic   string
-	payload []byte
-}
-
-type nativeScriptCapturePublisher struct{ messages []nativeCapturedScriptMessage }
-
-func (p *nativeScriptCapturePublisher) PublishMessage(number string, kind downlink.MessageType, _ string, _ string, _ string, _ byte, payload []byte) error {
-	p.messages = append(p.messages, nativeCapturedScriptMessage{topic: string(kind) + "/" + number, payload: append([]byte(nil), payload...)})
-	return nil
 }
 
 func connectNativeE2EClient(t *testing.T, ctx context.Context, broker, clientID, username, password string) mqtt.Client {

@@ -26,8 +26,8 @@ func TestAutomationConfigPreflightSubprocess(t *testing.T) {
 			}
 			t.Setenv("GOTP_AUTOMATION_MODE", "invalid")
 			c, err := automationbridge.ReadConfig()
-			if err != nil || c.Mode != "native" {
-				t.Fatalf("snapshot mode=%q err=%v", c.Mode, err)
+			if err != nil || c.Deployment != "deployment" {
+				t.Fatalf("snapshot deployment=%q err=%v", c.Deployment, err)
 			}
 			return
 		}

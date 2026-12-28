@@ -18,7 +18,7 @@ func TestDictionaryAuthorizationServiceCredentialBoundary(t *testing.T) {
 	t.Setenv("TP_PLATFORMCONFIG_OWNER", "encore")
 	token := strings.Repeat("dictionary-service-token-", 2)
 	t.Setenv("TP_PLATFORMCONFIG_AUTHORIZATION_TOKEN", token)
-	router := endpoint.NewCatalog()
+	router := endpoint.NewScope()
 	RegisterDictionaryAuthorizationRoutes(router)
 	call := func(token, body string, want int) {
 		t.Helper()
@@ -27,7 +27,7 @@ func TestDictionaryAuthorizationServiceCredentialBoundary(t *testing.T) {
 		r.Header.Set("X-TP-Service-Token", token)
 		r.Header.Set("Authorization", "Bearer user-token-cannot-substitute-for-service-credential")
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
+		router.HTTPHandler().ServeHTTP(w, r)
 		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("status=%d expected=%d body=%s", w.Code, want, w.Body.String())
 		}

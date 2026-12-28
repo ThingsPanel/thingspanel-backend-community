@@ -16,7 +16,7 @@ func TestAccountPayloadNeverEntersOperationLogs(t *testing.T) {
 	logrus.SetOutput(&output)
 	defer logrus.SetOutput(previous)
 	for _, path := range []string{"/api/v1/login", "/api/v1/reset/password", "/api/v1/user/transform", "/api/v1/auth/wechat-mini/bind"} {
-		engine := endpoint.NewCatalog()
+		engine := endpoint.NewScope()
 		engine.Use(OperationLogs())
 		engine.POST(path, func(c *endpoint.Call) {
 			b, _ := io.ReadAll(c.Request.Body)
@@ -27,7 +27,7 @@ func TestAccountPayloadNeverEntersOperationLogs(t *testing.T) {
 		})
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"password":"sensitive-password"}`))
 		w := httptest.NewRecorder()
-		engine.ServeHTTP(w, req)
+		engine.HTTPHandler().ServeHTTP(w, req)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "sensitive-token") {
 			t.Fatal("handler response altered")
 		}

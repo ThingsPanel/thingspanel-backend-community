@@ -362,18 +362,10 @@ func validateBrokerTableColumns(db *gorm.DB, table string, required []string) er
 }
 
 func (s *MQTTService) configureBrokerIngress(ctx context.Context, adapter *mqttadapter.Adapter) error {
-	modeConfig, err := automationbridge.ReadConfig()
-	if err != nil {
+	if err := automationbridge.Initialize(); err != nil {
 		return err
 	}
-	profile := "legacy"
-	if configured := viper.GetString("mqtt.input_profile"); configured != "" {
-		profile = configured
-	}
-	if profile == "legacy" {
-		return nil
-	}
-	if profile != "ingress_v1" {
+	if profile := viper.GetString("mqtt.input_profile"); profile != "ingress_v1" {
 		return fmt.Errorf("unsupported MQTT input profile %q", profile)
 	}
 	if s.app == nil || s.app.DB == nil || global.DB == nil {
@@ -406,28 +398,23 @@ func (s *MQTTService) configureBrokerIngress(ctx context.Context, adapter *mqtta
 		return err
 	}
 	worker.runtimeSync = runtimeSync
-	worker.processEffects = func(ctx context.Context) (bool, error) {
-		return service.ProcessBrokerAutomationEffect(ctx, s.app.DB, worker.cell)
+	client, err := automationbridge.NewClient()
+	if err != nil {
+		return err
 	}
-	if modeConfig.Mode == "native" {
-		client, err := automationbridge.NewClient()
-		if err != nil {
+	shared := brokerledger.FanoutEnabled()
+	if shared {
+		if err := s.app.DB.WithContext(ctx).Exec("SELECT history_at,automation_at FROM broker_telemetry_fanout LIMIT 0").Error; err != nil {
 			return err
 		}
-		shared := brokerledger.FanoutEnabled()
+	}
+	worker.processEffects = func(ctx context.Context) (bool, error) {
 		if shared {
-			if err := s.app.DB.WithContext(ctx).Exec("SELECT history_at,automation_at FROM broker_telemetry_fanout LIMIT 0").Error; err != nil {
-				return err
-			}
+			worked, e := service.ProcessFanout(ctx, s.app.DB, worker.cell, client.DeliverTelemetry)
+			batch, other := service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
+			return worked || batch, errors.Join(e, other)
 		}
-		worker.processEffects = func(ctx context.Context) (bool, error) {
-			if shared {
-				worked, e := service.ProcessFanout(ctx, s.app.DB, worker.cell, client.DeliverTelemetry)
-				legacy, other := service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
-				return worked || legacy, errors.Join(e, other)
-			}
-			return service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
-		}
+		return service.ProcessNativeAutomationBatch(ctx, s.app.DB, worker.cell, client)
 	}
 	if err := worker.Start(ctx); err != nil {
 		return err

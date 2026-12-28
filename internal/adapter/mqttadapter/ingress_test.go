@@ -3,9 +3,11 @@ package mqttadapter
 import (
 	"context"
 	"errors"
+	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/spf13/viper"
 	bc "project/internal/brokercontract"
 	"project/internal/brokermapper"
+	"reflect"
 	"testing"
 )
 
@@ -13,8 +15,11 @@ func TestIngressProfileMustBeExplicitAndComplete(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	a := NewAdapter(nil, nil, nil)
-	if e := a.ConfigureIngressFromConfig(); e != nil || a.inputProfile != "legacy" {
-		t.Fatal("legacy compatibility")
+	for _, profile := range []string{"", "legacy", "invalid"} {
+		viper.Set("mqtt.input_profile", profile)
+		if a.ConfigureIngressFromConfig() == nil || a.SubscribeAllContext(context.Background(), nil) == nil {
+			t.Fatalf("accepted profile %q", profile)
+		}
 	}
 	viper.Set("mqtt.input_profile", "ingress_v1")
 	if e := a.ConfigureIngressFromConfig(); e == nil {
@@ -29,6 +34,9 @@ func TestIngressProfileMustBeExplicitAndComplete(t *testing.T) {
 	viper.Set("mqtt.retained_profile", "wire-retained")
 	if e := a.ConfigureIngressFromConfig(); e == nil {
 		t.Fatal("uncertified wire retained")
+	}
+	if a.SubscribeAllContext(context.Background(), nil) == nil {
+		t.Fatal("failed configuration left subscriptions enabled")
 	}
 }
 func TestPlatformRetainedClearHasNoBusinessEffect(t *testing.T) {
@@ -109,5 +117,34 @@ func TestManualAckWaitsForAcceptedBoundary(t *testing.T) {
 	a.consumeTrustedMessage(m, func() error { t.Fatal("cancelled callback dispatched"); return nil })
 	if m.acked != 0 {
 		t.Fatal("cancelled delivery acknowledged")
+	}
+}
+
+type ingressSubscriptionRecorder struct {
+	mqtt.Client
+	topics []string
+}
+
+func (c *ingressSubscriptionRecorder) Subscribe(topic string, qos byte, handler mqtt.MessageHandler) mqtt.Token {
+	if qos != 1 || handler == nil {
+		panic("invalid ingress subscription")
+	}
+	c.topics = append(c.topics, topic)
+	return completedToken{}
+}
+func TestIngressOnlySubscribesTrustedTopics(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	for _, prefix := range []string{"", "$share/workers/"} {
+		viper.Set("mqtt.enable_shared_subscription", prefix != "")
+		viper.Set("mqtt.shared_subscription_group", "workers")
+		c := &ingressSubscriptionRecorder{}
+		a := &Adapter{inputProfile: "ingress_v1"}
+		if err := a.SubscribeAllContext(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(c.topics, []string{prefix + bc.IngressPrefix + "/#", prefix + bc.StatePrefix + "/#"}) {
+			t.Fatal(c.topics)
+		}
 	}
 }

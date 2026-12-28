@@ -15,7 +15,6 @@ const commandMarker = "\x00TP-COMMAND/1\n"
 const MaxCommandPayload = 512 << 10
 
 type CommandFrame struct {
-	LegacyTelemetryID   bool   `json:"legacy_telemetry_id,omitempty"`
 	CommandID           string `json:"command_id"`
 	TenantID            string `json:"tenant_id"`
 	TargetDeviceID      string `json:"target_device_id"`
@@ -67,13 +66,8 @@ func (f CommandFrame) Validate(now time.Time) error {
 	if (IsCommandTopic(canonical) && parts[3] != f.CommandID) || (len(parts) == 5 && parts[1] == "attributes" && parts[2] == "set" && parts[4] != f.CommandID) {
 		return errors.New("command topic message id does not match frame")
 	}
-	if f.LegacyTelemetryID {
-		wirePrefix, wireCanonical, ok := SplitControlledDownlinkTopic(f.WireTopic)
-		canonicalPrefix, canonical, canonicalOK := SplitControlledDownlinkTopic(f.CanonicalTopic)
-		canonicalParts := strings.Split(canonical, "/")
-		if !ok || !canonicalOK || wirePrefix == "" || canonicalPrefix != wirePrefix || len(canonicalParts) != 4 || canonicalParts[1] != "telemetry" || canonicalParts[2] != "control" || wireCanonical != "devices/telemetry/control/"+f.TargetDeviceID {
-			return errors.New("invalid legacy protocol telemetry alias")
-		}
+	if f.MappingVersion == "standard-v1" && f.CanonicalTopic != "" && f.CanonicalTopic != f.WireTopic {
+		return errors.New("standard command topic cannot be remapped")
 	}
 	if f.ExpiresAt <= now.UnixMilli() || f.ExpiresAt > now.Add(24*time.Hour).UnixMilli() {
 		return errors.New("command storage frame expired or exceeds maximum TTL")
@@ -115,7 +109,7 @@ func IsCommandTopic(topic string) bool {
 }
 
 // SplitControlledDownlinkTopic recognizes a controlled device-wire topic either
-// directly or beneath a validated legacy plugin prefix. The returned canonical
+// directly or beneath a validated plugin prefix. The returned canonical
 // topic excludes the plugin prefix; ordinary report/response topics are false.
 func SplitControlledDownlinkTopic(topic string) (prefix, canonical string, ok bool) {
 	if ValidatePublishTopic(topic) != nil {

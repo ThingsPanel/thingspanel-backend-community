@@ -246,34 +246,3 @@ func TestIngressResponseWaitUnblocksWhenAdapterContextIsCancelled(t *testing.T) 
 		t.Fatal("ingress response wait did not unblock after cancellation")
 	}
 }
-
-func TestLegacyResponseWaitRetainsTokenWaitPolicy(t *testing.T) {
-	release := make(chan struct{})
-	waits := make(chan struct{}, 1)
-	token := pendingToken{waitCalls: waits, release: release}
-	adapter := NewAdapter(nil, nil, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	adapter.SetContext(ctx)
-	finished := make(chan error, 1)
-	go func() { finished <- adapter.waitResponseToken(token) }()
-	select {
-	case <-waits:
-	case <-time.After(time.Second):
-		t.Fatal("legacy response publisher did not start waiting")
-	}
-	cancel()
-	select {
-	case <-finished:
-		t.Fatal("legacy response wait unexpectedly followed adapter cancellation")
-	case <-time.After(30 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-finished:
-		if err != nil {
-			t.Fatalf("legacy token wait error=%v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("legacy token wait did not finish after token release")
-	}
-}

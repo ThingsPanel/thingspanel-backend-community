@@ -102,6 +102,15 @@ if sys.argv[2:] and not coordinated:
 compose = RUNTIME / 'compose.encore.private.json'
 config = json.loads(compose.read_text())
 services = ['encore-api', 'notification-core']
+for name in services:
+    env = config['services'][name].get('environment', {})
+    if (env.get('TP_AUTH_MODE') != 'native' or str(env.get('TP_AUTH_PRIVACY_READY')) != '1' or
+            not env.get('TP_AUTH_CONFIG_FILE') or not env.get('TP_AUTH_INFRA_SHA256') or
+            not env.get('TP_AUTH_INFRA_CONFIG_PATH') or env['TP_AUTH_INFRA_CONFIG_PATH'] != env.get('ENCORE_INFRA_CONFIG_PATH')):
+        raise ValueError('Native authentication and privacy configuration required for ' + name)
+    filename = 'runtime.encore.private.json' if name == 'encore-api' else 'runtime.notification.private.json'
+    if env['TP_AUTH_INFRA_SHA256'] != artifact_sha256(RUNTIME / filename):
+        raise ValueError('Native authentication infrastructure checksum mismatch for ' + name)
 old_images = {name: config['services'][name]['image'] for name in services}
 runtime = json.loads((RUNTIME / 'runtime.encore.private.json').read_text())
 databases = runtime['sql_servers'][0]['databases']
@@ -183,7 +192,7 @@ def read_tenant_endpoint(request):
 
 def verify_tenant_once():
     qa = json.loads((RUNTIME / 'qa-tenant.private.json').read_text())
-    request = urllib.request.Request('http://127.0.0.1:9999/api/v1/login',
+    request = urllib.request.Request('http://127.0.0.1:14000/api/v1/login',
         data=json.dumps({'email': qa['email'], 'password': qa['password']}).encode(),
         headers={'Content-Type': 'application/json'})
     login = json.load(urllib.request.urlopen(request, timeout=10))

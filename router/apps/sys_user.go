@@ -12,12 +12,6 @@ type User struct {
 func (*User) InitUser(Router *endpoint.Scope) {
 	userapi := Router.Group("user")
 	{
-		// 个人信息管理
-		userapi.GET("detail", api.Controllers.UserApi.HandleUserDetail)
-		userapi.PUT("update", api.Controllers.UserApi.UpdateUsers)
-		userapi.GET("logout", api.Controllers.UserApi.Logout)
-		userapi.GET("refresh", api.Controllers.UserApi.RefreshToken)
-
 		// 用户管理
 		userapi.GET("", api.Controllers.UserApi.HandleUserListByPage)
 		userapi.GET("tenant/statistics", api.Controllers.UserApi.HandleTenantStatistics)
@@ -25,7 +19,6 @@ func (*User) InitUser(Router *endpoint.Scope) {
 		userapi.PUT("", api.Controllers.UserApi.UpdateUser)
 		userapi.DELETE(":id", api.Controllers.UserApi.DeleteUser)
 		userapi.GET(":id", api.Controllers.UserApi.HandleUser)
-		userapi.POST("transform", api.Controllers.UserApi.TransformUser)
 
 		// 用户地址管理
 		userapi.PUT("address/:id", api.Controllers.UserApi.UpdateUserAddress)

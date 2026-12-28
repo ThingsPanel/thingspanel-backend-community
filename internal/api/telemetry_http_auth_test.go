@@ -130,7 +130,6 @@ func TestTelemetryHTTPDeviceAuthorizationPostgres(t *testing.T) {
 func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 
 	redisClient := startWSAuthTestRedis(t)
-	t.Setenv("TP_AUTH_OWNER", "")
 	recorder := &wsAuthSQLRecorder{Interface: logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Info})}
 	var db *gorm.DB
 	var err error
@@ -173,7 +172,8 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 		viper.Set("jwt.key", previousJWT)
 		viper.Set("session.timeout", previousTimeout)
 	})
-	adminToken, err := utils.NewJWT([]byte("isolated-http-test-signing-key")).GenerateToken(utils.UserClaims{ID: "root", Authority: "SYS_ADMIN"})
+	seedSessionAccount(t, db, "root", "", "SYS_ADMIN")
+	adminToken, err := nativeTestToken("isolated-http-test-signing-key", utils.UserClaims{ID: "root", Authority: "SYS_ADMIN"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	claims := &utils.UserClaims{ID: "user-a", TenantID: "tenant-a", Authority: "TENANT_ADMIN"}
 	call := func(ep endpoint, id string, who *utils.UserClaims, key bool) (int, []string) {
 		t.Helper()
-		r := web.NewCatalog()
+		r := web.NewScope()
 		r.Use(handler.Middleware())
 		r.Use(func(c *web.Call) {
 			if key || (who != nil && who.Authority == "SYS_ADMIN") {
@@ -242,7 +242,7 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 		}
 		out := httptest.NewRecorder()
 		recorder.reset()
-		r.ServeHTTP(out, req)
+		r.HTTPHandler().ServeHTTP(out, req)
 		var payload struct {
 			Code int `json:"code"`
 		}
@@ -401,13 +401,13 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 	}
 	batch := endpoint{"batch", "/batch", "", telemetry.ServeStatisticDataByDeviceId}
 	for _, ids := range []string{"device_ids=own&device_ids=foreign&keys=a&keys=b", "device_ids=own&device_ids=missing&keys=a&keys=b"} {
-		r := web.NewCatalog()
+		r := web.NewScope()
 		r.Use(handler.Middleware())
 		r.Use(func(c *web.Call) { c.Set("claims", claims); c.Next() })
 		r.GET(batch.path, batch.handler)
 		out := httptest.NewRecorder()
 		recorder.reset()
-		r.ServeHTTP(out, httptest.NewRequest("GET", "/batch?"+ids+"&time_type=hour&aggregate_method=count", nil))
+		r.HTTPHandler().ServeHTTP(out, httptest.NewRequest("GET", "/batch?"+ids+"&time_type=hour&aggregate_method=count", nil))
 		var p struct {
 			Code int `json:"code"`
 		}
@@ -433,13 +433,13 @@ func runTelemetryHTTPDeviceAuthorization(t *testing.T, usePostgres bool) {
 		}
 	}
 	// Duplicate device IDs are retained because each position carries a distinct key.
-	r := web.NewCatalog()
+	r := web.NewScope()
 	r.Use(handler.Middleware())
 	r.Use(func(c *web.Call) { c.Set("claims", claims); c.Next() })
 	r.GET(batch.path, batch.handler)
 	out := httptest.NewRecorder()
 	recorder.reset()
-	r.ServeHTTP(out, httptest.NewRequest("GET", "/batch?device_ids=own&device_ids=own&keys=a&keys=b&time_type=hour&aggregate_method=count", nil))
+	r.HTTPHandler().ServeHTTP(out, httptest.NewRequest("GET", "/batch?device_ids=own&device_ids=own&keys=a&keys=b&time_type=hour&aggregate_method=count", nil))
 	var payload struct {
 		Code int `json:"code"`
 		Data []struct {

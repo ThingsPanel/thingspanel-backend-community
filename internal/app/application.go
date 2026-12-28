@@ -5,7 +5,6 @@ import (
 	"project/initialize"
 	"project/internal/automationbridge"
 	"project/internal/diagnostics"
-	"project/internal/downlink"
 	"project/internal/query"
 	"project/internal/storage"
 	"project/internal/uplink"
@@ -38,6 +37,21 @@ type Application struct {
 
 	// Downlink 相关
 	downlinkService *DownlinkServiceWrapper
+}
+
+// NewCommunityApplication keeps service ownership and start order identical for
+// both entry points. Encore supplies its own HTTP listener and passes nil.
+func NewCommunityApplication(config, httpService Option) (*Application, error) {
+	options := []Option{
+		config, WithRsaDecrypt("./configs/rsa_key/private_key.pem"), WithLogger(),
+		WithDatabase(), WithRedis(), WithNorthboundSource(), WithStorageService(),
+		WithFlowService(), WithHeartbeatMonitor(), WithDiagnostics(),
+		WithMQTTService(), WithDownlinkService(), WithGRPCService(),
+	}
+	if httpService != nil {
+		options = append(options, httpService)
+	}
+	return NewApplication(append(options, WithCronService(), WithTelemetry())...)
 }
 
 // NewApplication 创建并初始化应用
@@ -114,14 +128,6 @@ func (app *Application) Wait() {
 
 // Option 定义应用程序初始化选项
 type Option func(*Application) error
-
-// GetDownlinkBus 获取下行消息总线（供 Service 层调用）
-func (a *Application) GetDownlinkBus() *downlink.Bus {
-	if a.downlinkService == nil {
-		return nil
-	}
-	return a.downlinkService.GetBus()
-}
 
 // GetUpFlowBus 获取上行消息总线（供 Adapter 层调用）
 func (a *Application) GetUplinkBus() *uplink.Bus {

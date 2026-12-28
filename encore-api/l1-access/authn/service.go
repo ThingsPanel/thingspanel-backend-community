@@ -6,10 +6,8 @@ import "encore.app/internal/authcore"
 type Service struct{}
 
 func initService() (*Service, error) {
-	if authcore.Enabled() {
-		if _, err := authcore.Load(); err != nil {
-			return nil, err
-		}
+	if _, err := authcore.Load(); err != nil {
+		return nil, err
 	}
 	return &Service{}, nil
 }

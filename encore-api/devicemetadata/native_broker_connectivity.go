@@ -14,17 +14,12 @@ import (
 	"time"
 )
 
-var errConnectivityUnsupported = errors.New("broker connectivity evidence unsupported")
 var errBrokerDeviceMissing = errors.New("broker device unavailable")
 var errBrokerConfig = errors.New("broker evidence configuration unavailable")
 var errBrokerEvidence = errors.New("broker evidence unavailable")
 
 func nativeBrokerConnectivity(ctx context.Context, identity nativeDeviceReadIdentity, deviceID string) (string, error) {
-	switch os.Getenv("TP_MQTT_INPUT_PROFILE") {
-	case "legacy":
-		return "", errConnectivityUnsupported
-	case "ingress_v1":
-	default:
+	if os.Getenv("TP_MQTT_INPUT_PROFILE") != "ingress_v1" {
 		return "", errBrokerConfig
 	}
 	tenant := identity.rawTenant

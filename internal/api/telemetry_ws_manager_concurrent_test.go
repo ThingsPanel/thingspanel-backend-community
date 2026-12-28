@@ -53,7 +53,6 @@ func (*telemetryPingBarrier) ProcessPipelineHook(next redis.ProcessPipelineHook)
 
 func TestTelemetryWSWriterFailureConcurrentPing(t *testing.T) {
 
-	t.Setenv("TP_AUTH_OWNER", "")
 	redisClient := startWSAuthTestRedis(t)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -109,9 +108,9 @@ func TestTelemetryWSWriterFailureConcurrentPing(t *testing.T) {
 			global.TPWSManager = global.NewWSManager()
 			defer func() { barrier.unblock(); _ = caseRedis.Close(); global.REDIS = redisClient }()
 			done := make(chan interface{}, 1)
-			router := endpoint.NewCatalog()
+			router := endpoint.NewScope()
 			router.GET("/ws", func(c *endpoint.Call) { defer func() { done <- recover() }(); tc.handler(c) })
-			server := httptest.NewUnstartedServer(router)
+			server := httptest.NewUnstartedServer(router.HTTPHandler())
 			listener := &statusFaultListener{Listener: server.Listener, accepted: make(chan *statusFaultConn, 1)}
 			server.Listener = listener
 			server.Start()

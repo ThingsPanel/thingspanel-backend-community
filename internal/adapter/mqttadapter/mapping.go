@@ -124,7 +124,7 @@ func (a *Adapter) rememberedMapping(deviceID string) (string, bool) {
 // for that device. It never recompiles live DB rules on the publish path.
 func (a *Adapter) mapDownlink(deviceNumber, canonical string, payload []byte) (string, []byte, error) {
 	if a.inputProfile != "ingress_v1" {
-		return canonical, payload, nil
+		return "", nil, errors.New("MQTT ingress is not configured")
 	}
 	if global.DB == nil {
 		return "", nil, errors.New("mqtt adapter: database is unavailable")

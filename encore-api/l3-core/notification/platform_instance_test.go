@@ -20,8 +20,6 @@ import (
 
 func TestPlatformSelectedTenantOwnsAccountWritesAndValidation(t *testing.T) {
 	const jwtKey = "platform-instance-fixture-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, _ := newMigratedTestStore(t)
 
 	var validateCalls, sendCalls atomic.Int32
@@ -90,7 +88,7 @@ func TestPlatformSelectedTenantOwnsAccountWritesAndValidation(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tenantId":"tenant-selected","exists":true}`))
 	}))
 	defer directoryServer.Close()
-	directory, err := NewLegacyDirectoryReader(directoryServer.URL, "fixture-directory-token-at-least-32", "deployment-test", LegacySessionOptions{TestMode: true, AllowHTTPTestEndpoint: true})
+	directory, err := NewLegacyDirectoryReader(directoryServer.URL, "fixture-directory-token-at-least-32", "deployment-test", DirectoryOptions{TestMode: true, AllowHTTPTestEndpoint: true})
 	if err != nil {
 		t.Fatal("construct scoped directory reader")
 	}

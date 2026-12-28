@@ -32,7 +32,7 @@ import (
 type pluginIDEnv struct {
 	t       *testing.T
 	db      *gorm.DB
-	engine  *endpoint.Catalog
+	engine  http.Handler
 	tenantA string
 	tenantB string
 	service string
@@ -119,7 +119,7 @@ func newPluginIDEnv(t *testing.T) *pluginIDEnv {
 		DeviceNumber: "noother" + suffix, DeviceConfigID: &otherCfg, CreatedAt: &now})
 	e.voucher["other"] = "vother" + suffix
 
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	// The user-authenticated identity routes read administrator claims; the test supplies them from headers (the real
 	// router uses JWT middleware).
 	asAdmin := func(c *endpoint.Call) {
@@ -147,7 +147,7 @@ func newPluginIDEnv(t *testing.T) *pluginIDEnv {
 	r.POST("/plugin/devices", guard, pp.HandleDeviceConfigForProtocolPluginByProtocolType, respond)
 	r.POST("/plugin/service/access/list", guard, sa.HandlePluginServiceAccessList, respond)
 	r.POST("/plugin/service/access", guard, sa.HandlePluginServiceAccess, respond)
-	e.engine = r
+	e.engine = r.HTTPHandler()
 
 	t.Cleanup(func() {
 		for _, tenant := range []string{e.tenantA, e.tenantB} {

@@ -26,12 +26,15 @@ func TestPlatformIdentityHTTPSession(t *testing.T) {
 	raw, _ := db.DB()
 	defer raw.Close()
 	raw.SetMaxOpenConns(1)
-	if err := db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, name TEXT, tenant_id TEXT, authority TEXT, status TEXT)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, name TEXT, tenant_id TEXT, authority TEXT, status TEXT, auth_version INTEGER DEFAULT 0)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO users VALUES ('u1','admin@example.com','Admin','t1','SYS_ADMIN','N')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO users VALUES ('u1','admin@example.com','Admin','t1','SYS_ADMIN','N',0)`).Error; err != nil {
 		t.Fatal(err)
 	}
+	oldDB := global.DB
+	global.DB = db
+	t.Cleanup(func() { global.DB = oldDB })
 	oldUser, oldRedis := query.User, global.REDIS
 	oldKey, oldTimeout := viper.Get("jwt.key"), viper.Get("session.timeout")
 	q := query.Use(db)
@@ -49,14 +52,14 @@ func TestPlatformIdentityHTTPSession(t *testing.T) {
 	const key = "sso-contract-test-A9s7d6F5g4H3j2K1l0ZxCvBnMqWe"
 	viper.Set("jwt.key", key)
 	viper.Set("session.timeout", 30)
-	token, err := utils.NewJWT([]byte(key)).GenerateToken(utils.UserClaims{ID: "u1", TenantID: "t1", Authority: "SYS_ADMIN"})
+	token, err := nativeTestToken(key, utils.UserClaims{ID: "u1", TenantID: "t1", Authority: "SYS_ADMIN"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Set(context.Background(), token, "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
 	}
-	router := endpoint.NewCatalog()
+	router := endpoint.NewScope()
 	router.GET("/api/v1/auth/sso/identity", middleware.JWTAuth(), PlatformSSOIdentity)
 	call := func(token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/api/v1/auth/sso/identity", nil)
@@ -65,7 +68,7 @@ func TestPlatformIdentityHTTPSession(t *testing.T) {
 		}
 		req.Header.Set("X-User-Id", "victim")
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		router.HTTPHandler().ServeHTTP(w, req)
 		return w
 	}
 	if w := call(""); w.Code != 401 {

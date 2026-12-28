@@ -43,12 +43,3 @@ func TestIngressV1RejectsUnsupportedLegacyDownlinksBeforeDatabaseAccess(t *testi
 		})
 	}
 }
-
-func TestLegacyDownlinkCapabilityRemainsAvailable(t *testing.T) {
-	previousProfile := viper.GetString("mqtt.input_profile")
-	viper.Set("mqtt.input_profile", "legacy")
-	t.Cleanup(func() { viper.Set("mqtt.input_profile", previousProfile) })
-	if err := requireLegacyDownlink("test control"); err != nil {
-		t.Fatalf("legacy profile unexpectedly rejected: %v", err)
-	}
-}

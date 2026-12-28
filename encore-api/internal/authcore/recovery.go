@@ -72,7 +72,7 @@ func (s *Service) Recovery(w http.ResponseWriter, r *http.Request) {
 	}
 	key := "auth:reset:" + Digest(u.ID+":"+u.Email+":"+fmt.Sprint(u.Version))
 	if register {
-		key = in.Email + "_code"
+		key = "auth:signup:" + Digest(in.Email)
 	}
 	const consume = `if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end;redis.call('DEL',KEYS[1]);return 1`
 	if r.Method == "GET" {

@@ -89,7 +89,7 @@ func run(ctx context.Context, path string) error {
 	if err := validate(viper.GetViper()); err != nil {
 		return err
 	}
-	if err := automationbridge.Initialize(); err != nil || !automationbridge.NativeEnabled() {
+	if err := automationbridge.Initialize(); err != nil {
 		return errors.New("worker requires native automation configuration")
 	}
 	dsn := os.Getenv("TP_MQTT_WORKER_DATABASE_URL")

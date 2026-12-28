@@ -2,16 +2,12 @@ package middleware
 
 import (
 	"context"
+	"github.com/spf13/viper"
 	"net/http"
-	"os"
-	"time"
-
 	"project/internal/dal"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	utils "project/pkg/utils"
-
-	"github.com/spf13/viper"
-	"project/pkg/endpoint"
 )
 
 // 错误码常量
@@ -60,7 +56,7 @@ func isValidJWT(c *endpoint.Call, token string) bool {
 	requestID := c.GetString("X-Request-ID")
 
 	// 验证 Redis 中的 token
-	if global.REDIS.Get(context.Background(), token).Val() != "1" {
+	if global.REDIS.Get(c.Request.Context(), token).Val() != "1" {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{
 			Code:      ErrCodeTokenExpired,
 			Message:   "token has expired",
@@ -84,37 +80,13 @@ func isValidJWT(c *endpoint.Call, token string) bool {
 		return false
 	}
 
-	if !NativeAccountCurrent(c.Request.Context(), claims) {
+	if !dal.NativeAccountCurrent(c.Request.Context(), claims) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeInvalidToken, Message: "session unavailable"})
-		return false
-	}
-	if os.Getenv("TP_AUTH_OWNER") == "encore" {
-		c.Set("claims", claims)
-		return true
-	}
-	refreshed, refreshErr := refreshJWTSession(c.Request.Context(), token, claims.ExpiresAt)
-	if refreshErr != nil || !refreshed {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeTokenExpired, Message: "session unavailable"})
 		return false
 	}
 	// 设置 claims 到上下文
 	c.Set("claims", claims)
 	return true
-}
-
-func refreshJWTSession(ctx context.Context, token string, expiresAt int64) (bool, error) {
-	ttl := time.Duration(viper.GetInt("session.timeout")) * time.Minute
-	remaining := time.Until(time.Unix(expiresAt, 0))
-	if remaining <= 0 {
-		return false, nil
-	}
-	if ttl <= 0 || ttl > remaining {
-		ttl = remaining
-	}
-	// Refresh only an existing session to preserve a concurrent logout.
-	refreshed, err := global.REDIS.Eval(ctx, `if redis.call('GET',KEYS[1]) ~= '1' then return 0 end
- redis.call('PEXPIRE',KEYS[1],ARGV[1]); redis.call('PEXPIRE',KEYS[2],ARGV[1]); return 1`, []string{token, dal.AppPushSessionKey(token)}, ttl.Milliseconds()).Int()
-	return refreshed == 1, err
 }
 
 // OpenAPIKeyAuth APIKey 验证

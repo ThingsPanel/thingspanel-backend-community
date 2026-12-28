@@ -19,7 +19,6 @@ type CreateRuleRequest struct {
 	Name       string            `json:"name"`
 	Definition domain.Definition `json:"definition"`
 	Enabled    bool              `json:"enabled"`
-	LegacyID   string            `json:"legacy_id,omitempty"`
 	// RequestID makes a retried create safe. It travels in the body rather than
 	// in a header because a typed Encore handler cannot see headers.
 	RequestID string `json:"request_id,omitempty"`
@@ -60,7 +59,6 @@ type RuleResponse struct {
 	Revision       int               `json:"revision"`
 	Version        int               `json:"version"`
 	DefinitionHash string            `json:"definition_hash"`
-	LegacyID       string            `json:"legacy_id,omitempty"`
 	Definition     domain.Definition `json:"definition"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
@@ -97,23 +95,6 @@ type RunRuleRequest struct {
 type ListRulesResponse struct {
 	Rules []RuleResponse `json:"rules"`
 	Total int            `json:"total"`
-}
-
-// LegacyRefResponse resolves an id from the old console to the rule that now
-// owns it (A30).
-//
-// The compat adapter needs this because the App and the old panel still send
-// `scene.id` / `scene_automations.id`. Two things matter more than the id
-// itself: Ambiguous says the mapping is not one-to-one (so the adapter can
-// refuse instead of guessing), and Candidates shows what the choices were.
-type LegacyRefResponse struct {
-	LegacyID   string   `json:"legacy_id"`
-	RuleID     string   `json:"rule_id"`
-	Kind       string   `json:"kind"`
-	Name       string   `json:"name"`
-	Enabled    bool     `json:"enabled"`
-	Ambiguous  bool     `json:"ambiguous"`
-	Candidates []string `json:"candidates"`
 }
 
 // ValidateRuleRequest validates a definition without storing it.
@@ -382,19 +363,6 @@ type AlarmEventResponse struct {
 	Replayed     bool   `json:"replayed,omitempty"`
 }
 
-// AlarmReconcileResponse is the reconciliation contract with the legacy alarm
-// tables. The legacy side compares these counters with its own alarm_info and
-// alarm_history rows; this service cannot read that database, so the comparison
-// is an explicit hand-off rather than a silent assumption.
-type AlarmReconcileResponse struct {
-	ActiveEpisodes int64            `json:"active_episodes"`
-	TotalEpisodes  int64            `json:"total_episodes"`
-	Transitions    int64            `json:"transitions"`
-	ByPolicy       map[string]int64 `json:"by_policy"`
-	ByState        map[string]int64 `json:"by_state"`
-	ByLevel        map[string]int64 `json:"by_level"`
-}
-
 // ListAlarmsResponse is a page of episodes.
 type ListAlarmsResponse struct {
 	Alarms []AlarmResponse `json:"alarms"`
@@ -592,8 +560,8 @@ func toRuleResponse(r *store.Rule) RuleResponse {
 	return RuleResponse{
 		ID: r.ID, TenantID: r.TenantID, Name: r.Name, Kind: string(r.Kind),
 		Enabled: r.Enabled, Revision: r.Revision, Version: r.Version,
-		DefinitionHash: r.DefinitionHash, LegacyID: r.LegacyID,
-		Definition: r.Definition, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		DefinitionHash: r.DefinitionHash,
+		Definition:     r.Definition, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
 
@@ -650,76 +618,6 @@ type EvidenceResponse struct {
 	StateObserved bool   `json:"state_observed"`
 	Complete      bool   `json:"complete"`
 	Note          string `json:"note"`
-}
-
-// ---------------------------------------------------------------------------
-// A13 legacy scene migration
-// ---------------------------------------------------------------------------
-
-// LegacyActionInput is one scene_action_info row as the migration tool read it.
-type LegacyActionInput struct {
-	ID        string `json:"id"`
-	Target    string `json:"target"`
-	Type      string `json:"type"`
-	ParamType string `json:"param_type,omitempty"`
-	Param     string `json:"param,omitempty"`
-	Value     string `json:"value,omitempty"`
-	// ContinueOnFailure is the legacy "keep going after an error" switch.
-	ContinueOnFailure bool `json:"continue_on_failure,omitempty"`
-}
-
-// LegacySceneInput is one legacy scene with its ordered actions.
-type LegacySceneInput struct {
-	ID      string              `json:"id"`
-	Name    string              `json:"name,omitempty"`
-	Actions []LegacyActionInput `json:"actions"`
-}
-
-// LegacyScenePlanRequest is a dry run of the migration for one scene.
-//
-// The graph and the known device ids are supplied by the caller because the
-// legacy rows live in another database: this service cannot read them, and
-// pretending otherwise would turn "not found" into "assume it exists".
-type LegacyScenePlanRequest struct {
-	Scene         LegacySceneInput   `json:"scene"`
-	Graph         []LegacySceneInput `json:"graph,omitempty"`
-	Devices       []string           `json:"devices,omitempty"`
-	DeviceConfigs []string           `json:"device_configs,omitempty"`
-}
-
-// LegacyStepMappingResponse is what one legacy action became.
-type LegacyStepMappingResponse struct {
-	Index             int    `json:"index"`
-	LegacyActionID    string `json:"legacy_action_id"`
-	LegacyType        string `json:"legacy_type"`
-	StepKind          string `json:"step_kind"`
-	Target            string `json:"target"`
-	ContinueOnFailure bool   `json:"continue_on_failure"`
-	Note              string `json:"note,omitempty"`
-}
-
-// LegacyIssueResponse is one reason a scene cannot be migrated as it stands.
-type LegacyIssueResponse struct {
-	Code    string `json:"code"`
-	Field   string `json:"field"`
-	Message string `json:"message"`
-}
-
-// LegacyScenePlanResponse is the plan plus the report that explains it.
-type LegacyScenePlanResponse struct {
-	SceneID    string `json:"scene_id"`
-	Name       string `json:"name,omitempty"`
-	Shape      string `json:"shape"`
-	Migratable bool   `json:"migratable"`
-	// Definition is the rule body the migration would publish.
-	Definition domain.Definition `json:"definition"`
-	// Mapping preserves the original action order so before and after can be
-	// compared one row at a time.
-	Mapping        []LegacyStepMappingResponse `json:"mapping"`
-	ContinuedSteps []string                    `json:"continued_steps,omitempty"`
-	Issues         []LegacyIssueResponse       `json:"issues,omitempty"`
-	// CyclePath is set when the activation graph loops.
-	CyclePath []string `json:"cycle_path,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -836,222 +734,4 @@ type UpgradeBlueprintResponse struct {
 	Issues  []blueprint.Issue        `json:"issues,omitempty"`
 	Rule    *RuleResponse            `json:"rule,omitempty"`
 	Origin  *BlueprintOriginResponse `json:"origin,omitempty"`
-}
-
-// ---------------------------------------------------------------------------
-// A31: resumable migration
-// ---------------------------------------------------------------------------
-
-// MigrationCreateRequest opens a migration run from a snapshot of the old rows.
-//
-// The snapshot is supplied by the caller because the legacy tables live in
-// another database. Devices and device configs are passed as id lists rather
-// than looked up: the migration must be able to say "this action points at a
-// device that does not exist" instead of assuming it does.
-//
-// Every old object type the customer actually uses has to appear here, even the
-// ones this release cannot convert. An object that is simply absent from the
-// snapshot becomes an object nobody notices is missing, which is the failure
-// mode A31 exists to prevent.
-type MigrationCreateRequest struct {
-	Name string `json:"name"`
-	// Scenes come from scene_info + scene_action_info. They are buttons: the old
-	// table has no enabled column, so a migrated scene is always available.
-	Scenes []LegacySceneInput `json:"scenes,omitempty"`
-	// Automations come from scene_automations + device_trigger_condition +
-	// action_info. They are converted by legacy.BuildAutomation; the rows that
-	// still cannot be converted carry the structural reason in the item.
-	Automations []LegacyAutomationInput `json:"automations,omitempty"`
-	// AlarmConfigs come from alarm_config. They become event-only alarm policies
-	// and must be planned before Alarms, because an adopted alarm needs a policy
-	// to attach its identity to.
-	AlarmConfigs []LegacyAlarmConfigInput `json:"alarm_configs,omitempty"`
-	// Alarms are the still-active rows of alarm_info. They are adopted, not
-	// re-raised: adopting writes the episode and its history row and sends
-	// nothing, because the customer has already been told about that alarm.
-	Alarms        []LegacyAlarmInput `json:"alarms,omitempty"`
-	Devices       []string           `json:"devices,omitempty"`
-	DeviceConfigs []string           `json:"device_configs,omitempty"`
-	// Apply runs the first batch immediately. Dry run is the default: a plan
-	// nobody read is not an approval.
-	Apply bool `json:"apply,omitempty"`
-}
-
-// LegacyTriggerConditionInput is one device_trigger_condition row.
-//
-// It is carried in full rather than as a count so the disposition can name what
-// is actually in the row. "1 条联动未迁移" is not actionable; "触发器用了运算符
-// between，但取值不是 2-6 的形状" is.
-type LegacyTriggerConditionInput struct {
-	ID string `json:"id,omitempty"`
-	// Type is the old trigger_condition_type: 10 single device, 11 device
-	// config, 22 time range. The generated column comment says "2" for the time
-	// range, but the constant the old engine compares against is "22".
-	Type      string `json:"type"`
-	GroupID   string `json:"group_id,omitempty"`
-	Source    string `json:"source,omitempty"`
-	ParamType string `json:"param_type,omitempty"`
-	Param     string `json:"param,omitempty"`
-	// Operator is one of "=", "!=", ">", "<", ">=", "<=", "between", "in" —
-	// stored as a string and consumed as a string by the old evaluator.
-	Operator string `json:"operator,omitempty"`
-	Value    string `json:"value,omitempty"`
-}
-
-// LegacyAutomationInput is one scene_automations row with its triggers and
-// actions.
-//
-// A31 first shipped this as inventory only, on the stated grounds that the old
-// trigger_operator was a number with no consumer in the community repository.
-// Both halves of that were wrong: the operator is stored as the string "=",
-// "!=", ">", "<", ">=", "<=", "between", "in" (device_trigger_condition.http.go),
-// and broker_automation.go really does pass it to the evaluator. So the mapping
-// is a translation of code that exists, and it lives in legacy.BuildAutomation.
-//
-// What still cannot be converted is structural, not clerical, and each row that
-// hits one says which:
-//
-//   - a time-range trigger (type 22) is when the rule may run, which the new
-//     model puts in a schedule (A07), not in a trigger group;
-//   - a device-config trigger (type 11) selects a target set, so it cannot be
-//     mixed with explicit-device triggers or with actions on another config;
-//   - a service action (type 40) called a webhook, and this release has no owner
-//     for it.
-type LegacyAutomationInput struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
-	// Enabled is scene_automations.enabled decoded from "Y"/"N". A pointer so
-	// that "absent" and "explicitly off" stay distinguishable: absent means the
-	// caller did not know, and defaulting that to "off" would quietly disable
-	// every rule a hand-written snapshot mentions.
-	Enabled    *bool                         `json:"enabled,omitempty"`
-	Conditions []LegacyTriggerConditionInput `json:"conditions,omitempty"`
-	Actions    []LegacyActionInput           `json:"actions,omitempty"`
-}
-
-// LegacyAlarmConfigInput is one alarm_config row.
-//
-// It has no condition column: the community schema is name, description, level,
-// notification group and enabled. The old alarms were raised by a 联动/场景
-// "触发告警" action or by an outside caller, so the faithful new object is an
-// event-only alarm policy — not a detector policy with an invented threshold.
-type LegacyAlarmConfigInput struct {
-	ID string `json:"id"`
-	// Name is the policy name shown in the new console.
-	Name string `json:"name,omitempty"`
-	// Level is H/M/L. A row with no level is refused rather than defaulted:
-	// picking one would change how the alarm is filtered and displayed.
-	Level string `json:"level,omitempty"`
-	// NotifyGroupID is the old notification_groups id. It is carried so the
-	// report can say the group needs re-selecting; it is not written into
-	// AlarmSpec.NotifyPolicyID, because the notification owner has its own ids
-	// and a foreign id there would look wired up while sending nothing.
-	NotifyGroupID string `json:"notify_group_id,omitempty"`
-	// Callers lists the identities allowed to raise this alarm, as read from the
-	// old rows that point at it ("scene:<id>", "automation:<id>").
-	//
-	// It is supplied rather than derived because the policies have to be migrated
-	// in their own pass: a scene whose action raises this alarm cannot be planned
-	// until the policy exists, so the scene is not in the same request. Deriving
-	// the list from a request that cannot contain the scene would produce a
-	// policy nobody is allowed to raise.
-	Callers []string `json:"callers,omitempty"`
-	// Enabled is the old Y/N flag, decoded. A pointer for the same reason as in
-	// LegacyAutomationInput: absent is not "off".
-	Enabled *bool `json:"enabled,omitempty"`
-}
-
-// LegacyAlarmInput is one still-active alarm_info row.
-//
-// Status is the old alarm_status column: L/M/H mean active, N means recovered.
-// It is a level, not a boolean — reading it as Y/N is the A30 defect that made
-// every alarm render in a neutral colour, and the same mistake here would import
-// recovered alarms as live ones.
-type LegacyAlarmInput struct {
-	ID string `json:"id"`
-	// PolicyLegacyID is the alarm_config id the old alarm belonged to. The policy
-	// has to be migrated before its alarms can be, because the active-alarm
-	// identity is (policy key, subject, dimension) and inventing a key would open
-	// a second alarm for a problem the customer already has.
-	PolicyLegacyID string `json:"policy_legacy_id"`
-	Subject        string `json:"subject"`
-	Dimension      string `json:"dimension,omitempty"`
-	Level          string `json:"level,omitempty"`
-	Status         string `json:"status"`
-	OpenedAt       string `json:"opened_at,omitempty"`
-}
-
-// MigrationItemResponse is one legacy object inside a run.
-type MigrationItemResponse struct {
-	LegacyID string `json:"legacy_id"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name,omitempty"`
-	Status   string `json:"status"`
-	RuleID   string `json:"rule_id,omitempty"`
-	// EpisodeID is set for an adopted alarm. It is reported so the operator can
-	// open the alarm and check it is the same one the old console showed.
-	EpisodeID  string `json:"episode_id,omitempty"`
-	ReasonCode string `json:"reason_code,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-}
-
-// MigrationResponse is the run and everything that needs a human.
-type MigrationResponse struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Status       string `json:"status"`
-	SnapshotHash string `json:"snapshot_hash"`
-	Total        int    `json:"total"`
-	Applied      int    `json:"applied"`
-	Skipped      int    `json:"skipped"`
-	Failed       int    `json:"failed"`
-	// Unresolved is unsupported + ambiguous. It is reported separately from
-	// Failed because retrying it changes nothing and because a report where
-	// applied+failed == total hides exactly the objects a customer will miss.
-	Unresolved int                     `json:"unresolved"`
-	Items      []MigrationItemResponse `json:"items"`
-	// Notes are computed on read, not stored: they say the things a count cannot
-	// say ("12 条联动本次不转换", "还有 250 条待应用"). Storing them would let a
-	// note go stale while the counts moved on.
-	Notes     []string `json:"notes,omitempty"`
-	CreatedAt string   `json:"created_at"`
-	UpdatedAt string   `json:"updated_at"`
-}
-
-// MigrationApplyRequest runs the next batch.
-type MigrationApplyRequest struct {
-	Limit int `json:"limit,omitempty"`
-}
-
-// MigrationVerifyResponse is the reconciliation with the snapshot.
-type MigrationVerifyResponse struct {
-	// Complete is true only when nothing is missing, mismatched or duplicated.
-	Complete bool `json:"complete"`
-	// Missing lists legacy ids whose rule no longer exists.
-	Missing []string `json:"missing"`
-	// DisabledMismatch lists rules whose switch no longer matches the snapshot.
-	DisabledMismatch []string `json:"disabled_mismatch"`
-	// Changed lists rules whose definition was edited after the migration. That
-	// is allowed — a customer may edit a migrated scene — so it is reported, not
-	// treated as an error.
-	Changed []string `json:"changed"`
-	// Orphans lists rules that carry a legacy id from this run but have no item,
-	// which would mean the mapping was written twice.
-	Orphans []string `json:"orphans"`
-	// DuplicateActiveAlarms counts (policy, subject, dimension) with more than one
-	// active episode. It must be zero; the partial unique index is what keeps it
-	// there, and this counter is how the operator checks the index is still doing
-	// its job after the import.
-	DuplicateActiveAlarms int      `json:"duplicate_active_alarms"`
-	Unresolved            []string `json:"unresolved"`
-	Notes                 []string `json:"notes,omitempty"`
-}
-
-// MigrationRollbackRequest undoes a run.
-type MigrationRollbackRequest struct {
-	Limit int `json:"limit,omitempty"`
-	// Force also removes rules that already ran. It is refused by default: a
-	// rollback deletes the rule, it cannot un-send a command, so removing the
-	// only record of an accepted command would be worse than keeping the rule.
-	Force bool `json:"force,omitempty"`
 }

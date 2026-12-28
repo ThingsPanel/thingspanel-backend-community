@@ -3,7 +3,6 @@ package brokerledger
 import "testing"
 
 func TestFanoutDefaults(t *testing.T) {
-	t.Setenv("GOTP_AUTOMATION_MODE", "native")
 	t.Setenv("TP_TELEMETRY_PIPELINE", "")
 	t.Setenv("TP_TELEMETRY_FANOUT", "")
 	if !FanoutEnabled() {
@@ -17,10 +16,5 @@ func TestFanoutDefaults(t *testing.T) {
 	t.Setenv("TP_TELEMETRY_FANOUT", "false")
 	if FanoutEnabled() {
 		t.Fatal("ignored opt-out")
-	}
-	t.Setenv("TP_TELEMETRY_FANOUT", "1")
-	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
-	if FanoutEnabled() {
-		t.Fatal("legacy mode allowed fanout")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gorm.io/gorm"
 	"os"
 	"os/exec"
 	"project/internal/brokercommands"
@@ -67,6 +68,13 @@ func TestPostgresNativeCommandRejectsSupersededAndForgedIdentity(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
 	if err := ValidateNativeAutomationCommand(context.Background(), db, makeRow(2)); err != nil {
 		t.Fatalf("frozen native mode changed after environment mutation: %v", err)
+	}
+}
+
+func TestRetiredAutomationIntentCannotDispatch(t *testing.T) {
+	row := brokercommands.Row{TenantID: "tenant", CallerID: "automation:scene", Intent: "automation.command"}
+	if err := ValidateDurableCommandCaller(context.Background(), &gorm.DB{}, row); !errors.Is(err, brokercommands.ErrRejected) {
+		t.Fatalf("retired command: %v", err)
 	}
 }
 

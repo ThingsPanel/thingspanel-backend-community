@@ -53,7 +53,7 @@ func TestLegacyDirectoryPinsReadIdentityAndTenant(t *testing.T) {
 		fmt.Fprintf(w, `{"userId":"user-test","tenantId":%q,"contactField":"email","address":"fixture@example.test"}`, tenant)
 	}))
 	defer server.Close()
-	options := LegacySessionOptions{TestMode: true, AllowHTTPTestEndpoint: true}
+	options := DirectoryOptions{TestMode: true, AllowHTTPTestEndpoint: true}
 	reader, err := NewLegacyDirectoryReader(server.URL, "fixture-directory-token-at-least-32", "deployment-test", options)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestLegacyDirectoryPinsReadIdentityAndTenant(t *testing.T) {
 			t.Fatalf("directory %s must fail closed: found=%t err=%v", value, found, err)
 		}
 	}
-	if _, err := NewLegacyDirectoryReader(server.URL, "fixture-directory-token-at-least-32", "deployment-test", LegacySessionOptions{}); err == nil {
+	if _, err := NewLegacyDirectoryReader(server.URL, "fixture-directory-token-at-least-32", "deployment-test", DirectoryOptions{}); err == nil {
 		t.Fatal("production allowed HTTP")
 	}
 }

@@ -4,18 +4,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strconv"
-	"strings"
-
 	"gorm.io/gorm"
-
 	"project/internal/brokercommands"
 	bc "project/internal/brokercontract"
 	"project/internal/brokercontrol"
 	"project/internal/brokerstate"
-	"project/internal/dal"
 	"project/internal/uplink"
 	"project/pkg/global"
+	"strconv"
+	"strings"
 )
 
 var (
@@ -293,18 +290,7 @@ func (a *Adapter) selectPluginCommandTarget(candidates []pluginTopicCandidate, m
 		if !errors.Is(err, brokercommands.ErrNotFound) {
 			return bc.PluginTarget{}, "", errPluginIngressUnavailable
 		}
-		// Pre-durable in-flight commands have no route epoch. Preserve only the
-		// existing scoped legacy path: the row must match this target device and
-		// tenant; message_id alone never selects a target. HandleIngress then
-		// routes it through its legacy command-log completion path.
-		legacy, legacyErr := dal.GetCommandSetLogByMessageIDAndTenant(a.adapterContext(), messageID, candidate.target.TenantID)
-		if legacyErr == nil && legacy != nil && legacy.DeviceID == candidate.target.DeviceID {
-			matches = append(matches, candidate)
-			continue
-		}
-		if legacyErr != nil && !errors.Is(legacyErr, gorm.ErrRecordNotFound) {
-			return bc.PluginTarget{}, "", errPluginIngressUnavailable
-		}
+
 	}
 	if len(matches) != 1 {
 		return bc.PluginTarget{}, "", errPluginIngressDenied

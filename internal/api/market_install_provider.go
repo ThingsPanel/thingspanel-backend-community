@@ -17,7 +17,7 @@ import (
 // credential. Plan/execution routes also require a currently valid immutable
 // installation grant. read-authorize instead checks the current read permission
 // of a native-authenticated principal; it neither renews nor issues that grant.
-func RegisterMarketInstallProviderRoutes(router *endpoint.Catalog) {
+func RegisterMarketInstallProviderRoutes(router *endpoint.Scope) {
 	authenticated := func(c *endpoint.Call) bool {
 		configured := os.Getenv("TP_MARKETINSTALL_PROVIDER_TOKEN")
 		presented := c.GetHeader("X-TP-Service-Token")

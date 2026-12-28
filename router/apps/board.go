@@ -64,8 +64,5 @@ func user(Router *endpoint.Scope) {
 	url := Router.Group("user")
 	// 个人信息
 	url.GET("info", api.Controllers.BoardApi.HandleUserInfo)
-	// 个人信息修改
-	url.POST("update", api.Controllers.BoardApi.UpdateUserInfo)
-	// 个人密码修改
-	url.POST("update/password", api.Controllers.BoardApi.UpdateUserInfoPassword)
+
 }

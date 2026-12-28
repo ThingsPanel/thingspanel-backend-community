@@ -62,11 +62,20 @@ func CreateUserWithAddress(user *model.User, addressReq *model.CreateUserAddress
 	})
 }
 
-func UpdateUserWithAddress(user *model.User, addressReq *model.UpdateUserAddressReq) error {
+func UpdateUserWithAddress(user *model.User, addressReq *model.UpdateUserAddressReq, passwordChanged, revokeSessions bool) error {
 	return query.Q.Transaction(func(tx *query.Query) error {
 		// 更新用户信息
-		if _, err := tx.User.Where(tx.User.ID.Eq(user.ID)).Updates(user); err != nil {
+		updates := tx.User.Where(tx.User.ID.Eq(user.ID))
+		if !passwordChanged {
+			updates = updates.Omit(tx.User.Password, tx.User.PasswordLastUpdated)
+		}
+		if _, err := updates.Updates(user); err != nil {
 			return err
+		}
+		if revokeSessions {
+			if err := tx.User.UnderlyingDB().Exec("UPDATE users SET auth_version=auth_version+1 WHERE id=?", user.ID).Error; err != nil {
+				return err
+			}
 		}
 
 		// 处理地址信息
@@ -579,21 +588,6 @@ func UpdateUserAddressOnly(userID string, addressReq *model.UpdateUserAddressReq
 
 		return nil
 	})
-}
-
-// 多余
-func UpdateUserInfoByIdPersonal(uid string, data *model.UpdateUserInfoReq) (int64, error) {
-	q := query.User
-	t := time.Now()
-	data.UpdatedAt = &t
-	r, err := query.User.Where(q.ID.Eq(uid)).Updates(data)
-	return r.RowsAffected, err
-}
-
-func UpdateUserInfoById(_ string, data *model.User) (int64, error) {
-	q := query.User
-	r, err := query.User.Where(q.ID.Eq(data.ID)).Updates(data)
-	return r.RowsAffected, err
 }
 
 func DeleteUsersById(uid string) error {

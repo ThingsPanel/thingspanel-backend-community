@@ -18,14 +18,11 @@ import (
 // request bodies nor upstream responses may be recorded by ingress/Encore trace.
 type HTTP struct{ Runtime *Runtime }
 type input struct {
-	BecomeUserID     string `json:"become_user_id"`
-	PhoneNumber      string `json:"phone_number"`
-	PhonePrefix      string `json:"phone_prefix"`
-	VerifyCode       string `json:"verify_code"`
-	ConfirmPassword  string `json:"confirm_password"`
-	MarketRegistered bool   `json:"market_registered"`
-	MarketEmail      string `json:"market_email"`
-	MarketSource     string `json:"market_source"`
+	BecomeUserID    string `json:"become_user_id"`
+	PhoneNumber     string `json:"phone_number"`
+	PhonePrefix     string `json:"phone_prefix"`
+	VerifyCode      string `json:"verify_code"`
+	ConfirmPassword string `json:"confirm_password"`
 
 	Email     string `json:"email"`
 	Password  string `json:"password"`
@@ -148,11 +145,15 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := h.Runtime.Core
-	if origin := r.Header.Get("Origin"); origin != "" && origin != h.Runtime.Origin {
+	if !h.Runtime.AllowsOrigin(r) {
 		reply(w, nil, ErrForbidden)
 		return
 	}
 	path := r.URL.Path
+	if (path == "/api/v1/verification/code" && r.Method == "GET") || (path == "/api/v1/reset/password" && r.Method == "POST") {
+		s.Recovery(w, r)
+		return
+	}
 	if path == "/api/v1/auth/admin/providers" {
 		h.providerAdmin(w, r)
 		return
@@ -228,7 +229,7 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(w, nil, e)
 			return
 		}
-		accounts, ok := s.Accounts.(CompatibilityAccounts)
+		accounts, ok := s.Accounts.(AccountDirectory)
 		if !ok {
 			reply(w, nil, ErrUnavailable)
 			return
@@ -273,7 +274,7 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (path == "/api/v1/tenant/setup-state" || path == "/api/v1/tenant/has-admin") && r.Method == "GET" {
-		a, ok := s.Accounts.(CompatibilityAccounts)
+		a, ok := s.Accounts.(AccountDirectory)
 		if !ok {
 			reply(w, nil, ErrUnavailable)
 			return
@@ -301,8 +302,8 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
-	case "/api/v1/tenant/super-admin/init", "/api/v1/tenant/market-register":
-		a, ok := s.Accounts.(CompatibilityAccounts)
+	case "/api/v1/tenant/super-admin/init":
+		a, ok := s.Accounts.(AccountDirectory)
 		if !ok {
 			reply(w, nil, ErrUnavailable)
 			return
@@ -652,4 +653,25 @@ func (h *HTTP) publicProviders(channel string) []map[string]string {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i]["id"] < out[j]["id"] })
 	return out
+}
+
+func (rt *Runtime) AllowsOrigin(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	if len(origins) != 1 || origins[0] == "" {
+		return false
+	}
+	if rt.Origin != "" {
+		return origins[0] == rt.Origin
+	}
+	scheme := r.Header.Get("X-Forwarded-Proto")
+	if scheme == "" {
+		scheme = "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+	}
+	return (scheme == "http" || scheme == "https") && r.Host != "" && origins[0] == scheme+"://"+r.Host
 }

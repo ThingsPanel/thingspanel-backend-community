@@ -5,27 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"github.com/gorilla/websocket"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/viper"
 	"project/internal/dal"
+	"project/internal/middleware"
+	model "project/internal/model"
+	service "project/internal/service"
+	"project/pkg/constant"
+	"project/pkg/endpoint"
+	"project/pkg/errcode"
+	"project/pkg/global"
+	"project/pkg/utils"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"project/pkg/constant"
-	"project/pkg/errcode"
-	"project/pkg/global"
-	"project/pkg/utils"
-
-	model "project/internal/model"
-	service "project/internal/service"
-
-	"github.com/gorilla/websocket"
-	"github.com/sirupsen/logrus"
-	"github.com/spf13/viper"
-	"project/pkg/endpoint"
-
-	"project/internal/middleware"
 )
 
 type TelemetryDataApi struct{}
@@ -54,47 +49,6 @@ func authorizeWSDeviceIDs(claims *utils.UserClaims, ids []string) ([]string, err
 		return nil, errors.New("device access denied")
 	}
 	return unique, nil
-}
-
-func parseWSDeviceIDs(initMap map[string]interface{}) ([]string, error) {
-	if value, present := initMap["device_ids"]; present {
-		ids := make([]string, 0)
-		switch v := value.(type) {
-		case []interface{}:
-			for _, item := range v {
-				id, ok := item.(string)
-				if !ok || strings.TrimSpace(id) == "" {
-					return nil, errors.New("device_ids must contain non-empty strings")
-				}
-				ids = append(ids, strings.TrimSpace(id))
-			}
-		case string:
-			parts := []string{v}
-			if strings.Contains(v, ",") {
-				parts = strings.Split(v, ",")
-			}
-			for _, part := range parts {
-				if strings.TrimSpace(part) == "" {
-					return nil, errors.New("device_ids must contain non-empty strings")
-				}
-				ids = append(ids, strings.TrimSpace(part))
-			}
-		default:
-			return nil, errors.New("device_ids must be an array or string")
-		}
-		if len(ids) == 0 {
-			return nil, errors.New("device_ids is required")
-		}
-		return ids, nil
-	}
-	if value, present := initMap["device_id"]; present {
-		id, ok := value.(string)
-		if !ok || strings.TrimSpace(id) == "" {
-			return nil, errors.New("device_id must be a non-empty string")
-		}
-		return []string{strings.TrimSpace(id)}, nil
-	}
-	return nil, errors.New("device_ids is required")
 }
 
 // authorizeHTTPDeviceReads completes ownership checks before data access.
@@ -282,22 +236,8 @@ func validateToken(token string) (*utils.UserClaims, error) {
 		return nil, errors.New("invalid token")
 	}
 
-	if !middleware.NativeAccountCurrent(context.Background(), claims) {
+	if !dal.NativeAccountCurrent(context.Background(), claims) {
 		return nil, errors.New("session unavailable")
-	}
-	if os.Getenv("TP_AUTH_OWNER") != "encore" {
-		ttl := time.Duration(viper.GetInt("session.timeout")) * time.Minute
-		cap := time.Until(time.Unix(claims.ExpiresAt, 0))
-		if ttl <= 0 || ttl > cap {
-			ttl = cap
-		}
-		if ttl <= 0 {
-			return nil, errors.New("token expired")
-		}
-		n, e := global.REDIS.Eval(context.Background(), `if redis.call('GET',KEYS[1])~='1' then return 0 end;redis.call('PEXPIRE',KEYS[1],ARGV[1]);redis.call('PEXPIRE',KEYS[2],ARGV[1]);return 1`, []string{token, dal.AppPushSessionKey(token)}, ttl.Milliseconds()).Int()
-		if e != nil || n != 1 {
-			return nil, errors.New("session unavailable")
-		}
 	}
 	return claims, nil
 }
@@ -325,82 +265,18 @@ func validateAPIKey(apiKey string) (*utils.UserClaims, error) {
 
 // validateAuth 验证WebSocket中的认证信息（支持token和API Key双重认证）
 func validateAuth(msgMap map[string]interface{}) (*utils.UserClaims, error) {
-	// 规范化 key 为小写便于兼容不同客户端字段命名
-	norm := make(map[string]interface{}, len(msgMap))
-	for k, v := range msgMap {
-		norm[strings.ToLower(k)] = v
-	}
-
-	// helpers
-	getStr := func(keys ...string) string {
-		for _, k := range keys {
-			if v, ok := norm[k]; ok {
-				if s, isStr := v.(string); isStr && s != "" {
-					return s
-				}
-				return fmt.Sprintf("%v", v)
-			}
-		}
-		return ""
-	}
-
-	var tokenErr, apiKeyErr error
-	tokenProvided := getStr("token", "authorization") != ""
-	if tokenProvided {
-		token := getStr("token")
-		if token == "" {
-			// try authorization header style
-			token = getStr("authorization")
-			token = strings.TrimPrefix(token, "Bearer ")
-		}
-		if token != "" {
-			if claims, err := validateToken(token); err == nil {
-				return claims, nil
-			} else {
-				tokenErr = err
-				logrus.Warnf("Token validation failed: %v", err)
-			}
-		}
-	}
-
-	// 尝试 API Key（兼容多种命名）
-	apiKeyCandidates := []string{"x-api-key", "x_api_key", "xapikey", "apikey"}
-	apiKeyProvided := false
-	for _, k := range apiKeyCandidates {
-		if v := getStr(k); v != "" {
-			apiKeyProvided = true
-			if claims, err := validateAPIKey(v); err == nil {
-				return claims, nil
-			} else {
-				apiKeyErr = err
-				logrus.Warnf("API Key validation failed for key %s: %v", k, err)
-			}
-		}
-	}
-
-	// 决策：优先返回有意义的错误信息，而不是模糊的“未提供”
-	switch {
-	case tokenErr != nil && !apiKeyProvided:
-		return nil, tokenErr
-	case apiKeyErr != nil && !tokenProvided:
-		return nil, apiKeyErr
-	case tokenErr != nil && apiKeyErr != nil:
-		return nil, fmt.Errorf("token validation failed: %v; api key validation failed: %v", tokenErr, apiKeyErr)
-	case !tokenProvided && !apiKeyProvided:
+	token, _ := msgMap["token"].(string)
+	apiKey, _ := msgMap["x-api-key"].(string)
+	if token == "" && apiKey == "" {
 		return nil, errors.New("authentication failed: token or x-api-key is required")
-	default:
-		// fallback generic
-		return nil, errors.New("authentication failed")
 	}
-}
-
-// keysOfMap returns slice of keys in the map (for debug logging)
-func keysOfMap(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+	if token != "" {
+		claims, err := validateToken(token)
+		if err == nil || apiKey == "" {
+			return claims, err
+		}
 	}
-	return keys
+	return validateAPIKey(apiKey)
 }
 
 // ServeCurrentDataByWS 通过WebSocket处理设备实时遥测数据
@@ -607,221 +483,6 @@ func (*TelemetryDataApi) ServeCurrentDataByWS(c *endpoint.Call) {
 			} else {
 				// 收到非ping消息，记录但不处理（保持向后兼容）
 				logrus.Debugf("收到非ping消息 - 设备ID: %s, 消息: %s", deviceID, string(msg))
-			}
-		}
-	}
-}
-
-// ServeDeviceStatusByWS 通过WebSocket获取设备在线状态
-// @Summary      获取设备在线状态
-// @Description  通过WebSocket连接获取实时设备在线状态
-// @Tags         设备
-// @Accept       json
-// @Produce      json
-// @Router       /api/v1/device/online/status/ws [get]
-func (*TelemetryDataApi) ServeDeviceStatusByWS(c *endpoint.Call) {
-	// 升级WebSocket连接
-	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		c.Error(errcode.WithData(errcode.CodeSystemError, "WebSocket upgrade failed"))
-		return
-	}
-	defer conn.Close()
-	writeInitial := func(kind int, data []byte) error {
-		_ = conn.SetWriteDeadline(time.Now().Add(statusWSWriteTimeout))
-		return conn.WriteMessage(kind, data)
-	}
-
-	clientIP := conn.RemoteAddr().String()
-	logrus.Info("收到新的WebSocket连接:", clientIP)
-
-	// 读取初始消息
-	msgType, msg, err := conn.ReadMessage()
-	if err != nil {
-		logrus.Error("读取初始消息失败:", err)
-		_ = writeInitial(websocket.TextMessage, []byte("Failed to read message"))
-		return
-	}
-
-	// 解析JSON消息
-	var msgMap map[string]interface{}
-	if err := json.Unmarshal(msg, &msgMap); err != nil {
-		logrus.Error("JSON格式无效:", err)
-		_ = writeInitial(msgType, []byte("Invalid message format"))
-		return
-	}
-
-	// 验证必要字段
-	deviceIDInterface, ok := msgMap["device_id"]
-	if !ok {
-		_ = writeInitial(msgType, []byte("device_id is required"))
-		return
-	}
-
-	deviceID, ok := deviceIDInterface.(string)
-	if !ok || deviceID == "" {
-		_ = writeInitial(msgType, []byte("device_id must be a non-empty string"))
-		return
-	}
-
-	// 验证认证信息（token或API Key）
-	claims, err := validateAuth(msgMap)
-	if err != nil {
-		logrus.Error("认证失败:", err)
-		_ = writeInitial(msgType, []byte(err.Error()))
-		return
-	}
-	authorizedIDs, err := authorizeWSDeviceIDs(claims, []string{deviceID})
-	if err != nil {
-		_ = writeInitial(msgType, []byte(err.Error()))
-		return
-	}
-	deviceID = authorizedIDs[0]
-
-	logrus.Infof("WebSocket连接已建立 - 设备ID: %s, 用户ID: %s, 租户ID: %s", deviceID, claims.ID, claims.TenantID)
-
-	// 查询设备当前状态并立即推送 (保持原有格式: is_online 为整数 0/1)
-	currentStatusMap, err := service.GroupApp.Device.GetDeviceOnlineStatus(deviceID)
-	if err != nil {
-		logrus.WithError(err).Error("查询设备当前状态失败")
-		_ = writeInitial(msgType, []byte("Failed to query device status"))
-		return
-	}
-
-	// 提取在线状态 (整数格式)
-	isOnline := 0
-	if status, ok := currentStatusMap["is_online"]; ok {
-		isOnline = status
-	}
-
-	// 发送当前状态 (简化格式,与原有接口保持一致)
-	initialMsg := map[string]interface{}{
-		"is_online": isOnline,
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	var stopOnce sync.Once
-	stop := func() { stopOnce.Do(func() { cancel(); _ = conn.Close() }) }
-	// 创建本地 WSClient 写队列并启动写goroutine，避免直接写 conn 导致阻塞
-	var mu sync.Mutex
-	localClient := &global.WSClient{
-		DeviceID: deviceID,
-		TenantID: claims.TenantID,
-		UserID:   claims.ID,
-		Conn:     conn,
-		ConnID:   fmt.Sprintf("%s-%d", conn.RemoteAddr().String(), time.Now().UnixNano()),
-		MsgType:  msgType,
-		Mu:       &mu,
-		Keys:     nil,
-		Send:     make(chan []byte, 64),
-	}
-	// 启动写入 goroutine
-	writerDone := make(chan struct{})
-	go func(c *global.WSClient) {
-		defer close(writerDone)
-		defer func() {
-			if r := recover(); r != nil {
-				logrus.WithField("conn_id", c.ConnID).Warnf("writer goroutine recovered: %v", r)
-				stop()
-			}
-		}()
-		for {
-			var b []byte
-			select {
-			case <-ctx.Done():
-				return
-			case b = <-c.Send:
-			}
-			c.Mu.Lock()
-			c.Conn.SetWriteDeadline(time.Now().Add(statusWSWriteTimeout))
-			err := c.Conn.WriteMessage(c.MsgType, b)
-			c.Mu.Unlock()
-			if err != nil {
-				logrus.WithError(err).WithField("conn_id", c.ConnID).Error("writer goroutine write failed")
-				stop()
-				return
-			}
-		}
-	}(localClient)
-
-	if data, err := json.Marshal(initialMsg); err == nil {
-		select {
-		case localClient.Send <- data:
-		default:
-			logrus.WithField("conn_id", localClient.ConnID).Warn("status initial send buffer full, dropping initial data")
-		}
-	}
-
-	// 订阅 Redis Pub/Sub 通道
-	channel := fmt.Sprintf("device:%s:status", deviceID)
-	pubsub := global.REDIS.Subscribe(ctx, channel)
-	forwardDone := make(chan struct{})
-	defer func() {
-		stop()
-		closed := make(chan struct{})
-		go func() { _ = pubsub.Close(); close(closed) }()
-		waitStatusWSExit(closed, "status pubsub close")
-		waitStatusWSExit(forwardDone, "status forward")
-		waitStatusWSExit(writerDone, "status writer")
-	}()
-
-	logrus.Infof("WebSocket已订阅Redis通道: %s", channel)
-
-	// 使用 sync.Mutex 保护 WebSocket 写操作（使用 localClient.Mu）
-
-	// Goroutine 1: Redis消息转发到WebSocket
-	go func() {
-		defer close(forwardDone)
-		ch := pubsub.Channel()
-		for {
-			select {
-			case <-ctx.Done():
-				logrus.Debug("Redis订阅上下文取消")
-				return
-			case redisMsg, ok := <-ch:
-				if !ok {
-					logrus.Warn("Redis通道已关闭")
-					stop()
-					return
-				}
-
-				// 转发到WebSocket（通过本地写队列，避免阻塞Redis转发goroutine）
-				payload := []byte(redisMsg.Payload)
-				select {
-				case localClient.Send <- payload:
-				default:
-					// 如果写队列已满，记录并丢弃，避免阻塞Redis消息处理
-					logrus.WithField("device_id", deviceID).Warn("status send buffer full, dropping update")
-				}
-				logrus.WithField("device_id", deviceID).Debug("状态更新已排入发送队列")
-			}
-		}
-	}()
-
-	// Goroutine 2 (主): WebSocket心跳处理
-	for {
-		_, wsMsg, err := conn.ReadMessage()
-		if err != nil {
-			logrus.WithError(err).Info("WebSocket连接关闭")
-
-			// 发送关闭消息
-			closeMsg := []byte("connection closed")
-			deadline := time.Now().Add(time.Second)
-			conn.WriteControl(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseNormalClosure, string(closeMsg)),
-				deadline)
-
-			stop()
-			return
-		}
-
-		// 处理心跳消息
-		if string(wsMsg) == "ping" {
-			// 回复pong（通过本地写队列）
-			select {
-			case localClient.Send <- []byte("pong"):
-			default:
-				deadline := time.Now().Add(2 * time.Second)
-				_ = conn.WriteControl(websocket.PongMessage, []byte{}, deadline)
 			}
 		}
 	}

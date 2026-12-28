@@ -63,7 +63,7 @@ func (s *Service) Signup(ctx context.Context, in input) (User, error) {
 	if e != nil || parsed.Address != in.Email || !validPassword(password) || in.PhoneNumber == "" || in.PhonePrefix == "" || len(in.PhoneNumber) > 32 || len(in.PhonePrefix) > 8 || len(in.VerifyCode) != 6 {
 		return User{}, ErrUnauthorized
 	}
-	n, e := s.Redis.Eval(ctx, `if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end;redis.call('DEL',KEYS[1]);return 1`, []string{in.Email + "_code"}, in.VerifyCode).Int()
+	n, e := s.Redis.Eval(ctx, `if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end;redis.call('DEL',KEYS[1]);return 1`, []string{"auth:signup:" + Digest(in.Email)}, in.VerifyCode).Int()
 	if e != nil {
 		return User{}, ErrUnavailable
 	}

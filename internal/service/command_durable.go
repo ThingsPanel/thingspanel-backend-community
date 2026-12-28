@@ -23,11 +23,10 @@ import (
 )
 
 const (
-	commandInputIngressV1   = "ingress_v1"
-	automationCallerID      = "system:automation"
-	manualCommandIntent     = "device.command"
-	automationCommandIntent = "automation.command"
-	defaultCommandTTL       = 30 * time.Second
+	commandInputIngressV1 = "ingress_v1"
+	automationCallerID    = "system:automation"
+	manualCommandIntent   = "device.command"
+	defaultCommandTTL     = 30 * time.Second
 )
 
 type canonicalCommandRequest = controladmission.CanonicalCommandRequest
@@ -63,9 +62,6 @@ func ValidateDurableCommandCaller(ctx context.Context, tx *gorm.DB, row brokerco
 	}
 	if strings.HasPrefix(row.Intent, "control.") {
 		return validateStandardControlCaller(ctx, tx, row)
-	}
-	if row.Intent == automationCommandIntent {
-		return ValidateAutomationCommand(ctx, tx, row)
 	}
 	if strings.HasPrefix(row.Intent, nativeAutomationPrefix) {
 		return ValidateNativeAutomationCommand(ctx, tx, row)

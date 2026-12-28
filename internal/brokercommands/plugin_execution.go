@@ -75,8 +75,9 @@ func pluginExecutionScope(tx *gorm.DB,id pluginidentity.Identity,req PluginExecu
  if e:=tx.Clauses(clause.Locking{Strength:"SHARE"}).Where("id=? AND tenant_id=? AND is_enabled='enabled' AND activate_flag='active'",row.DeviceID,row.TenantID).Take(&d).Error;e!=nil{return row,ErrRejected}
  if d.ParentID!=nil&&*d.ParentID!=""{return row,ErrRejected}
  route,e:=brokerplugin.Resolve(tx,&d);if e!=nil||route==nil||route.AccessID==""||route.ServiceType!=2||route.Identifier!=id.ServiceIdentifier||route.TopicPrefix!="plugin/http-poll/"{return row,ErrRejected}
+ // PreparedCommand rejects unknown fields, including retired routing flags.
  var p PreparedCommand
- if json.Unmarshal(row.Payload,&p)!=nil||p.Message.DeviceID!=d.ID||p.Message.DeviceNumber!=d.DeviceNumber||p.Message.DeviceType!="1"||p.Message.TopicPrefix!=route.TopicPrefix||p.Message.Type!="command"||p.LegacyTelemetryID||(p.MappingVersion!=""&&p.MappingVersion!="standard-v1")||len(p.Encoded)==0||pluginDigest(string(p.Encoded))!=req.WireSHA256{return row,ErrRejected}
+ if json.Unmarshal(row.Payload,&p)!=nil||p.Message.DeviceID!=d.ID||p.Message.DeviceNumber!=d.DeviceNumber||p.Message.DeviceType!="1"||p.Message.TopicPrefix!=route.TopicPrefix||p.Message.Type!="command"||(p.MappingVersion!=""&&p.MappingVersion!="standard-v1")||len(p.Encoded)==0||pluginDigest(string(p.Encoded))!=req.WireSHA256{return row,ErrRejected}
  return row,nil
 }
 

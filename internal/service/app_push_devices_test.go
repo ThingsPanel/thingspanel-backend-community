@@ -81,7 +81,7 @@ func TestAppDeviceLifecycle(t *testing.T) {
 	if len(read("t1", "", c.ID)) != 1 {
 		t.Fatal("old account logout revoked new account")
 	}
-	if err := (&User{}).Logout("s2"); err != nil {
+	if err := global.REDIS.Del(ctx, "s2", dal.AppPushSessionKey("s2")).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if len(read("t1", "", b.ID)) != 0 {
@@ -119,34 +119,5 @@ func TestAppDeviceLifecycle(t *testing.T) {
 	wg.Wait()
 	if len(read("t1", "u2", "")) != 1 {
 		t.Fatal("concurrent bind duplicated device")
-	}
-}
-
-func TestAppAlarmDetailTenantScope(t *testing.T) {
-	notificationtest.Open(t)
-	if err := global.DB.AutoMigrate(&model.AlarmInfo{}, &model.AlarmHistory{}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	level := "M"
-	if err := global.DB.Create(&model.AlarmInfo{ID: "info-id", AlarmConfigID: "rule", Name: "fixture", AlarmTime: now, TenantID: "tenant-a", ProcessingResult: "UND", AlarmLevel: &level}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := global.DB.Create(&model.AlarmHistory{ID: "history-id", AlarmConfigID: "rule", Name: "fixture", CreateAt: now, TenantID: "tenant-a", AlarmStatus: "M", AlarmDeviceList: "[]"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, kind := range []string{"info", "history"} {
-		read := dal.GetAlarmInfoHistoryByID
-		if kind == "info" {
-			read = dal.GetAlarmNotificationInfoByID
-		}
-		row, err := read(kind+"-id", "tenant-a")
-		if err != nil || row["id"] != kind+"-id" {
-			t.Fatal(row, err)
-		}
-		row, err = read(kind+"-id", "tenant-b")
-		if err != nil || len(row) != 0 {
-			t.Fatal("cross tenant alarm detail", row, err)
-		}
 	}
 }

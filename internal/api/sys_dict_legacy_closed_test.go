@@ -33,11 +33,11 @@ func TestDictionarySelectedNativeOwnerClosesEveryLegacyEntry(t *testing.T) {
 		t.Run(route.method+route.path, func(t *testing.T) {
 			for _, owner := range []string{"encore", "invalid-owner"} {
 				t.Setenv("TP_PLATFORMCONFIG_OWNER", owner)
-				router := endpoint.NewCatalog()
+				router := endpoint.NewScope()
 				router.Handle(route.method, route.path, route.handler)
 				request := httptest.NewRequest(route.method, strings.ReplaceAll(route.path, ":id", "old-opaque-id"), strings.NewReader(`{"dict_code":"must-not-write","dict_value":"value"}`))
 				w := httptest.NewRecorder()
-				router.ServeHTTP(w, request)
+				router.HTTPHandler().ServeHTTP(w, request)
 				var envelope struct {
 					Code int `json:"code"`
 				}

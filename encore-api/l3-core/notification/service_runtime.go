@@ -3,7 +3,6 @@ package notification
 import (
 	"context"
 	"encoding/json"
-	"encore.app/internal/authcore"
 	"errors"
 	"net/netip"
 	"os"
@@ -28,20 +27,12 @@ func initService() (*Service, error) {
 	}
 	fixture := os.Getenv("NOTIFICATION_FIXTURE_MODE") == "1"
 	base := strings.TrimSpace(os.Getenv("NOTIFICATION_LEGACY_BASE_URL"))
-	var sessions UserSessionChecker
-	if authcore.Enabled() {
-		sessions = nativeSessionChecker{}
-	} else {
-		sessions, err = NewLegacySessionChecker(base, LegacySessionOptions{TestMode: fixture, AllowHTTPTestEndpoint: fixture})
-	}
-	if err != nil {
-		return nil, errors.New("notification session endpoint is unavailable")
-	}
+	sessions := nativeSessionChecker{}
 	var directory *LegacyDirectoryReader
 	readerToken := os.Getenv("NOTIFICATION_LEGACY_READER_TOKEN")
 	readerDeployment := os.Getenv("NOTIFICATION_SOURCE_DEPLOYMENT_ID")
 	if readerToken != "" || readerDeployment != "" {
-		directory, err = NewLegacyDirectoryReader(base, readerToken, readerDeployment, LegacySessionOptions{TestMode: fixture, AllowHTTPTestEndpoint: fixture})
+		directory, err = NewLegacyDirectoryReader(base, readerToken, readerDeployment, DirectoryOptions{TestMode: fixture, AllowHTTPTestEndpoint: fixture})
 		if err != nil {
 			return nil, errors.New("notification legacy directory configuration is unavailable")
 		}

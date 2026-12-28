@@ -11,12 +11,12 @@ about a struct. The two engine samples in `samples/` send the same bodies; this
 script is the part of them that can run without Node-RED or a Flink cluster.
 
 Usage:
-    cd encore-api && TP_AUTH_MODE=dev encore run --port 14000
+    use a provisioned native authentication instance on port 14000
     python3 test/automation-rewrite/executor_smoke.py
 
 Environment:
     TPCTL_BASE_URL  default http://127.0.0.1:14000
-    TPCTL_TOKEN     default a dev token in tenant e2e-a29
+    TPCTL_TOKEN     required native test session
 """
 
 import json
@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 BASE = os.environ.get("TPCTL_BASE_URL", "http://127.0.0.1:14000").rstrip("/")
-TOKEN = os.environ.get("TPCTL_TOKEN", "a29-user:e2e-a29:tenant_admin:*")
+TOKEN = os.environ["TPCTL_TOKEN"]
 
 # A fresh suffix every run: names are unique per tenant, and the idempotency keys
 # below are derived from it, so a second run is a new conversation rather than a
@@ -159,7 +159,7 @@ def main():
     status, body, raw = call("GET", "/v1/executors?limit=1")
     if not check("GET /v1/executors", status == 200, f"HTTP {status}"):
         print(raw[:400])
-        print("\n服务没起来：cd encore-api && TP_AUTH_MODE=dev encore run --port 14000")
+        print("\n服务没起来：use a provisioned native authentication instance on port 14000")
         return 1
 
     print("\n== 1. 登记：空范围必须被拒，并且要说出是哪个字段")

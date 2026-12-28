@@ -4,15 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sirupsen/logrus"
+	model "project/internal/model"
+	query "project/internal/query"
 	"project/pkg/constant"
 	"project/pkg/global"
 	"strconv"
 	"time"
-
-	model "project/internal/model"
-	query "project/internal/query"
-
-	"github.com/sirupsen/logrus"
 )
 
 func GetCommandSetLogsDataListByPage(req model.GetCommandSetLogsListByPageReq) (int64, any, error) {
@@ -143,34 +141,10 @@ func CreateCommandSetLog(log *model.CommandSetLog) error {
 	return query.CommandSetLog.Create(log)
 }
 
-// GetCommandSetLogByMessageID 根据 message_id 和 device_id 查询日志（提升性能）
-func GetCommandSetLogByMessageID(messageID string, deviceID string) (*model.CommandSetLog, error) {
-	return query.CommandSetLog.
-		Where(query.CommandSetLog.MessageID.Eq(messageID)).
-		Where(query.CommandSetLog.DeviceID.Eq(deviceID)). // ✨ 添加 device_id
-		First()
-}
-
-// GetCommandSetLogByMessageIDAndTenant returns a command log only when its device belongs to the caller's tenant.
-func GetCommandSetLogByMessageIDAndTenant(ctx context.Context, messageID, tenantID string) (*model.CommandSetLog, error) {
-	return query.CommandSetLog.WithContext(ctx).
-		Join(query.Device, query.Device.ID.EqCol(query.CommandSetLog.DeviceID)).
-		Where(query.CommandSetLog.MessageID.Eq(messageID), query.Device.TenantID.Eq(tenantID)).
-		First()
-}
-
-// GetCommandSetLogByMessageIDOnly resolves the command owner when an MQTT ACK omits device_id.
-func GetCommandSetLogByMessageIDOnly(ctx context.Context, messageID string) (*model.CommandSetLog, error) {
-	return query.CommandSetLog.WithContext(ctx).
-		Where(query.CommandSetLog.MessageID.Eq(messageID)).
-		First()
-}
-
-// GetCommandSetLogsByPage 分页查询命令下发日志
-func GetCommandSetLogsByPage(req *model.GetCommandSetLogsListByPageReq, durable bool) ([]*model.CommandSetLogEntry, int64, error) {
+func GetCommandSetLogsByPage(req *model.GetCommandSetLogsListByPageReq) ([]*model.CommandSetLogEntry, int64, error) {
 	q, status, errorMessage, deliveryState := downlinkLogState(
 		global.DB.Table("command_set_logs AS a"),
-		durable, []string{"device.command", "device.command.plan", "expected.command", "automation.command", "native_automation.command"},
+		[]string{"device.command", "device.command.plan", "expected.command", "automation.command", "native_automation.command"},
 	)
 
 	// 设备ID过滤（字段名是 DeviceId，不是 DeviceID）
@@ -201,22 +175,4 @@ func GetCommandSetLogsByPage(req *model.GetCommandSetLogsListByPageReq, durable 
 // UpdateCommandSetLog 更新命令日志
 func UpdateCommandSetLog(log *model.CommandSetLog) error {
 	return query.CommandSetLog.Save(log)
-}
-
-// UpdateCommandPublishStatus advances pending commands without overwriting an
-// acknowledgement that may have arrived before the publisher completed.
-func UpdateCommandPublishStatus(messageID, deviceID, status, errorMsg string) (bool, error) {
-	if status != "1" && status != "2" {
-		return false, fmt.Errorf("invalid command publish status: %s", status)
-	}
-	command := query.CommandSetLog
-	result, err := command.Where(
-		command.MessageID.Eq(messageID),
-		command.DeviceID.Eq(deviceID),
-		command.Status.Eq("0"),
-	).UpdateSimple(command.Status.Value(status), command.ErrorMessage.Value(errorMsg))
-	if err != nil {
-		return false, err
-	}
-	return result.RowsAffected > 0, nil
 }

@@ -7,14 +7,15 @@ definition gets the same answer whether it arrives over raw HTTP, through
 tpctl, or through an MCP tool call — and that a read-only tool really is one.
 
 Usage:
-    cd encore-api && TP_AUTH_MODE=dev encore run --port 14000
+    use a provisioned native authentication instance on port 14000
     python3 test/automation-rewrite/mcp_smoke.py
 
 Environment:
     TPCTL_MCP      path to the built MCP server (default /tmp/tpctl-mcp)
     TPCTL          path to the built CLI (default /tmp/tpctl)
     TPCTL_BASE_URL default http://127.0.0.1:14000
-    TPCTL_TOKEN    default a dev token in tenant e2e-a27
+    TPCTL_TOKEN    required native test session
+    TPCTL_OTHER_TOKEN required session from a separate tenant
 """
 
 import json
@@ -28,8 +29,8 @@ import uuid
 BASE = os.environ.get("TPCTL_BASE_URL", "http://127.0.0.1:14000")
 MCP = os.environ.get("TPCTL_MCP", "/tmp/tpctl-mcp")
 TPCTL = os.environ.get("TPCTL", "/tmp/tpctl")
-TOKEN = os.environ.get("TPCTL_TOKEN", "a27-user:e2e-a27:tenant_admin:*")
-OTHER_TOKEN = os.environ.get("TPCTL_OTHER_TOKEN", "b27-user:e2e-b27:tenant_admin:*")
+TOKEN = os.environ["TPCTL_TOKEN"]
+OTHER_TOKEN = os.environ["TPCTL_OTHER_TOKEN"]
 
 # Every run gets its own names. The idempotency key is derived from the
 # arguments, so a fixed name would make the second run of this script replay

@@ -139,11 +139,6 @@ func addPluginPublishAliases(policy brokercontract.Policy, targets []brokercontr
 			continue
 		}
 		policy.Publish = append(policy.Publish, strings.TrimSuffix(target.TopicPrefix, "/")+"/"+filter)
-		if target.LegacyTelemetryID && len(parts) == 4 && parts[1] == "telemetry" && parts[2] == "control" {
-			// The legacy protocol SDK always uses the devices wire family,
-			// including protocol targets whose canonical family is gateway.
-			policy.Publish = append(policy.Publish, target.TopicPrefix+"devices/telemetry/control/"+target.DeviceID)
-		}
 
 	}
 	policy = normalizePolicy(policy)
@@ -178,9 +173,6 @@ func buildPluginPolicy(targets []brokercontract.PluginTarget) (brokercontract.Po
 		}
 		for _, topic := range down {
 			subscribe = append(subscribe, topic, prefix+"/"+topic)
-		}
-		if target.LegacyTelemetryID {
-			subscribe = append(subscribe, prefix+"/devices/telemetry/control/"+target.DeviceID)
 		}
 
 	}

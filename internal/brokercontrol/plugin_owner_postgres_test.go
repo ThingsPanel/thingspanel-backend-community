@@ -189,7 +189,7 @@ func TestPluginSocketOwnerPersistsImmutableContext(t *testing.T) {
 		t.Fatalf("explicit shared scope rejected: %+v %v", delegated, err)
 	}
 	for _, target := range delegated {
-		if target.DeviceID == "d2" && (target.TransportDeviceID != "d1" || target.TransportRouteEpoch != 3 || target.RouteEpoch != 7 || !target.LegacyTelemetryID) {
+		if target.DeviceID == "d2" && (target.TransportDeviceID != "d1" || target.TransportRouteEpoch != 3 || target.RouteEpoch != 7) {
 			t.Fatalf("owner did not freeze independent routes: %+v", target)
 		}
 	}

@@ -62,7 +62,7 @@ func TestManaged(t *testing.T) {
 	go srv.Serve(listener)
 	defer srv.Close()
 	claims := utils.UserClaims{ID: "tester", TenantID: "a", Authority: "TENANT_ADMIN"}
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.Use(func(c *endpoint.Call) { c.Set("claims", &claims) })
 	r.POST("/session", Entry)
 	r.POST("/install", Entry)
@@ -75,7 +75,7 @@ func TestManaged(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("x-token", "test")
-		r.ServeHTTP(w, req)
+		r.HTTPHandler().ServeHTTP(w, req)
 		var v struct{ Data View }
 		if w.Code != code || json.Unmarshal(w.Body.Bytes(), &v) != nil {
 			t.Fatalf("%s %d", path, w.Code)

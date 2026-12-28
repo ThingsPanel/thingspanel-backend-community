@@ -3,10 +3,9 @@ package notification
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"encore.app/l3-core/notification/contract"
+	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"encore.app/l3-core/notification/contract"
 )
 
 type pluginGrantDirectoryFixture map[string]bool
@@ -24,20 +21,14 @@ func (d pluginGrantDirectoryFixture) Exists(_ context.Context, tenantID string) 
 	return d[tenantID], nil
 }
 
-func makePluginGrantToken(key, userID, tenantID, role string) string {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	claimsJSON, _ := json.Marshal(map[string]any{"id": userID, "tenant_id": tenantID, "authority": role, "exp": time.Now().Add(time.Hour).Unix()})
-	claims := base64.RawURLEncoding.EncodeToString(claimsJSON)
-	unsigned := header + "." + claims
-	mac := hmac.New(sha256.New, []byte(key))
-	_, _ = mac.Write([]byte(unsigned))
-	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+func makePluginGrantToken(_ string, userID, tenantID, role string) string {
+	token := uuid.NewString()
+	fixturePrincipals.Store(token, UserPrincipal{UserID: userID, TenantID: tenantID, Roles: []string{role}, Scopes: scopesForAuthority(role)})
+	return token
 }
 
 func TestPluginGrantHTTPPlatformScopeReplayAndRevocation(t *testing.T) {
 	const jwtKey = "fixture-plugin-grant-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, _ := newMigratedTestStore(t)
 	privacyPath := filepath.Join(t.TempDir(), "infra.json")
 	if err := os.WriteFile(privacyPath, []byte(`{"log_config":"info"}`), 0600); err != nil {

@@ -22,7 +22,7 @@ func TestCloudNorthboundProxy(t *testing.T) {
 	cfg := old
 	cfg.EncoreBaseURL = fake.URL
 	northbound.Configure(cfg)
-	e := endpoint.NewCatalog()
+	e := endpoint.NewScope()
 	e.Any("/api/v1/northbound/*path", new(NorthboundSourceApi).HandleProxy)
 	for _, tc := range []struct {
 		path, token string
@@ -34,7 +34,7 @@ func TestCloudNorthboundProxy(t *testing.T) {
 		req = req.WithContext(ctx)
 		req.Header.Set("x-token", tc.token)
 		w := httptest.NewRecorder()
-		e.ServeHTTP(w, req)
+		e.HTTPHandler().ServeHTTP(w, req)
 		if w.Code != tc.want {
 			t.Errorf("%s got %d", tc.path, w.Code)
 		}

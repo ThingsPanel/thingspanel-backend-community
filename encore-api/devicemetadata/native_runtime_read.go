@@ -158,8 +158,7 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 	}
 	connectivity, err := readNativeConnectivity(ctx, identity, deviceID)
 	unregistered := err == errRuntimeUnregistered
-	unsupported := errors.Is(err, errConnectivityUnsupported)
-	if unregistered || unsupported {
+	if unregistered {
 		connectivity = "unknown"
 	} else if errors.Is(err, errBrokerEvidence) {
 		return nil, runtimeUpstreamError(err)
@@ -174,8 +173,6 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 	}
 	if unregistered {
 		state.Reason = stringPointer("runtime_unregistered")
-	} else if unsupported {
-		state.Reason = stringPointer("Current broker profile does not support connectivity evidence")
 	} else if connectivity == "unknown" {
 		state.Reason = stringPointer("Current broker state evidence is stale or indeterminate")
 	}

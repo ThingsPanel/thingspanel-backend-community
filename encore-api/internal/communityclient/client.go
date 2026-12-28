@@ -31,6 +31,7 @@ import (
 //	TP_COMMUNITY_EMAIL / TP_COMMUNITY_PASSWORD  a dedicated service account, used only when no API key is set
 type Client struct {
 	baseURL  string
+	authURL  string
 	apiKey   string
 	email    string
 	password string
@@ -43,6 +44,7 @@ var ErrNotConfigured = errors.New("device runtime is not configured: set TP_COMM
 
 func NewFromEnv() *Client {
 	return &Client{
+		authURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("TP_AUTH_BASE_URL")), "/"),
 		baseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("TP_COMMUNITY_BASE_URL")), "/"),
 		apiKey:   strings.TrimSpace(os.Getenv("TP_COMMUNITY_API_KEY")),
 		email:    strings.TrimSpace(os.Getenv("TP_COMMUNITY_EMAIL")),
@@ -83,7 +85,11 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	}
 	body := map[string]string{"email": c.email, "password": c.password}
 	var out loginResp
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/login", "", body, &out); err != nil {
+	login := *c
+	if c.authURL != "" {
+		login.baseURL = c.authURL
+	}
+	if err := login.doJSON(ctx, http.MethodPost, "/api/v1/login", "", body, &out); err != nil {
 		return "", err
 	}
 	if out.Data.Token == "" {

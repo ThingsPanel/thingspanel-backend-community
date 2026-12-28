@@ -22,7 +22,6 @@ type memberInput struct {
 	Email    *string  `json:"email"`
 	Remark   *string  `json:"remark"`
 	Password *string  `json:"password"`
-	Salt     string   `json:"salt"`
 	Status   *string  `json:"status"`
 	Roles    []string `json:"userRoles"`
 }
@@ -44,43 +43,30 @@ func (s *Service) Members(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	self := path == "api/v1/user/update"
-	address := strings.HasPrefix(path, "api/v1/user/address/")
 	create := r.Method == "POST"
 	var in memberInput
 	bad := func() { http.Error(w, "invalid account data", 400) }
-	if r.Method == "GET" || r.Method == "DELETE" {
-		in.ID = strings.TrimPrefix(path, "api/v1/user/")
-		if r.Method == "GET" {
-			in.ID = strings.TrimPrefix(in.ID, "by-id/")
-			if e = a.allowSelf(r.Context(), u, "api/v1/user/"+in.ID); e != nil {
-				reply(w, nil, e)
-				return
-			}
-		}
-	} else {
-		var dest any = &in
-		if address {
-			dest = &in.Address
-			in.ID = strings.TrimPrefix(path, "api/v1/user/address/")
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
-		if dec.Decode(dest) != nil || dec.Decode(new(any)) != io.EOF {
-			bad()
-			return
-		}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
+	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+		bad()
+		return
+	}
+	if !self && (path != "api/v1/user" || !create) || self && r.Method != http.MethodPut {
+		http.NotFound(w, r)
+		return
 	}
 	if self {
-		if in.ID != u.ID {
+		if in.ID != u.ID || in.Password != nil {
 			reply(w, nil, ErrForbidden)
 			return
 		}
-		in = memberInput{ID: u.ID, Remark: in.Remark, Password: in.Password, Salt: in.Salt, profileUpdate: profileUpdate{Name: in.Name}}
+		in = memberInput{ID: u.ID, Remark: in.Remark, profileUpdate: profileUpdate{Name: in.Name}}
 	}
 	if !create && (len(in.ID) > 36 || in.ID == "") {
 		bad()
 		return
 	}
-	if !self && !(in.ID == u.ID && !create && (address || r.Method == "GET")) && u.Authority != "SYS_ADMIN" && u.Authority != "TENANT_ADMIN" {
+	if create && u.Authority != "SYS_ADMIN" && u.Authority != "TENANT_ADMIN" {
 		reply(w, nil, ErrForbidden)
 		return
 	}
@@ -107,14 +93,7 @@ func (s *Service) Members(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Password != nil {
 		password := *in.Password
-		if self {
-			if strings.EqualFold(u.Email, "test@test.cn") {
-				reply(w, nil, ErrForbidden)
-				return
-			}
-			password, e = s.decodePassword(r.Context(), password, in.Salt)
-		}
-		if e != nil || !validPassword(password) {
+		if !validPassword(password) {
 			bad()
 			return
 		}
@@ -132,23 +111,10 @@ func (s *Service) Members(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db = db.WithContext(r.Context())
-	if r.Method == "GET" {
-		detail, err := a.Detail(r.Context(), in.ID)
-		var target struct {
-			Tenant    string `json:"tenant_id"`
-			Authority string `json:"authority"`
-		}
-		if err != nil || json.Unmarshal(detail, &target) != nil || u.Authority != "SYS_ADMIN" && (target.Tenant != u.TenantID || target.Authority == "SYS_ADMIN") {
-			reply(w, nil, ErrForbidden)
-			return
-		}
-		reply(w, detail, nil)
-		return
-	}
-	reply(w, nil, db.Transaction(func(tx *gorm.DB) error { return in.write(tx, u, create, r.Method == "DELETE", self, address) }))
+	reply(w, nil, db.Transaction(func(tx *gorm.DB) error { return in.write(tx, u, create, self) }))
 }
 
-func (m *memberInput) write(tx *gorm.DB, u User, create, remove, self, address bool) error {
+func (m *memberInput) write(tx *gorm.DB, u User, create, self bool) error {
 	tenant, authority := u.TenantID, "TENANT_USER"
 	if create {
 		m.ID = uuid.NewString()
@@ -169,18 +135,12 @@ func (m *memberInput) write(tx *gorm.DB, u User, create, remove, self, address b
 			return e
 		}
 		tenant, authority = target.TenantID, target.Authority
-		if self || address && m.ID == u.ID {
+		if self {
 			if m.ID != u.ID || target.AuthVersion != u.Version {
 				return ErrUnauthorized
 			}
 		} else if m.ID == u.ID || authority == "SYS_ADMIN" || u.Authority != "SYS_ADMIN" && (tenant != u.TenantID || authority != "TENANT_USER") {
 			return ErrForbidden
-		}
-		if remove {
-			if e := tx.Exec("DELETE FROM casbin_rule WHERE ptype='g' AND v0=?", m.ID).Error; e != nil {
-				return e
-			}
-			return tx.Exec("DELETE FROM users WHERE id=?", m.ID).Error
 		}
 		// The edit form posts the current status even for a name-only edit.
 		if m.Status != nil && target.Status == *m.Status {

@@ -91,12 +91,12 @@ func openNotificationMemberReaderHTTPFixture(t *testing.T) *gorm.DB {
 	return db
 }
 
-func memberReaderFixtureRouter(reader *NotificationMemberReaderApi) *endpoint.Catalog {
+func memberReaderFixtureRouter(reader *NotificationMemberReaderApi) http.Handler {
 
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	engine.GET("/api/v1/notification/source-tenants/:id", reader.GetTenantPresence)
-	return engine
+	return engine.HTTPHandler()
 }
 
 func memberReaderRequest(engine http.Handler, method, path, token, deployment string) *httptest.ResponseRecorder {

@@ -19,6 +19,7 @@ import (
 )
 
 type Config struct {
+	SameOriginOnly bool `json:"sameOriginOnly"`
 	// DatabaseDriver is "postgres" (default) or "mysql". For mysql, DatabaseURL is a go-sql-driver DSN
 	// that must set parseTime=true and clientFoundRows=true.
 	DatabaseDriver    string           `json:"databaseDriver"`
@@ -69,7 +70,7 @@ func load() (*Runtime, error) {
 	if len(c.SigningKey) < 32 {
 		return nil, fmt.Errorf("auth_signing_key_too_short: %w", ErrUnavailable)
 	}
-	if c.SessionSeconds <= 0 || c.SessionSeconds > 30*24*3600 || c.MaxFailures < 1 || c.LockSeconds < 1 || !validHTTPS(c.PublicOrigin) {
+	if c.SessionSeconds <= 0 || c.SessionSeconds > 30*24*3600 || c.MaxFailures < 1 || c.LockSeconds < 1 || !validAuthOrigin(c) {
 		return nil, fmt.Errorf("auth_session_or_origin_config_invalid: %w", ErrUnavailable)
 	}
 	origin, _ := url.Parse(c.PublicOrigin)
@@ -175,10 +176,6 @@ func (r *Runtime) providerSnapshot(ctx context.Context) (*Runtime, error) {
 	return &copy, nil
 }
 
-func DisabledLoginOptions() map[string]any {
-	return map[string]any{"password": map[string]bool{"enabled": true}, "external": map[string]any{"enabled": false, "providers": []map[string]string{}}, "bindings": map[string]bool{"enabled": false}}
-}
-
 // openAccountsDB opens the account database for the configured driver. A MySQL DSN is refused unless it
 // sets the options the account queries rely on: parseTime (DATETIME columns scan into time.Time) and
 // clientFoundRows (RowsAffected means "rows matched", as in PostgreSQL).
@@ -206,4 +203,13 @@ func openAccountsDB(c Config) (*sql.DB, Dialect, error) {
 	default:
 		return nil, DialectPostgres, fmt.Errorf("auth_database_driver_unsupported: %w", ErrUnavailable)
 	}
+}
+
+// Password-only installations can use the same origin served by the gateway.
+// Provider callbacks always require an explicitly configured HTTPS origin.
+func validAuthOrigin(c Config) bool {
+	if c.SameOriginOnly {
+		return c.PublicOrigin == "" && len(c.Providers) == 0 && os.Getenv("TP_AUTH_PROVIDER_KEY_FILE") == ""
+	}
+	return validHTTPS(c.PublicOrigin)
 }

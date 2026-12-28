@@ -64,15 +64,11 @@ The existing command frame carries the physical route alongside its target
 route. Broker delivery compares both to the current owner lease and runtime
 fences; no legacy TelemetryFrame publish path is used.
 
-Protocol plugins (service_type=1) receive an owner-derived
-`legacy_telemetry_id` flag. Only their telemetry control family may translate
-from the canonical device-number topic to
-`<registered-prefix>devices/telemetry/control/<device-id>`. The private frame
-carries the canonical number and explicit alias flag. Both wire and canonical
-publish scope must be allowed. Other plugin types retain device-number topics.
-The historical `<registered-prefix>#` subscription request is accepted only
-for this owner-marked legacy case; actual READ and MESSAGE_OUT still require a
-finite owner target topic and a valid private frame with both epochs.
+Protocol plugins use the registered prefix and the canonical device-number
+topic for telemetry control, including gateway targets. Subscribe to the
+specific topic family. Prefix-wide subscriptions and device-ID aliases are
+rejected. Both the target and the physical transport epochs remain mandatory
+for delegated delivery.
 
 Existing durable plugin-child commands lacking the new frozen root proof fail
 closed at delivery/guard; they are never silently rebound to the current root.

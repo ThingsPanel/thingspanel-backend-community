@@ -21,19 +21,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/redis/go-redis/v9"
 )
 
 //encore:service
 type Service struct {
-	gatewayCache redis.UniversalClient
-	metrics      *systemSamples
-	login        *store.LoginStore
-	labels       map[string]map[string]string
-	messages     *legacyresponse.Catalog
-	handler      *transport.Handler
-	repository   *store.Store
-	database     *sql.DB
+	metrics    *systemSamples
+	login      *store.LoginStore
+	labels     map[string]map[string]string
+	messages   *legacyresponse.Catalog
+	handler    *transport.Handler
+	repository *store.Store
+	database   *sql.DB
 }
 
 func initService() (*Service, error) {
@@ -45,7 +43,7 @@ func initService() (*Service, error) {
 		return nil, fmt.Errorf("invalid dictionary owner selection")
 	}
 	mode := strings.TrimSpace(os.Getenv("TP_AUTH_MODE"))
-	if mode != "native" && mode != "legacy-jwt" {
+	if mode != "native" {
 		return nil, fmt.Errorf("dictionary host requires an explicit production authentication mode")
 	}
 	config, err := readConfig(os.Getenv("TP_PLATFORMCONFIG_CONFIG_FILE"))
@@ -93,18 +91,9 @@ func initService() (*Service, error) {
 		_ = database.Close()
 		return nil, fmt.Errorf("login settings database unavailable")
 	}
-	var gatewayCache redis.UniversalClient
-	if mode == "legacy-jwt" && config.GatewayRedisURL != "" {
-		options, err := redis.ParseURL(config.GatewayRedisURL)
-		if err != nil {
-			_ = database.Close()
-			return nil, fmt.Errorf("invalid gateway cache configuration")
-		}
-		gatewayCache = redis.NewClient(options)
-	}
 	application := app.New(repository, currentPolicy{database}, uuid.NewString, time.Now)
 	return &Service{
-		gatewayCache: gatewayCache, metrics: startSystemSamples(), login: login, messages: messages, labels: labels,
+		metrics: startSystemSamples(), login: login, messages: messages, labels: labels,
 		handler:    transport.New(application, dictionaryIdentity(login), messages.Message),
 		repository: repository, database: database,
 	}, nil

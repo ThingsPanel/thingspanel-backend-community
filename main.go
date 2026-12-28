@@ -10,7 +10,6 @@ import (
 
 	"project/internal/api"
 	"project/internal/app"
-	"project/internal/automationbridge"
 	"project/pkg/global"
 
 	"github.com/sirupsen/logrus"
@@ -35,10 +34,6 @@ func main() {
 		fmt.Println(global.SYSTEM_VERSION)
 		return
 	}
-	if err := automationbridge.Initialize(); err != nil {
-		fmt.Fprintf(os.Stderr, "automation configuration invalid: %v\n", err)
-		os.Exit(1)
-	}
 
 	// 根据是否指定配置文件选择配置加载方式
 	var configOption app.Option
@@ -48,30 +43,7 @@ func main() {
 		configOption = app.WithProductionConfig()
 	}
 
-	// 使用Application结构体初始化
-	application, err := app.NewApplication(
-		// 基础配置
-		configOption,
-		app.WithRsaDecrypt("./configs/rsa_key/private_key.pem"),
-		app.WithLogger(),
-		app.WithDatabase(),
-		app.WithRedis(),
-
-		// 北向源端：只读配置并登记 relay，登记本身跑在既有遥测/属性事务里
-		app.WithNorthboundSource(),
-
-		// 服务
-		app.WithStorageService(),   // 1. Storage
-		app.WithFlowService(),      // 2. Flow
-		app.WithHeartbeatMonitor(), // 3. Heartbeat
-		app.WithDiagnostics(),      // 3.5. Diagnostics（在 Redis 之后初始化）
-		app.WithMQTTService(),      // ✨ 4. MQTT（先启动）
-		app.WithDownlinkService(),  // ✨ 5. Downlink（后启动）
-		app.WithGRPCService(),      // 6. gRPC
-		app.WithHTTPService(),      // 7. HTTP
-		app.WithCronService(),
-		app.WithTelemetry(), // 8. Telemetry
-	)
+	application, err := app.NewCommunityApplication(configOption, app.WithHTTPService())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "应用初始化失败: %v\n", err)
 		os.Exit(1)

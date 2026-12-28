@@ -25,12 +25,12 @@ type LegacyDirectoryReader struct {
 	client     *http.Client
 }
 
-func NewLegacyDirectoryReader(base, token, deployment string, options LegacySessionOptions) (*LegacyDirectoryReader, error) {
-	endpoint, err := NewLegacySessionChecker(base, options)
+func NewLegacyDirectoryReader(base, token, deployment string, options DirectoryOptions) (*LegacyDirectoryReader, error) {
+	endpoint, err := newDirectoryTransport(base, options)
 	if err != nil || !validDirectoryPart(deployment) || len(token) < 32 || len(token) > 8192 || strings.ContainsAny(token, " \t\r\n\x00") {
 		return nil, ErrLegacyDirectoryUnavailable
 	}
-	return &LegacyDirectoryReader{base: strings.TrimSuffix(endpoint.endpoint, "/api/v1/notification/session-context"), token: token, deployment: deployment, client: endpoint.client}, nil
+	return &LegacyDirectoryReader{base: endpoint.endpoint, token: token, deployment: deployment, client: endpoint.client}, nil
 }
 
 func validDirectoryPart(value string) bool {

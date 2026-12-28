@@ -10,8 +10,9 @@ import (
 func TestAutomationOwnerAuthRunsBeforeDeviceOrCommandProcessing(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_TOKEN", strings.Repeat("x", 32))
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
-	router := endpoint.NewCatalog()
+	router := endpoint.NewScope()
 	RegisterAutomationOwnerRoutes(router, nil)
+	handler := router.HTTPHandler()
 	for _, path := range []string{"/internal/automation/devices", "/internal/automation/runtime-devices/register", "/internal/automation/runtime-modbus/disable", "/internal/automation/api/v1/telemetry/datas/pub"} {
 		method := "GET"
 		if strings.Contains(path, "/pub") || strings.Contains(path, "/register") || strings.HasSuffix(path, "/disable") {
@@ -22,7 +23,7 @@ func TestAutomationOwnerAuthRunsBeforeDeviceOrCommandProcessing(t *testing.T) {
 		r.Header.Set("X-Automation-Deployment", "deployment-a")
 		r.Header.Set("X-Automation-Tenant", "tenant-a")
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		if w.Code != 401 {
 			t.Fatalf("unauthenticated owner reached processing: %d", w.Code)
 		}
@@ -30,11 +31,11 @@ func TestAutomationOwnerAuthRunsBeforeDeviceOrCommandProcessing(t *testing.T) {
 }
 
 func TestAutomationOwnerCannotCreateModbusProjection(t *testing.T) {
-	router := endpoint.NewCatalog()
+	router := endpoint.NewScope()
 	RegisterAutomationOwnerRoutes(router, nil)
 	r := httptest.NewRequest("POST", "/internal/automation/runtime-modbus/project", strings.NewReader(`{"deviceKind":"gateway"}`))
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, r)
+	router.HTTPHandler().ServeHTTP(w, r)
 	if w.Code != 404 {
 		t.Fatalf("retired activation path is still registered: %d", w.Code)
 	}

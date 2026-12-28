@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 )
 
-// DeliverTelemetry keeps message IDs stable across partial retries and rolling upgrades.
+// DeliverTelemetry keeps message IDs stable when an oversized batch must be split.
 func (c *Client) DeliverTelemetry(ctx context.Context, batch []Uplink) error {
 	if len(batch) == 0 {
 		return nil
@@ -29,7 +30,7 @@ func (c *Client) DeliverTelemetry(ctx context.Context, batch []Uplink) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 404 || resp.StatusCode == 501 || resp.StatusCode == 413 {
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
 		for _, e := range batch {
 			if err = c.Deliver(ctx, e); err != nil {
 				return err
@@ -37,7 +38,7 @@ func (c *Client) DeliverTelemetry(ctx context.Context, batch []Uplink) error {
 		}
 		return nil
 	}
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("native telemetry batch HTTP %d", resp.StatusCode)
 	}
 	var ack struct {

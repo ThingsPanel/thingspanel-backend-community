@@ -24,7 +24,7 @@ func mcpAllowed(role, path string) bool {
 	return role == "SUPER_ADMIN" || (path == "/api/v1/mcp" && role == "TENANT_ADMIN")
 }
 
-func RegisterMCPRoutes(r *endpoint.Catalog) {
+func RegisterMCPRoutes(r *endpoint.Scope) {
 	g := r.Group("/api/v1/mcp", func(c *endpoint.Call) {
 		if c.Request.URL.Path == "/api/v1/mcp" {
 			h := c.GetHeader("Authorization")

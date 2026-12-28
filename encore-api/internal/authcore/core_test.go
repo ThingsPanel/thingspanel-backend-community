@@ -2,6 +2,7 @@ package authcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -74,6 +75,37 @@ func fixture(t *testing.T) (*Service, *memoryAccounts, *miniredis.Miniredis) {
 	t.Cleanup(func() { s.Redis.Close() })
 	return s, a, r
 }
+func TestSessionHTTP(t *testing.T) {
+	s, a, _ := fixture(t)
+	h := HTTP{Runtime: &Runtime{Core: s}}
+	call := func(method, path, raw, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+r.Host)
+		r.Header.Set("Content-Type", "application/json")
+		if raw != "" {
+			r.Header.Set("X-Token", raw)
+			r.Header.Set("Authorization", "Bearer "+raw)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var response struct{ Data Session }
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatalf("%s status %d, want %d, or missing protected JSON response", path, w.Code, want)
+		}
+		return response.Data.Token
+	}
+	login, _ := json.Marshal(map[string]any{"email": a.user.Email, "password": "correct-password", "salt": nil})
+	first := call("POST", "login", "", string(login), 200)
+	second := call("GET", "user/refresh", first, "", 200)
+	if first == "" || second == "" || first == second {
+		t.Fatal("session did not rotate")
+	}
+	call("GET", "user/refresh", first, "", 401)
+	call("GET", "user/logout", second, "", 200)
+	call("GET", "user/refresh", second, "", 401)
+}
+
 func TestSessionLifecycle(t *testing.T) {
 	s, a, r := fixture(t)
 	ctx := context.Background()
@@ -160,12 +192,12 @@ func TestInvalidClaimsAndAccountState(t *testing.T) {
 		name   string
 		change func(*Claims)
 	}{
-		{"missing expiry", func(c *Claims) { c.ExpiresAt = nil }}, {"expired", func(c *Claims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Second)) }},
+		{"missing session ID", func(c *Claims) { c.RegisteredClaims.ID = "" }}, {"missing expiry", func(c *Claims) { c.ExpiresAt = nil }}, {"expired", func(c *Claims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Second)) }},
 		{"tenant", func(c *Claims) { c.TenantID = "other" }}, {"role", func(c *Claims) { c.Authority = "SYS_ADMIN" }}, {"version", func(c *Claims) { c.Version = 99 }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := Claims{ID: a.user.ID, Email: a.user.Email, TenantID: a.user.TenantID, Authority: a.user.Authority, RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
+			c := Claims{ID: a.user.ID, Email: a.user.Email, TenantID: a.user.TenantID, Authority: a.user.Authority, RegisteredClaims: jwt.RegisteredClaims{ID: "session", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
 			tt.change(&c)
 			raw, e := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(s.Key)
 			if e != nil {
@@ -253,16 +285,16 @@ func TestTicketCannotCrossBrowserOrPurpose(t *testing.T) {
 	}
 }
 
-func TestSingleLoginRemovesPreMigrationPushEligibility(t *testing.T) {
+func TestSingleLoginRemovesPreviousPushEligibility(t *testing.T) {
 	s, a, r := fixture(t)
-	r.Set(a.user.Email+"_token", "legacy-session")
-	r.Set("legacy-session", "1")
-	r.Set(PushKey("legacy-session"), "1")
+	r.Set("auth:single:"+a.user.ID, "previous-session")
+	r.Set("previous-session", "1")
+	r.Set(PushKey("previous-session"), "1")
 	if _, e := s.Issue(context.Background(), a.user); e != nil {
 		t.Fatal(e)
 	}
-	if r.Exists("legacy-session") || r.Exists(PushKey("legacy-session")) {
-		t.Fatal("legacy eligibility survived replacement")
+	if r.Exists("previous-session") || r.Exists(PushKey("previous-session")) {
+		t.Fatal("previous eligibility survived replacement")
 	}
 }
 
@@ -351,5 +383,32 @@ func TestLogoutDoesNotDeleteArbitraryRedisKey(t *testing.T) {
 	}
 	if !r.Exists("protected-key") {
 		t.Fatal("arbitrary redis key deleted")
+	}
+}
+
+func TestAuthenticationOrigin(t *testing.T) {
+	t.Setenv("TP_AUTH_PROVIDER_KEY_FILE", "")
+	if !validAuthOrigin(Config{SameOriginOnly: true}) || validAuthOrigin(Config{}) || validAuthOrigin(Config{SameOriginOnly: true, Providers: []ProviderConfig{{}}}) || validAuthOrigin(Config{PublicOrigin: "http://host"}) {
+		t.Fatal("unsafe origin configuration")
+	}
+	rt := &Runtime{}
+	r := httptest.NewRequest("POST", "http://host:8080/api/v1/login", nil)
+	for _, origin := range []string{"null", "https://host:8080", "http://host", "http://other:8080"} {
+		r.Header.Set("Origin", origin)
+		if rt.AllowsOrigin(r) {
+			t.Fatal(origin)
+		}
+	}
+	r.Header.Set("Origin", "http://host:8080")
+	if !rt.AllowsOrigin(r) {
+		t.Fatal("same origin rejected")
+	}
+	rt.Origin = "https://platform.example"
+	if rt.AllowsOrigin(r) {
+		t.Fatal("configured public origin ignored")
+	}
+	r.Header.Set("Origin", rt.Origin)
+	if !rt.AllowsOrigin(r) {
+		t.Fatal("valid origin rejected")
 	}
 }

@@ -69,7 +69,7 @@ func TestTenantLatestTelemetryProfileAndScope(t *testing.T) {
 					} else if dbType != "" && dbType != "NONE" {
 						expectedCode, wantSQL = errcode.CodeServiceUnavailable, 0
 					}
-					r := endpoint.NewCatalog()
+					r := endpoint.NewScope()
 					r.Use(handler.Middleware())
 					r.Use(func(c *endpoint.Call) {
 						c.Set("claims", &utils.UserClaims{ID: "fixture-user", TenantID: tenant, Authority: "TENANT_ADMIN"})
@@ -81,7 +81,7 @@ func TestTenantLatestTelemetryProfileAndScope(t *testing.T) {
 					out := httptest.NewRecorder()
 					recorder.reset()
 					before := len(fake.methods)
-					r.ServeHTTP(out, req)
+					r.HTTPHandler().ServeHTTP(out, req)
 					var body map[string]interface{}
 					if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil {
 						t.Fatal(err)

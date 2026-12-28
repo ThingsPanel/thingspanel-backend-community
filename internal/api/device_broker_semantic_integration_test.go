@@ -221,7 +221,7 @@ func openSemanticEvidencePG(t *testing.T) (*gorm.DB, func()) {
 	pool.SetMaxOpenConns(4)
 	previousDB := global.DB
 	global.DB = db
-	if err := db.Exec(`CREATE TABLE users(id text PRIMARY KEY, tenant_id text, status text, authority text)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE users(id text PRIMARY KEY, tenant_id text, status text, authority text, auth_version bigint DEFAULT 0)`).Error; err != nil {
 		t.Fatal("create minimal users")
 	}
 	if err := db.AutoMigrate(&model.Device{}); err != nil {
@@ -245,7 +245,7 @@ func openSemanticEvidencePG(t *testing.T) (*gorm.DB, func()) {
 
 func semanticEvidenceJWT(t *testing.T, key, user, tenant, authority string) string {
 	t.Helper()
-	claims := utils.UserClaims{ID: user, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
+	claims := utils.UserClaims{ID: user, TenantID: tenant, Authority: authority, StandardClaims: jwt.StandardClaims{Id: "native-fixture", ExpiresAt: time.Now().Add(time.Hour).Unix(), IssuedAt: time.Now().Add(-time.Minute).Unix()}}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(key))
 	if err != nil {
 		t.Fatal("sign fixture session token")

@@ -1,61 +1,57 @@
 package router
 
 import (
-	"os"
-	"project/internal/nodered"
-	"time"
-
-	"project/internal/automationcompat"
+	"fmt"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"project/internal/automationguard"
 	middleware "project/internal/middleware"
 	"project/internal/middleware/response"
-	"project/internal/uplink"
+	"project/internal/nodered"
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/metrics"
-	"project/pkg/utils"
 	"project/router/apps"
-
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/sirupsen/logrus"
-	"project/pkg/endpoint"
-
+	"time"
 	// OpenAPI specification
-	_ "project/docs"
-
 	swaggerFiles "github.com/swaggo/files"
 	"github.com/swaggo/swag"
 	"net/http"
-
+	_ "project/docs"
 	api "project/internal/api"
-	pluginidentity "project/internal/api"
 	service "project/internal/service"
 )
 
-// swagger embed files
+// Patterns describes the HTTP contract without loading deployment files,
+// registering global collectors or launching background tasks.
+func Patterns() []endpoint.Operation {
+	ops := declare(nil, nil)
+	for i := range ops {
+		ops[i].Serve = nil
+	}
+	return ops
+}
 
-func RouterInit() *endpoint.Catalog {
-
-	router := endpoint.NewCatalog()
-	router.Use(middleware.AccessLogger(), endpoint.Recover())
-	router.Use(middleware.RetireAuthWriters())
-	// Swagger文档路由
-	router.GET("/swagger/*any", swagger)
-
-	// 创建 metrics 收集器
+// NewOperations initializes the HTTP dependencies once for the selected host.
+func NewOperations() ([]endpoint.Operation, error) {
+	handler, err := response.NewHandler("configs/messages.yaml", "configs/messages_str.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("load response messages: %w", err)
+	}
+	global.ResponseHandler = handler
 	m := metrics.NewMetrics("ThingsPanel")
-	// 创建内存存储实现
-	memStorage := metrics.NewMemoryStorage()
-	// 设置存储实现
-	m.SetHistoryStorage(memStorage)
-	// 开始定期收集系统指标(每15秒)
+	m.SetHistoryStorage(metrics.NewMemoryStorage())
 	m.StartMetricsCollection(15 * time.Second)
-	// 注册 metrics 中间件
+	service.SetMetricsManager(m)
+	return declare(m, handler), nil
+}
+
+func declare(m *metrics.Metrics, handler *response.Handler) []endpoint.Operation {
+	router := endpoint.NewScope()
+	router.Use(middleware.AccessLogger(), endpoint.Recover())
+	router.GET("/swagger/*any", swagger)
 	router.Use(middleware.MetricsMiddleware(m))
 	// 注册 prometheus metrics 接口
 	router.GET("/metrics", endpoint.HTTP(promhttp.Handler()))
-
-	// 设置metrics管理器到系统监控服务
-	service.SetMetricsManager(m)
 
 	// 添加静态文件路由
 	router.StaticFile("/metrics-viewer", "./static/metrics-viewer.html")
@@ -66,8 +62,6 @@ func RouterInit() *endpoint.Catalog {
 		c.File("./files" + filepath)
 	})
 
-	// router.GET("/swagger/*any", swagger)
-
 	router.Use(middleware.Cors())
 	// Credential routes precede full-body operation logging and ordinary JWT auth.
 	api.RegisterBrokerAIToolRoutes(router)
@@ -75,51 +69,13 @@ func RouterInit() *endpoint.Catalog {
 	api.RegisterMarketInstallProviderRoutes(router)
 	api.RegisterDictionaryAuthorizationRoutes(router)
 	router.Use(api.BrokerCommandPlanBodyLimits())
-	// 初始化响应处理器
-	handler, err := response.NewHandler("configs/messages.yaml", "configs/messages_str.yaml")
-	if err != nil {
-		logrus.Fatalf("初始化响应处理器失败: %v", err)
-	}
-
-	controllers := new(api.Controller)
+	controllers := api.Controllers
 	// This read-only identity assertion carries the original user token. Keep
 	// it outside operation-log middleware and require JWT session validation.
 	router.GET("/api/v1/auth/sso/identity", middleware.JWTAuth(), api.PlatformSSOIdentity)
-	router.GET("/api/v1/auth/session-status", middleware.CommunitySessionStatus)
-	router.GET("/api/v1/notification/session-context", middleware.JWTAuth(), controllers.NotificationIdentityApi.SessionContext)
 	// Dedicated deployment credentials protect these reads. Mount them before
 	// operation logging so credentials and member contact details are excluded.
 	reader := api.NewNotificationMemberReaderFromEnv()
-	// Explicit legacy capabilities: optional sign-in is disabled until the
-	// deployment switches its single authentication owner and ingress together.
-	for _, path := range []string{"/api/v1/auth/login-options", "/api/v1/auth/external/providers"} {
-		router.GET(path, func(c *endpoint.Call) {
-			c.Header("Cache-Control", "no-store")
-			if os.Getenv("TP_AUTH_OWNER") == "encore" {
-				c.JSON(503, map[string]any{"code": 503, "message": "authentication routing is not configured"})
-				return
-			}
-			var data any = map[string]any{"password": map[string]any{"enabled": true}, "external": map[string]any{"enabled": false, "providers": []any{}}, "bindings": map[string]any{"enabled": false}}
-			if c.Request.URL.Path == "/api/v1/auth/external/providers" {
-				data = []any{}
-			}
-			c.JSON(200, map[string]any{"code": 200, "message": "success", "data": data})
-		})
-	}
-	router.GET("/api/v1/auth/admin/providers", middleware.JWTAuth(), func(c *endpoint.Call) {
-		v, ok := c.Get("claims")
-		claims, valid := v.(*utils.UserClaims)
-		if !ok || !valid || claims.Authority != "SYS_ADMIN" || claims.Delegated {
-			c.JSON(403, map[string]any{"code": 403, "message": "Forbidden"})
-			return
-		}
-		c.Header("Cache-Control", "no-store")
-		if os.Getenv("TP_AUTH_OWNER") == "encore" {
-			c.JSON(503, map[string]any{"code": 503, "message": "authentication routing is not configured"})
-			return
-		}
-		c.JSON(200, map[string]any{"code": 200, "message": "success", "data": map[string]any{"editable": false, "reason": "native_auth_not_enabled", "providers": []any{}, "callbackUrl": ""}})
-	})
 	router.GET("/api/v1/notification/source-members/:id", reader.GetMemberContact)
 	router.GET("/api/v1/notification/source-app-members/:id", reader.GetAppMemberDevices)
 	router.GET("/api/v1/notification/source-app-devices/:id", reader.GetAppDevice)
@@ -129,8 +85,6 @@ func RouterInit() *endpoint.Catalog {
 
 	// 记录操作日志
 	router.Use(middleware.OperationLogs())
-	// 全局使用
-	global.ResponseHandler = handler
 	// 命令受理守卫必须在响应中间件之外。
 	//
 	// 它要记录"这次下发返回了什么"，重试时原样回放。如果它注册在响应中间件
@@ -146,29 +100,23 @@ func RouterInit() *endpoint.Catalog {
 	router.GET("/api/v1/system/health/status", middleware.JWTAuth(), api.SystemHealthStatus)
 	router.GET("/health", controllers.SystemApi.HealthCheck)
 
-	api := router.Group("api")
+	apiRoot := router.Group("api")
 	{
-		// 无需权限校验
-		v1 := api.Group("v1")
+		// 插件使用独立的实例身份，其余公开入口按各自契约鉴权。
+		v1 := apiRoot.Group("v1")
 		{
-			// v1.GET("notice/test", controllers.NoticeTest)
-			v1.POST("plugin/heartbeat", middleware.ManagedPluginRuntimeOrLegacy(), controllers.Heartbeat)
-			v1.POST("plugin/device/config", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandleDeviceConfigForProtocolPlugin)
-			v1.POST("plugin/modbus/direct-devices", middleware.RequireManagedPluginRuntime(), controllers.ManagedModbusDirectDevices)
-			v1.POST("plugin/devices", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandleDeviceConfigForProtocolPluginByProtocolType)
-			v1.POST("plugin/service/access/list", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandlePluginServiceAccessList)
-			v1.POST("plugin/service/access", middleware.ManagedPluginRuntimeOrLegacy(), controllers.HandlePluginServiceAccess)
-			v1.POST("plugin/commands/claim", middleware.RequireManagedPluginRuntime(), pluginidentity.PluginClaimCommand)
-			v1.POST("plugin/commands/complete", middleware.RequireManagedPluginRuntime(), pluginidentity.PluginCompleteCommand)
-			v1.POST("login", controllers.Login)
-			v1.GET("verification/code", controllers.HandleVerificationCode)
-			v1.POST("reset/password", controllers.ResetPassword)
+			pluginIdentity := middleware.RequireManagedPluginRuntime()
+			v1.POST("plugin/heartbeat", pluginIdentity, controllers.Heartbeat)
+			v1.POST("plugin/device/config", pluginIdentity, controllers.HandleDeviceConfigForProtocolPlugin)
+			v1.POST("plugin/modbus/direct-devices", pluginIdentity, controllers.ManagedModbusDirectDevices)
+			v1.POST("plugin/devices", pluginIdentity, controllers.HandleDeviceConfigForProtocolPluginByProtocolType)
+			v1.POST("plugin/service/access/list", pluginIdentity, controllers.HandlePluginServiceAccessList)
+			v1.POST("plugin/service/access", pluginIdentity, controllers.HandlePluginServiceAccess)
+			v1.POST("plugin/commands/claim", pluginIdentity, api.PluginClaimCommand)
+			v1.POST("plugin/commands/complete", pluginIdentity, api.PluginCompleteCommand)
 			v1.GET("logo", controllers.HandleLogoList)
 			// 设备遥测（ws）
 			v1.GET("telemetry/datas/current/ws", controllers.TelemetryDataApi.ServeCurrentDataByWS)
-			// 设备在线离线状态（ws） - 兼容旧实现
-			v1.GET("device/online/status/ws", controllers.TelemetryDataApi.ServeDeviceStatusByWS)
-			// 设备在线离线状态（ws） - 新批量订阅实现（首次消息鉴权，支持 device_ids）
 			v1.GET("device/online/status/ws/batch", controllers.TelemetryDataApi.ServeDeviceOnlineStatusWS)
 			// 设备遥测keys（ws）
 			v1.GET("telemetry/datas/current/keys/ws", controllers.TelemetryDataApi.ServeCurrentDataByKey)
@@ -176,16 +124,6 @@ func RouterInit() *endpoint.Catalog {
 			v1.GET("systime", controllers.SystemApi.HandleSystime)
 			// 查询系统功能设置
 			v1.GET("sys_function", controllers.SysFunctionApi.HandleSysFcuntion)
-			// 租户邮箱注册
-			v1.POST("/tenant/email/register", controllers.UserApi.EmailRegister)
-			// 检查是否存在超管
-			v1.GET("/tenant/has-admin", controllers.UserApi.HasAdmin)
-			// 首次安装状态
-			v1.GET("/tenant/setup-state", controllers.UserApi.SetupState)
-			// 首次安装超管初始化（语义化新接口）
-			v1.POST("/tenant/super-admin/init", controllers.UserApi.InitSuperAdmin)
-			// 兼容旧版超管初始化接口
-			v1.POST("/tenant/market-register", controllers.UserApi.MarketRegister)
 			// 网关自动注册
 			v1.POST("/device/gateway-register", controllers.DeviceApi.GatewayRegister)
 			// 网关子设备注册
@@ -210,15 +148,6 @@ func RouterInit() *endpoint.Catalog {
 		v1.POST("/applications/node-red/session", nodered.Entry)
 		v1.GET("/applications/node-red/notification-policies", nodered.Policies)
 		v1.POST("/applications/node-red/notifications", nodered.Notify)
-		v1.GET("/automation/runtime", func(c *endpoint.Call) {
-			c.Header("Cache-Control", "no-store")
-			mode, err := uplink.CurrentAutomationMode()
-			if err != nil {
-				c.JSON(503, map[string]any{"code": 503, "message": "automation configuration invalid"})
-				return
-			}
-			c.JSON(200, map[string]any{"code": 200, "message": "success", "data": map[string]any{"mode": mode}})
-		})
 		// SSE服务
 		SSERouter(v1)
 
@@ -243,7 +172,7 @@ func RouterInit() *endpoint.Catalog {
 
 			apps.Model.DashboardMenu.Init(v1) // 仪表盘菜单绑定
 
-			pluginidentity.RegisterAlgorithms(v1)
+			api.RegisterAlgorithms(v1)
 			apps.Model.TelemetryData.InitTelemetryData(v1) // 遥测数据
 
 			apps.Model.AttributeData.InitAttributeData(v1) // 属性数据
@@ -258,26 +187,20 @@ func RouterInit() *endpoint.Catalog {
 
 			apps.Model.DeviceConfig.Init(v1) // 设备配置
 
-			v1.POST("plugin/runtime/identity", pluginidentity.IssuePluginRuntimeIdentity)
-			v1.POST("plugin/runtime/identity/revoke", pluginidentity.RevokePluginRuntimeIdentity)
+			v1.POST("plugin/runtime/identity", api.IssuePluginRuntimeIdentity)
+			v1.POST("plugin/runtime/identity/revoke", api.RevokePluginRuntimeIdentity)
 			// Plugin one-click installation (platform administrator; tenants configure their own service access points)
-			v1.GET("plugin/catalog", pluginidentity.PluginInstallCatalog)
-			v1.GET("plugin/installs", pluginidentity.PluginInstallList)
-			v1.POST("plugin/installs", pluginidentity.PluginInstallCreate)
-			v1.GET("plugin/installs/:id", pluginidentity.PluginInstallGet)
-			v1.PUT("plugin/installs/:id/config", pluginidentity.PluginInstallConfig)
-			v1.POST("plugin/installs/:id/enable", pluginidentity.PluginInstallEnable)
-			v1.POST("plugin/installs/:id/disable", pluginidentity.PluginInstallDisable)
-			v1.POST("plugin/installs/:id/retry", pluginidentity.PluginInstallRetry)
-			v1.DELETE("plugin/installs/:id", pluginidentity.PluginInstallUninstall)
+			v1.GET("plugin/catalog", api.PluginInstallCatalog)
+			v1.GET("plugin/installs", api.PluginInstallList)
+			v1.POST("plugin/installs", api.PluginInstallCreate)
+			v1.GET("plugin/installs/:id", api.PluginInstallGet)
+			v1.PUT("plugin/installs/:id/config", api.PluginInstallConfig)
+			v1.POST("plugin/installs/:id/enable", api.PluginInstallEnable)
+			v1.POST("plugin/installs/:id/disable", api.PluginInstallDisable)
+			v1.POST("plugin/installs/:id/retry", api.PluginInstallRetry)
+			v1.DELETE("plugin/installs/:id", api.PluginInstallUninstall)
 
 			apps.Model.DataScript.Init(v1) // 数据处理脚本
-
-			apps.Model.Alarm.Init(v1) // 告警模块
-
-			apps.Model.Scene.Init(v1) // 场景
-
-			apps.Model.SceneAutomations.Init(v1) // 场景联动
 
 			apps.Model.SysFunction.Init(v1) // 功能设置
 
@@ -288,31 +211,14 @@ func RouterInit() *endpoint.Catalog {
 			apps.Model.MessagePush.Init(v1)
 
 			// 初始化系统监控路由
-			apps.Model.SystemMonitor.InitSystemMonitor(v1, m)
+			apps.Model.SystemMonitor.InitSystemMonitor(v1)
 
-			// A30 旧客户端兼容适配，影子挂载。
-			//
-			// 只在 AUTOMATION_COMPAT_MODE=shadow 时注册，路径是 /api/v1/compat/*，
-			// 旧引擎继续服务真正的旧路径，所以这一步不会让任何设备被执行两次。
-			// 接管（把适配器挂到 /api/v1/scene 等真实路径上）属于 A33，届时同一个
-			// 提交里要删掉 apps.Model.Scene / SceneAutomations / Alarm 的旧注册，
-			// 否则重复注册会导致启动失败。
-			if compatCfg, err := automationcompat.ConfigFromEnv(); err != nil {
-				logrus.Warnf("自动化兼容适配未启用：%v", err)
-			} else if compatCfg.Mode == automationcompat.ModeShadow {
-				automationcompat.MountShadow(v1, automationcompat.NewHandlers(automationcompat.Deps{
-					Core:   automationcompat.NewCoreClient(compatCfg.CoreBaseURL, compatCfg.Timeout),
-					Sunset: compatCfg.Sunset,
-				}))
-				logrus.Infof("自动化兼容适配已挂载到 /api/v1/compat，到期日 %s",
-					compatCfg.Sunset.Format("2006-01-02"))
-			}
 			// 数据转发（北向服务）
 			apps.Model.Northbound.InitNorthbound(v1)
 		}
 	}
 
-	return router
+	return router.Operations()
 }
 
 // Expose only the bundled UI and the generated specification.

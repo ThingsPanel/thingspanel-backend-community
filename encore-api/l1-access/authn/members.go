@@ -17,7 +17,7 @@ func serveMembers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authentication unavailable", 503)
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && origin != runtime.Origin {
+	if !runtime.AllowsOrigin(r) {
 		http.Error(w, "forbidden", 403)
 		return
 	}

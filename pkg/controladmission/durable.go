@@ -330,9 +330,6 @@ func ValidateDurableCommandSnapshot(ctx context.Context, tx *gorm.DB, row broker
 	if err := json.Unmarshal(row.Payload, &prepared); err != nil {
 		return fmt.Errorf("decode prepared command receipt: %w", err)
 	}
-	if prepared.LegacyTelemetryID && prepared.Message.Type != downlink.MessageTypeTelemetry {
-		return brokercommands.ErrRejected
-	}
 	if prepared.ConfigurationSHA256 == "" || len(prepared.Encoded) == 0 || len(prepared.Encoded) > brokercommands.MaxCommandPayload {
 		return fmt.Errorf("%w: prepared command is incomplete", brokercommands.ErrRejected)
 	}

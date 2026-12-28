@@ -78,11 +78,6 @@ func TestSharedHTTPInstallationScope(t *testing.T) {
 	for _, state := range []string{plugininstall.StateInstalled, plugininstall.StateFailed, plugininstall.StateUninstalled} {
 		db.Model(&row).Updates(map[string]interface{}{"state": state, "desired": plugininstall.DesiredDisabled})
 		check("tenant-a", id, false)
-		if !legacyHTTPClaimed("HTTP") {
-			t.Fatal("managed HTTP must not downgrade to legacy")
-		}
-	}
-	if legacyHTTPClaimed("ModbusTCP") {
-		t.Fatal("other protocols must stay compatible")
+
 	}
 }

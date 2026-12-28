@@ -44,8 +44,6 @@ func TestInstalledDingTalkWorker(t *testing.T) {
 	cloud.Start()
 	defer cloud.Close()
 	const jwtKey = "fixture-plugin-grant-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, _ := newMigratedTestStore(t)
 	privacyPath := filepath.Join(t.TempDir(), "infra.json")
 	if err := os.WriteFile(privacyPath, []byte(`{"log_config":"info"}`), 0600); err != nil {

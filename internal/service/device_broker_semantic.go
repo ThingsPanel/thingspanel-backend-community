@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"project/internal/dal"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,11 +110,7 @@ func ValidateBrokerSubject(ctx context.Context, claims *utils.UserClaims, token 
 	if err != nil || active != "1" {
 		return ErrBrokerSemanticUnauthorized
 	}
-	var user model.User
-	if err := global.DB.WithContext(ctx).Select("id", "tenant_id", "status", "authority").Where("id = ?", claims.ID).Take(&user).Error; err != nil {
-		return ErrBrokerSemanticUnauthorized
-	}
-	if user.Status == nil || *user.Status != "N" || user.TenantID == nil || strings.TrimSpace(*user.TenantID) != strings.TrimSpace(claims.TenantID) || user.Authority == nil || strings.ToUpper(strings.TrimSpace(*user.Authority)) != authority {
+	if !dal.NativeAccountCurrent(ctx, parsed) {
 		return ErrBrokerSemanticUnauthorized
 	}
 	return nil

@@ -40,7 +40,7 @@ func TestMemberEditSessionVersion(t *testing.T) {
 	} {
 		input := memberInput{ID: "member", Status: &tc.status, profileUpdate: profileUpdate{Name: "Renamed"}}
 		actor := User{ID: "admin", TenantID: tc.tenant, Authority: "TENANT_ADMIN"}
-		err = store.Transaction(func(tx *gorm.DB) error { return input.write(tx, actor, false, false, false, false) })
+		err = store.Transaction(func(tx *gorm.DB) error { return input.write(tx, actor, false, false) })
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("status %s: %v", tc.status, err)
 		}

@@ -59,9 +59,9 @@ func lookupHTTPPermissionFixture(t *testing.T) (*gorm.DB, *casbin.Enforcer) {
 	return db, enforcer
 }
 
-func lookupHTTPTestEngine(claims interface{}) *endpoint.Catalog {
+func lookupHTTPTestEngine(claims interface{}) http.Handler {
 
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
 	engine.Use(func(c *endpoint.Call) {
 		if claims != nil {
@@ -70,7 +70,7 @@ func lookupHTTPTestEngine(claims interface{}) *endpoint.Catalog {
 		c.Next()
 	})
 	engine.GET("/api/v1/device/market/bundles/installation-operations", (&DeviceApi{}).QueryBundleInstallationOperation)
-	return engine
+	return engine.HTTPHandler()
 }
 
 func TestMarketInstallationLookupHTTPUsesOriginalQueryKey(t *testing.T) {

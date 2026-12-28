@@ -271,10 +271,9 @@ func TestPluginGrantDecoderAcceptsOwnerBound256Targets(t *testing.T) {
 	}
 }
 
-func TestLegacyProtocolTelemetryUsesFiniteOwnerAliasAndBothEpochs(t *testing.T) {
+func TestProtocolTelemetryRequiresDeviceNumberAndBothEpochs(t *testing.T) {
 	grant := testPluginServiceGrant()
 	target := &grant.PluginTargets[0]
-	target.LegacyTelemetryID = true
 	target.Kind = bc.PrincipalGateway
 	target.TransportDeviceID = "root-a"
 	target.TransportRouteEpoch = 9
@@ -286,24 +285,24 @@ func TestLegacyProtocolTelemetryUsesFiniteOwnerAliasAndBothEpochs(t *testing.T) 
 	root.TransportRouteEpoch = 9
 	grant.PluginTargets = append(grant.PluginTargets, root)
 	target = &grant.PluginTargets[0]
-	topic := target.TopicPrefix + "devices/telemetry/control/" + target.DeviceID
+	topic := target.TopicPrefix + "gateway/telemetry/control/" + target.DeviceNumber
 	grant.Policy.Subscribe = append(grant.Policy.Subscribe, topic)
 	d := commandDriver(t, grant)
-	if !d.Authorize(1, 4, target.TopicPrefix+"#", 0, 1, false) {
-		t.Fatal("legacy SDK subscription request denied")
+	if d.Authorize(1, 4, target.TopicPrefix+"#", 0, 1, false) {
+		t.Fatal("unbounded subscription allowed")
 	}
 	if d.Authorize(1, 1, target.TopicPrefix+"devices/telemetry/control/other", 10, 1, false) {
 		t.Fatal("broad SDK subscription expanded actual READ scope")
 	}
 	now := time.Now()
-	frame := bc.CommandFrame{LegacyTelemetryID: true, CommandID: "cmd-1", TenantID: target.TenantID, TargetDeviceID: target.DeviceID, TargetDeviceNumber: target.DeviceNumber, RouteEpoch: target.RouteEpoch, TransportDeviceID: target.TransportDeviceID, TransportRouteEpoch: 9, MappingVersion: target.MappingVersion, CanonicalTopic: target.TopicPrefix + "gateway/telemetry/control/" + target.DeviceNumber, WireTopic: topic, ExpiresAt: now.Add(time.Minute).UnixMilli(), Payload: []byte(`{"value":1}`)}
+	frame := bc.CommandFrame{CommandID: "cmd-1", TenantID: target.TenantID, TargetDeviceID: target.DeviceID, TargetDeviceNumber: target.DeviceNumber, RouteEpoch: target.RouteEpoch, TransportDeviceID: target.TransportDeviceID, TransportRouteEpoch: 9, MappingVersion: target.MappingVersion, CanonicalTopic: target.TopicPrefix + "gateway/telemetry/control/" + target.DeviceNumber, WireTopic: topic, ExpiresAt: now.Add(time.Minute).UnixMilli(), Payload: []byte(`{"value":1}`)}
 	body, err := bc.EncodeCommandFrame(frame, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wire, changed, err := d.Outgoing(1, topic, body, 1, false)
 	if err != nil || !changed || string(wire) != `{"value":1}` {
-		t.Fatalf("legacy durable delivery failed: %s %v %v", wire, changed, err)
+		t.Fatalf("durable delivery failed: %s %v %v", wire, changed, err)
 	}
 	frame.TransportRouteEpoch = 8
 	body, err = bc.EncodeCommandFrame(frame, now)
@@ -314,7 +313,8 @@ func TestLegacyProtocolTelemetryUsesFiniteOwnerAliasAndBothEpochs(t *testing.T) 
 		t.Fatal("stale physical transport epoch delivered")
 	}
 	frame.TransportRouteEpoch = 9
-	frame.LegacyTelemetryID = false
+	topic = target.TopicPrefix + "devices/telemetry/control/" + target.DeviceID
+	frame.WireTopic = topic
 	frame.CanonicalTopic = ""
 	frame.TargetDeviceNumber = ""
 	body, err = bc.EncodeCommandFrame(frame, now)
@@ -322,6 +322,6 @@ func TestLegacyProtocolTelemetryUsesFiniteOwnerAliasAndBothEpochs(t *testing.T) 
 		t.Fatal(err)
 	}
 	if _, _, err := d.Outgoing(1, topic, body, 1, false); err == nil {
-		t.Fatal("device-ID alias accepted without explicit legacy proof")
+		t.Fatal("device-ID alias accepted")
 	}
 }

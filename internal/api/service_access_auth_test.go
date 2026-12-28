@@ -26,7 +26,7 @@ func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
 	} {
 		for _, wrongType := range []bool{false, true} {
 			t.Run(tc.method+"/wrongType="+strconv.FormatBool(wrongType), func(t *testing.T) {
-				engine := endpoint.NewCatalog()
+				engine := endpoint.NewScope()
 				engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
 				engine.Use(func(c *endpoint.Call) {
 					if wrongType {
@@ -43,7 +43,7 @@ func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
 				req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 				req.Header.Set("Content-Type", "application/json")
 				res := httptest.NewRecorder()
-				engine.ServeHTTP(res, req)
+				engine.HTTPHandler().ServeHTTP(res, req)
 				var envelope struct {
 					Code int `json:"code"`
 				}
@@ -60,7 +60,7 @@ func TestServiceAccessHTTPRejectsMissingOrInvalidClaims(t *testing.T) {
 
 func TestServiceAccessHTTPRejectsConflictingOperationKeys(t *testing.T) {
 
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use((&response.Handler{ErrManager: errcode.NewErrorManager("", "")}).Middleware())
 	engine.Use(func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: "subject", TenantID: "tenant"})
@@ -71,7 +71,7 @@ func TestServiceAccessHTTPRejectsConflictingOperationKeys(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "header-key")
 	res := httptest.NewRecorder()
-	engine.ServeHTTP(res, req)
+	engine.HTTPHandler().ServeHTTP(res, req)
 	var envelope struct {
 		Code int `json:"code"`
 	}

@@ -19,17 +19,6 @@ type CreateUserReq struct {
 	Address         *CreateUserAddressReq `json:"address" validate:"omitempty"`                   // 地址信息
 }
 
-type LoginReq struct {
-	Email    string `json:"email" validate:"required" example:"test@test.cn"`            // 登录账号(输入邮箱或者手机号)
-	Password string `json:"password" validate:"required,min=6,max=512" example:"123456"` // 密码
-	Salt     string `json:"salt" validate:"omitempty,max=512"`                           // 随机盐(如果在超管设置了前端RSA加密则需要上送)
-}
-
-type LoginRsp struct {
-	Token     *string `gorm:"column:token" json:"token"` // 登录凭证
-	ExpiresIn int64   `json:"expires_in"`                // 过期时间(单位:秒)
-}
-
 type UserListReq struct {
 	PageReq
 	Email         *string `json:"email" form:"email" validate:"omitempty"`                                                                              // 邮箱
@@ -103,56 +92,6 @@ type UpdateUserReq struct {
 	Timezone        *string               `json:"timezone" validate:"omitempty,max=50"`           // 所在时区
 	DefaultLanguage *string               `json:"default_language" validate:"omitempty,max=10"`   // 默认语言
 	Address         *UpdateUserAddressReq `json:"address" validate:"omitempty"`                   // 地址信息
-}
-
-type UpdateUserInfoReq struct {
-	ID        string     `json:"id" validate:"required"`                      // 主键ID
-	Name      *string    `json:"name" validate:"omitempty,min=2,max=50"`      // 姓名
-	Remark    *string    `json:"remark" validate:"omitempty,max=255"`         // 备注
-	Password  *string    `json:"password" validate:"omitempty,min=6,max=255"` // 密码
-	UpdatedAt *time.Time `json:"updated_at" validate:"omitempty"`             // 更新时间
-	Salt      string     `json:"salt"`
-}
-
-type TransformUserReq struct {
-	BecomeUserID string `json:"become_user_id" validate:"required,uuid"` // 用户ID
-}
-
-type ResetPasswordReq struct {
-	Email      string `json:"email" validate:"required,email"`            // 邮箱
-	VerifyCode string `json:"verify_code" validate:"required"`            // 验证码
-	Password   string `json:"password" validate:"required,min=6,max=255"` // 新密码
-}
-
-type EmailRegisterReq struct {
-	Email           string  `json:"email" validate:"required,email"` // 邮箱
-	VerifyCode      string  `json:"verify_code" validate:"required"` // 验证码
-	Password        string  `json:"password" validate:"required"`    // 新密码
-	ConfirmPassword *string `json:"confirm_password" validate:"omitempty"`
-	PhoneNumber     string  `json:"phone_number" validate:"required"` // 手机号码
-	PhonePrefix     string  `json:"phone_prefix" validate:"required"` // 手机前缀
-	Salt            *string `json:"salt" validate:"omitempty"`        // 随机盐
-}
-
-// SuperAdminInitReq 首次安装超管初始化请求
-type SuperAdminInitReq struct {
-	Email            string `json:"email" validate:"required,email"`                       // 超管登录用户名（邮箱）
-	Password         string `json:"password" validate:"required,min=6"`                    // 超管密码
-	ConfirmPassword  string `json:"confirm_password,omitempty" validate:"omitempty,min=6"` // 确认密码；旧客户端可不传
-	MarketRegistered bool   `json:"market_registered,omitempty"`                           // 旧版市场回流字段，仅保留请求兼容
-	MarketEmail      string `json:"market_email,omitempty" validate:"omitempty,email"`     // 旧版市场回流字段，仅保留请求兼容
-	MarketSource     string `json:"market_source,omitempty"`                               // 旧版市场回流字段，仅保留请求兼容
-}
-
-// MarketRegisterReq 兼容旧接口命名（/tenant/market-register）
-type MarketRegisterReq = SuperAdminInitReq
-
-// TenantSetupStateRsp 首次安装/注册态
-type TenantSetupStateRsp struct {
-	HasAdmin          bool   `json:"has_admin"`                     // 是否已有超管
-	Entry             string `json:"entry"`                         // login | register
-	MarketBaseURL     string `json:"market_base_url,omitempty"`     // 市场基础地址
-	MarketRegisterURL string `json:"market_register_url,omitempty"` // 市场注册页地址
 }
 
 type CreateUserAddressReq struct {

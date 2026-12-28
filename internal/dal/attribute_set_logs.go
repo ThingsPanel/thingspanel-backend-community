@@ -14,10 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func downlinkLogState(db *gorm.DB, durable bool, intents []string) (query *gorm.DB, status, errorMessage, deliveryState string) {
-	if !durable {
-		return db, "a.status", "a.error_message", "''"
-	}
+func downlinkLogState(db *gorm.DB, intents []string) (query *gorm.DB, status, errorMessage, deliveryState string) {
 	// Legacy message IDs can be short strings. Cast only UUIDs and preserve the queue primary-key lookup.
 	query = db.Joins(`LEFT JOIN broker_command_requests AS c
 			ON c.id = CASE WHEN a.message_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
@@ -35,12 +32,12 @@ func downlinkLogState(db *gorm.DB, durable bool, intents []string) (query *gorm.
 	return query, status, errorMessage, deliveryState
 }
 
-func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq, durable bool) (int64, []*model.AttributeSetLogEntry, error) {
+func GetAttributeSetLogsDataListByPage(req model.GetAttributeSetLogsListByPageReq) (int64, []*model.AttributeSetLogEntry, error) {
 	var count int64
 	var list []*model.AttributeSetLogEntry
 	queryBuilder, status, errorMessage, deliveryState := downlinkLogState(
 		global.DB.Table("attribute_set_logs AS a").Where("a.device_id = ?", req.DeviceId),
-		durable, []string{"control.attribute", "expected.attribute"},
+		[]string{"control.attribute", "expected.attribute"},
 	)
 	if req.Status != nil {
 		queryBuilder = queryBuilder.Where("("+status+") = ?", *req.Status)

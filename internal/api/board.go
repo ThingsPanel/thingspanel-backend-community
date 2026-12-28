@@ -3,10 +3,9 @@ package api
 import (
 	model "project/internal/model"
 	service "project/internal/service"
+	"project/pkg/endpoint"
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
-
-	"project/pkg/endpoint"
 )
 
 type BoardApi struct{}
@@ -202,44 +201,6 @@ func (*BoardApi) HandleUserInfo(c *endpoint.Call) {
 		delete(dataMap, "password")
 	}
 	c.Set("data", data)
-}
-
-// UpdateUserInfo 更新个人信息
-// @Router   /api/v1/board/user/update [post]
-func (*BoardApi) UpdateUserInfo(c *endpoint.Call) {
-	var param model.UsersUpdateReq
-	if !BindAndValidate(c, &param) {
-		return
-	}
-
-	userClaims := c.MustGet("claims").(*utils.UserClaims)
-
-	users := service.UsersService{}
-	err := users.UpdateTenantInfo(c, userClaims, &param)
-	if err != nil {
-		c.Error(err)
-		return
-	}
-	c.Set("data", nil)
-}
-
-// UpdateUserInfoPassword 更新个人密码
-// @Router   /api/v1/board/user/update/password [post]
-func (*BoardApi) UpdateUserInfoPassword(c *endpoint.Call) {
-	var param model.UsersUpdatePasswordReq
-	if !BindAndValidate(c, &param) {
-		return
-	}
-
-	userClaims := c.MustGet("claims").(*utils.UserClaims)
-
-	users := service.UsersService{}
-	err := users.UpdateTenantInfoPassword(c, userClaims, &param)
-	if err != nil {
-		c.Error(err)
-		return
-	}
-	c.Set("data", nil)
 }
 
 // GetDeviceTrend 获取设备在线趋势

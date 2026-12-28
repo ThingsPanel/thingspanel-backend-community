@@ -7,6 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	redis "github.com/redis/go-redis/v9"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/viper"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -14,17 +21,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	mqttadapter "project/internal/adapter/mqttadapter"
 	"project/internal/brokercommands"
 	bc "project/internal/brokercontract"
 	"project/internal/brokercontrol"
 	"project/internal/brokerstate"
-	"project/internal/downlink"
 	"project/internal/health"
 	"project/internal/model"
 	"project/internal/processor"
@@ -33,14 +34,10 @@ import (
 	"project/internal/storage"
 	"project/internal/uplink"
 	"project/pkg/global"
-
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-	redis "github.com/redis/go-redis/v9"
-	"github.com/sirupsen/logrus"
-	"github.com/spf13/viper"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 const (
@@ -255,8 +252,7 @@ func TestBrokerIngressNativeMosquittoOwnerPostgresE2E(t *testing.T) {
 		t.Fatalf("remember standard mapping for telemetry command: %v", err)
 	}
 	downlinkCtx, downlinkCancel := context.WithCancel(ctx)
-	downlinkBus := downlink.NewBus(16)
-	downlinkService := &DownlinkServiceWrapper{bus: downlinkBus, ctx: downlinkCtx, cancel: downlinkCancel, logger: log, processor: processor.NewScriptProcessor()}
+	downlinkService := &DownlinkServiceWrapper{ctx: downlinkCtx, cancel: downlinkCancel, logger: log}
 	app.downlinkService = downlinkService
 	if err := downlinkService.Start(); err != nil {
 		t.Fatalf("start native durable downlink worker: %v", err)
@@ -273,18 +269,6 @@ func TestBrokerIngressNativeMosquittoOwnerPostgresE2E(t *testing.T) {
 		}{topic: msg.Topic(), payload: append([]byte(nil), msg.Payload()...)}
 	}), 5*time.Second); err != nil {
 		t.Fatalf("subscribe device for TEL automation command: %v", err)
-	}
-	sceneID, conditionID, actionID := "scene-native-telemetry-e2e", "condition-native-telemetry-e2e", "action-native-telemetry-e2e"
-	if err := db.Create(&model.SceneAutomation{ID: sceneID, Name: "native telemetry automation", Enabled: "Y", TenantID: nativeE2ETenant, Creator: "fixture", Updator: "fixture", CreatedAt: time.Now().UTC()}).Error; err != nil {
-		t.Fatal(err)
-	}
-	telType, telParam, telOperator := "TEL", "temperature", ">"
-	if err := db.Create(&model.DeviceTriggerCondition{ID: conditionID, SceneAutomationID: sceneID, Enabled: "Y", GroupID: "g1", TriggerConditionType: model.DEVICE_TRIGGER_CONDITION_TYPE_ONE, TriggerSource: stringPtr(nativeE2EDevice), TriggerParamType: &telType, TriggerParam: &telParam, TriggerOperator: &telOperator, TriggerValue: "20", TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
-	}
-	actionType, actionParam, actionValue := "CMD", "setPower", `{"method":"setPower","params":{"value":99}}`
-	if err := db.Create(&model.SceneActionInfo{ID: actionID, SceneID: sceneID, ActionTarget: nativeE2EDevice, ActionType: model.AUTOMATE_ACTION_TYPE_ONE, ActionParamType: &actionType, ActionParam: &actionParam, ActionValue: &actionValue, CreatedAt: time.Now().UTC(), TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
 	}
 	publishNativeE2E(t, ctx, deviceClient, "devices/telemetry", []byte(`{"temperature":22.4}`))
 	waitNativeE2E(t, 10*time.Second, "trusted telemetry sample, current value, and activity", func() bool {
@@ -304,20 +288,7 @@ func TestBrokerIngressNativeMosquittoOwnerPostgresE2E(t *testing.T) {
 	if telemetryCurrent.NumberV == nil || *telemetryCurrent.NumberV != 22.4 {
 		t.Fatalf("telemetry current value=%v, want 22.4", telemetryCurrent.NumberV)
 	}
-	var planned struct{ CommandID, State string }
-	waitNativeE2E(t, 10*time.Second, "TEL automation durable command", func() bool {
-		return db.Table("broker_automation_actions").Select("command_id,state").Where("effect_id IN (SELECT id FROM broker_ingress_effects WHERE effect_kind='automation' AND receipt_id IN (SELECT id FROM broker_ingress_receipts WHERE stream='telemetry_sample' AND tenant_id=? AND device_id=?))", nativeE2ETenant, nativeE2EDevice).Take(&planned).Error == nil
-	})
-	if planned.State != "accepted" {
-		t.Fatalf("TEL automation action state=%q", planned.State)
-	}
-	var cmd brokercommands.Row
-	if err := db.Where("id=? AND tenant_id=?", planned.CommandID, nativeE2ETenant).Take(&cmd).Error; err != nil {
-		t.Fatal(err)
-	}
-	if cmd.CallerID != "automation:"+sceneID || cmd.Intent != "automation.command" {
-		t.Fatalf("TEL automation command used unexpected caller/intent: %q/%q", cmd.CallerID, cmd.Intent)
-	}
+	planned := waitNativeOwnerCommand(t, db, "telemetry")
 	var delivered struct {
 		topic   string
 		payload []byte
@@ -327,63 +298,35 @@ func TestBrokerIngressNativeMosquittoOwnerPostgresE2E(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("device received no TEL automation command; broker log: %s", nativeE2ETail(brokerLog))
 	}
-	if wantTopic := "devices/command/native-e2e-number/" + planned.CommandID; delivered.topic != wantTopic {
+	if wantTopic := "devices/command/native-e2e-number/" + planned.ID; delivered.topic != wantTopic {
 		t.Fatalf("TEL command topic=%q, want %q", delivered.topic, wantTopic)
 	}
 	var commandWire map[string]any
 	if err := json.Unmarshal(delivered.payload, &commandWire); err != nil || commandWire["method"] != "setPower" || commandWire["params"].(map[string]any)["value"] != float64(99) {
 		t.Fatalf("TEL command wire payload=%s err=%v", delivered.payload, err)
 	}
-	publishNativeE2E(t, ctx, deviceClient, "devices/command/response/"+planned.CommandID, []byte(`{"result":0}`))
+	publishNativeE2E(t, ctx, deviceClient, "devices/command/response/"+planned.ID, []byte(`{"result":0}`))
 	waitNativeE2E(t, 10*time.Second, "TEL automation command device ACK", func() bool {
 		var state string
-		return db.Table("broker_command_requests").Select("state").Where("id=? AND tenant_id=?", planned.CommandID, nativeE2ETenant).Scan(&state).Error == nil && state == brokercommands.StateDeviceReportedSuccess
+		return db.Table("broker_command_requests").Select("state").Where("id=? AND tenant_id=?", planned.ID, nativeE2ETenant).Scan(&state).Error == nil && state == brokercommands.StateDeviceReportedSuccess
 	})
 
-	// ATTR follows the reliable receipt worker, then the same durable planner and
-	// command dispatcher. Keep this distinct from the planner-only ATTR vectors.
-	attrScene, attrCondition, attrAction := "scene-native-attribute-e2e", "condition-native-attribute-e2e", "action-native-attribute-e2e"
-	if err := db.Create(&model.SceneAutomation{ID: attrScene, Name: "native attribute automation", Enabled: "Y", TenantID: nativeE2ETenant, Creator: "fixture", Updator: "fixture", CreatedAt: time.Now().UTC()}).Error; err != nil {
-		t.Fatal(err)
-	}
-	attrType, attrParam, attrOperator := "ATTR", "humidity", ">"
-	if err := db.Create(&model.DeviceTriggerCondition{ID: attrCondition, SceneAutomationID: attrScene, Enabled: "Y", GroupID: "g1", TriggerConditionType: model.DEVICE_TRIGGER_CONDITION_TYPE_ONE, TriggerSource: stringPtr(nativeE2EDevice), TriggerParamType: &attrType, TriggerParam: &attrParam, TriggerOperator: &attrOperator, TriggerValue: "60", TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
-	}
-	attrActionType, attrActionParam, attrActionValue := "CMD", "setPower", `{"method":"setPower","params":{"value":77}}`
-	if err := db.Create(&model.SceneActionInfo{ID: attrAction, SceneID: attrScene, ActionTarget: nativeE2EDevice, ActionType: model.AUTOMATE_ACTION_TYPE_ONE, ActionParamType: &attrActionType, ActionParam: &attrActionParam, ActionValue: &attrActionValue, CreatedAt: time.Now().UTC(), TenantID: nativeE2ETenant}).Error; err != nil {
-		t.Fatal(err)
-	}
 	attrMessageID := "attr-native-automation"
 	publishNativeE2E(t, ctx, deviceClient, "devices/attributes/"+attrMessageID, []byte(`{"humidity":72}`))
-	var receiptCount, effectCount, actionCount int64
+	var receiptCount, effectCount int64
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		_ = db.Table("broker_ingress_receipts").Where("tenant_id=? AND device_id=? AND stream='attribute' AND metadata->>'message_id'=? AND state='processed'", nativeE2ETenant, nativeE2EDevice, attrMessageID).Count(&receiptCount).Error
 		_ = db.Table("broker_ingress_effects").Where("tenant_id=? AND device_id=? AND effect_kind='automation' AND receipt_id IN (SELECT id FROM broker_ingress_receipts WHERE metadata->>'message_id'=?)", nativeE2ETenant, nativeE2EDevice, attrMessageID).Count(&effectCount).Error
-		_ = db.Table("broker_automation_actions").Where("scene_id=? AND state='accepted' AND effect_id IN (SELECT id FROM broker_ingress_effects WHERE receipt_id IN (SELECT id FROM broker_ingress_receipts WHERE metadata->>'message_id'=?))", attrScene, attrMessageID).Count(&actionCount).Error
-		if receiptCount == 1 && effectCount == 1 && actionCount == 1 {
+		if receiptCount == 1 && effectCount == 1 {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if receiptCount != 1 || effectCount != 1 || actionCount != 1 {
-		t.Fatalf("ATTR receipt/effect/action counts=%d/%d/%d", receiptCount, effectCount, actionCount)
+	if receiptCount != 1 || effectCount != 1 {
+		t.Fatalf("ATTR receipt/effect counts=%d/%d", receiptCount, effectCount)
 	}
-	var attrCommand struct {
-		CommandID string `gorm:"column:command_id"`
-		State     string `gorm:"column:state"`
-	}
-	if err := db.Table("broker_automation_actions").Select("command_id,state").Where("scene_id=? AND effect_id IN (SELECT id FROM broker_ingress_effects WHERE receipt_id IN (SELECT id FROM broker_ingress_receipts WHERE metadata->>'message_id'=?))", attrScene, attrMessageID).Take(&attrCommand).Error; err != nil {
-		t.Fatal(err)
-	}
-	var attrIssued brokercommands.Row
-	if err := db.Where("id=? AND tenant_id=?", attrCommand.CommandID, nativeE2ETenant).Take(&attrIssued).Error; err != nil {
-		t.Fatal(err)
-	}
-	if attrCommand.State != "accepted" || attrIssued.CallerID != "automation:"+attrScene || attrIssued.Intent != "automation.command" {
-		t.Fatalf("ATTR automation did not create machine command: state=%q caller=%q intent=%q", attrCommand.State, attrIssued.CallerID, attrIssued.Intent)
-	}
+	attrCommand := waitNativeOwnerCommand(t, db, "attribute")
 	var attrDelivery struct {
 		topic   string
 		payload []byte
@@ -393,17 +336,17 @@ func TestBrokerIngressNativeMosquittoOwnerPostgresE2E(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("device received no ATTR automation command; broker log: %s", nativeE2ETail(brokerLog))
 	}
-	if wantTopic := "devices/command/native-e2e-number/" + attrCommand.CommandID; attrDelivery.topic != wantTopic {
+	if wantTopic := "devices/command/native-e2e-number/" + attrCommand.ID; attrDelivery.topic != wantTopic {
 		t.Fatalf("ATTR command topic=%q, want %q", attrDelivery.topic, wantTopic)
 	}
 	var attrWire map[string]any
 	if err := json.Unmarshal(attrDelivery.payload, &attrWire); err != nil || attrWire["method"] != "setPower" || attrWire["params"].(map[string]any)["value"] != float64(77) {
 		t.Fatalf("ATTR command wire payload=%s err=%v", attrDelivery.payload, err)
 	}
-	publishNativeE2E(t, ctx, deviceClient, "devices/command/response/"+attrCommand.CommandID, []byte(`{"result":0}`))
+	publishNativeE2E(t, ctx, deviceClient, "devices/command/response/"+attrCommand.ID, []byte(`{"result":0}`))
 	waitNativeE2E(t, 10*time.Second, "ATTR automation command device ACK", func() bool {
 		var state string
-		return db.Table("broker_command_requests").Select("state").Where("id=? AND tenant_id=?", attrCommand.CommandID, nativeE2ETenant).Scan(&state).Error == nil && state == brokercommands.StateDeviceReportedSuccess
+		return db.Table("broker_command_requests").Select("state").Where("id=? AND tenant_id=?", attrCommand.ID, nativeE2ETenant).Scan(&state).Error == nil && state == brokercommands.StateDeviceReportedSuccess
 	})
 
 	// A valid command ACK updates its own row. A publish naming an ID belonging
@@ -595,7 +538,7 @@ func migrateNativeE2ESchema(t *testing.T, db *gorm.DB, root string) error {
 	)`).Error; err != nil {
 		return err
 	}
-	for _, filename := range []string{"001_broker_owner_tables.sql", "002_ledger.sql", "003_state.sql", "004_mapping_snapshots.sql", "005_ingress_effects.sql", "006_commands.sql", "007_state_projection.sql", "008_quarantine.sql", "009_automation_actions.sql", "010_telemetry_activity.sql", "011_safe_device_voucher.sql", "012_route_changes.sql", "013_command_plans.sql", "014_telemetry_evidence_index.sql", "015_expected_context.sql", "016_plugin_context.sql", "017_delegated_routes.sql", "018_native_runtime_registrations.sql", "019_native_runtime_credential_lifecycle.sql", "020_native_credential_leases.sql", "021_native_runtime_lifecycle.sql", "022_native_runtime_configuration.sql", "027_health_backlog.sql"} {
+	for _, filename := range []string{"../28.sql", "001_broker_owner_tables.sql", "002_ledger.sql", "003_state.sql", "004_mapping_snapshots.sql", "005_ingress_effects.sql", "006_commands.sql", "007_state_projection.sql", "008_quarantine.sql", "009_automation_actions.sql", "010_telemetry_activity.sql", "011_safe_device_voucher.sql", "012_route_changes.sql", "013_command_plans.sql", "014_telemetry_evidence_index.sql", "015_expected_context.sql", "016_plugin_context.sql", "017_delegated_routes.sql", "018_native_runtime_registrations.sql", "019_native_runtime_credential_lifecycle.sql", "020_native_credential_leases.sql", "021_native_runtime_lifecycle.sql", "022_native_runtime_configuration.sql", "023_automation_effect_dispatch_index.sql", "024_broker_children_lookup.sql", "025_telemetry_pipeline.sql", "026_telemetry_fanout.sql", "027_health_backlog.sql"} {
 		body, err := os.ReadFile(filepath.Join(root, "sql", "broker", filename))
 		if err != nil {
 			return fmt.Errorf("read broker migration %s: %w", filename, err)
@@ -733,6 +676,7 @@ func startNativeE2ERedis(t *testing.T, binary string) (*redis.Client, func()) {
 
 func setNativeE2EViper(t *testing.T, broker string) {
 	t.Helper()
+	configureNativeOwnerFixture(t)
 	values := map[string]string{"mqtt.broker": broker, "mqtt.user": "mqtt-e2e-service", "mqtt.pass": "e2e-service-password", "mqtt.client_id": "mqtt-e2e-service", "mqtt.input_profile": "ingress_v1", "mqtt.broker_cell": nativeE2ECell, "mqtt.broker_instance": nativeE2ENode, "mqtt.retained_profile": "live-ingress"}
 	previous := make(map[string]string, len(values))
 	for key, value := range values {

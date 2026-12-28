@@ -39,8 +39,6 @@ func TestListQueriesReturnNonNilEmptySlicesFromEncoreDB(t *testing.T) {
 	controls, err := service.ListCustomCommandControls(ctx, &CustomCommandControlListReq{ThingModelID: uuid.NewString()})
 	assertEmptyList(t, "custom command controls", controls, err)
 
-	history, err := service.ListMigrationHistory(ctx, &ListMigrationHistoryReq{})
-	assertEmptyList(t, "migration history", history, err)
 }
 
 func assertEmptyList[T any](t *testing.T, name string, response *listResponse[T], err error) {

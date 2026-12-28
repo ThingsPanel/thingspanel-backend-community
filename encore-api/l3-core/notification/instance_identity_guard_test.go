@@ -56,8 +56,6 @@ func identityGuardHTTPHandler(t *testing.T, store *Store) http.Handler {
 
 func TestIdentityMetadataGuardsConfigAndSecretChangesOverRealHTTPAndPostgres(t *testing.T) {
 	const jwtKey = "fixture-identity-guard-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, db := newMigratedTestStore(t)
 	const tenantID = "identity-guard-tenant"
 	registrationID := createIdentityGuardPlugin(t, store, tenantID, "identity-aware-fixture", []string{"region", "from_email", "callback_url"})
@@ -172,8 +170,6 @@ func TestIdentityMetadataGuardsConfigAndSecretChangesOverRealHTTPAndPostgres(t *
 
 func TestLegacyInstanceWithoutIdentityMetadataFreezesActualConfigAndSecretChanges(t *testing.T) {
 	const jwtKey = "fixture-legacy-identity-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, _ := newMigratedTestStore(t)
 	const tenantID = "legacy-identity-tenant"
 	registrationID := createIdentityGuardPlugin(t, store, tenantID, "identity-legacy-fixture", nil)

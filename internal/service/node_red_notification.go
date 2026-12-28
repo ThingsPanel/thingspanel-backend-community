@@ -13,7 +13,7 @@ import (
 type NodeRedNotification = automationbridge.NodeRedNotification
 
 func QueueNodeRedNotification(ctx context.Context, tenant string, n NodeRedNotification) (string, int) {
-	if global.REDIS == nil || !automationbridge.NativeEnabled() {
+	if global.REDIS == nil || !automationbridge.Configured() {
 		return "", http.StatusServiceUnavailable
 	}
 	client, err := automationbridge.NewClient()

@@ -58,24 +58,6 @@ func TestProviderConfigurationIsolationAndChannels(t *testing.T) {
 	}
 }
 
-func TestDisabledOwnerDoesNotAdvertiseBindings(t *testing.T) {
-	raw, err := json.Marshal(DisabledLoginOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result struct {
-		Password struct{ Enabled bool }
-		External struct{ Enabled bool }
-		Bindings *struct{ Enabled bool }
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
-	if !result.Password.Enabled || result.External.Enabled || result.Bindings == nil || result.Bindings.Enabled {
-		t.Fatal("disabled identity owner must preserve password login and explicitly disable binding endpoints")
-	}
-}
-
 func TestProviderSecretsAndNetworkBoundary(t *testing.T) {
 	m := &ProviderSettings{Key: []byte(strings.Repeat("k", 32))}
 	encrypted, e := m.seal("mini", "secret-value")

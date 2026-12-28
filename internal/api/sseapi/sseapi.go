@@ -59,20 +59,13 @@ func (*SSEApi) HandleSystemEvents(c *endpoint.Call) {
 	heartbeatTicker := time.NewTicker(30 * time.Second)
 	defer heartbeatTicker.Stop()
 
-	// 创建一个用于检查客户端是否仍然连接的通道
-	done := make(chan bool)
-	go func() {
-		<-c.Request.Context().Done()
-		done <- true
-	}()
-
 	for {
 		select {
 		case <-heartbeatTicker.C:
 			// 发送心跳消息
 			c.SSEvent("heartbeat", time.Now().Unix())
 			c.Writer.Flush()
-		case <-done:
+		case <-c.Request.Context().Done():
 			logrus.WithFields(logrus.Fields{
 				"tenantID":  userClaims.TenantID,
 				"userEmail": userClaims.Email,

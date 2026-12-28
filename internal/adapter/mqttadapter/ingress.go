@@ -29,29 +29,27 @@ type IngressAcceptor interface {
 func (a *Adapter) SetContext(ctx context.Context)       { a.ctx = ctx }
 func (a *Adapter) SetIngressAcceptor(s IngressAcceptor) { a.ingressAcceptor = s }
 func (a *Adapter) ConfigureIngressFromConfig() error {
-	a.inputProfile = viper.GetString("mqtt.input_profile")
-	if a.inputProfile == "" {
-		a.inputProfile = "legacy"
+	a.inputProfile = ""
+	profile := viper.GetString("mqtt.input_profile")
+	if profile != "ingress_v1" {
+		return fmt.Errorf("unsupported MQTT input profile %q", profile)
 	}
-	switch a.inputProfile {
-	case "legacy":
-		return nil
-	case "ingress_v1":
-		a.ingressTrust = bc.TrustedMetadata{BrokerCell: viper.GetString("mqtt.broker_cell"), BrokerInstance: viper.GetString("mqtt.broker_instance")}
-		if a.ingressTrust.BrokerCell == "" || a.ingressTrust.BrokerInstance == "" {
-			return errors.New("ingress_v1 requires broker_cell and broker_instance")
-		}
-		a.retainedProfile = bc.RetainedProfile(viper.GetString("mqtt.retained_profile"))
-		if a.retainedProfile == "" {
-			a.retainedProfile = bc.RetainedLiveIngress
-		}
-		if a.retainedProfile != bc.RetainedLiveIngress && a.retainedProfile != bc.RetainedPlatform {
-			return errors.New("uncertified retained profile")
-		}
-		return a.initMapper()
-	default:
-		return fmt.Errorf("unsupported MQTT input profile %q", a.inputProfile)
+	a.ingressTrust = bc.TrustedMetadata{BrokerCell: viper.GetString("mqtt.broker_cell"), BrokerInstance: viper.GetString("mqtt.broker_instance")}
+	if a.ingressTrust.BrokerCell == "" || a.ingressTrust.BrokerInstance == "" {
+		return errors.New("ingress_v1 requires broker_cell and broker_instance")
 	}
+	a.retainedProfile = bc.RetainedProfile(viper.GetString("mqtt.retained_profile"))
+	if a.retainedProfile == "" {
+		a.retainedProfile = bc.RetainedLiveIngress
+	}
+	if a.retainedProfile != bc.RetainedLiveIngress && a.retainedProfile != bc.RetainedPlatform {
+		return errors.New("uncertified retained profile")
+	}
+	if err := a.initMapper(); err != nil {
+		return err
+	}
+	a.inputProfile = profile
+	return nil
 }
 func (a *Adapter) adapterContext() context.Context {
 	if a.ctx != nil {
@@ -70,32 +68,16 @@ func (a *Adapter) RegisterIngressRoutes(client mqtt.Client) {
 	}
 }
 
-// SubscribeAllContext selects exactly one business ingress. Legacy raw and v1
-// subscriptions cannot be active together in one configured Adapter.
 func (a *Adapter) SubscribeAllContext(ctx context.Context, client mqtt.Client) error {
-	if a.inputProfile == "ingress_v1" {
-		// A previous legacy durable session must not leak raw subscriptions across
-		// profiles. Operators must use a new service ClientID at cutover.
-		token := client.Subscribe(genSharedTopic(bc.IngressPrefix+"/#"), 1, a.handleIngressMessage)
-		if err := WaitTokenContext(ctx, token, 5*time.Second); err != nil {
-			return err
-		}
-		token = client.Subscribe(genSharedTopic(bc.StatePrefix+"/#"), 1, a.handleStateMessage)
-		return WaitTokenContext(ctx, token, 5*time.Second)
+	if a.inputProfile != "ingress_v1" {
+		return errors.New("MQTT ingress is not configured")
 	}
-	if err := a.SubscribeResponseTopics(client); err != nil {
+	token := client.Subscribe(genSharedTopic(bc.IngressPrefix+"/#"), 1, a.handleIngressMessage)
+	if err := WaitTokenContext(ctx, token, 5*time.Second); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := a.SubscribeDeviceTopics(client); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return a.SubscribeGatewayTopics(client)
+	token = client.Subscribe(genSharedTopic(bc.StatePrefix+"/#"), 1, a.handleStateMessage)
+	return WaitTokenContext(ctx, token, 5*time.Second)
 }
 func (a *Adapter) handleIngressMessage(_ mqtt.Client, m mqtt.Message) {
 	a.consumeTrustedMessage(m, func() error { return a.HandleIngressMessage(m.Topic(), m.Payload(), m.Retained()) })

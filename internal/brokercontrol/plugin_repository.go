@@ -87,7 +87,6 @@ func (r *GormRepository) ResolvePluginTargets(ctx context.Context, ids []string)
 		       (SELECT count(*) FROM devices dx WHERE dx.device_number = d.device_number) AS device_number_count,
 		       COALESCE(sp.service_config::jsonb->>'sub_topic_prefix', '') AS topic_prefix,
 		       'device' AS kind,
- false AS legacy_telemetry_id,
 		       'standard-v1' AS mapping_version
 		FROM devices d
 		JOIN service_access sa ON sa.id = d.service_access_id AND sa.tenant_id = d.tenant_id
@@ -99,7 +98,6 @@ func (r *GormRepository) ResolvePluginTargets(ctx context.Context, ids []string)
 		       (SELECT count(*) FROM devices dx WHERE dx.device_number = d.device_number) AS device_number_count,
 		       COALESCE(sp.service_config::jsonb->>'sub_topic_prefix', '') AS topic_prefix,
 		       CASE WHEN dc.device_type IN ('2','3') THEN 'gateway' ELSE 'device' END AS kind,
- true AS legacy_telemetry_id,
 		       'standard-v1' AS mapping_version
 		FROM devices d
 		JOIN device_configs dc ON dc.id = d.device_config_id AND dc.tenant_id = d.tenant_id

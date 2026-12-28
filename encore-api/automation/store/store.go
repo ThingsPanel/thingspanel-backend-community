@@ -52,7 +52,6 @@ type Rule struct {
 	Definition     domain.Definition
 	DefinitionHash string
 	Version        int
-	LegacyID       string
 	// ResourceKey is the bundle identity of this rule (A21). It is a business
 	// key, not a row id, so importing the same package into another tenant — or
 	// into the same tenant twice — finds the rule it already created instead of
@@ -122,11 +121,11 @@ func (s *Store) createRuleTx(ctx context.Context, tx *sql.Tx, r *Rule) error {
 	}
 	if _, err := tx.ExecContext(ctx, `
         INSERT INTO auto_rules (id, tenant_id, name, kind, enabled, revision, definition,
-                                definition_hash, version, legacy_id, resource_key, bundle_hash,
+                                definition_hash, version, resource_key, bundle_hash,
                                 created_at, updated_at)
-        VALUES ($1,$2,$3,$4,$5,1,$6,$7,1,NULLIF($8,''),NULLIF($9,''),NULLIF($10,''),now(),now())`,
+        VALUES ($1,$2,$3,$4,$5,1,$6,$7,1,NULLIF($8,''),NULLIF($9,''),now(),now())`,
 		r.ID, r.TenantID, r.Name, string(r.Kind), r.Enabled, string(def), r.DefinitionHash,
-		r.LegacyID, r.ResourceKey, r.BundleHash); err != nil {
+		r.ResourceKey, r.BundleHash); err != nil {
 		return fmt.Errorf("insert rule: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -217,7 +216,7 @@ func (s *Store) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
 }
 
 const ruleColumns = `id, tenant_id, name, kind, enabled, revision, definition, definition_hash,
-                     version, coalesce(legacy_id,''), coalesce(resource_key,''),
+                     version, coalesce(resource_key,''),
                      coalesce(bundle_hash,''), created_at, updated_at`
 
 func scanRule(sc interface{ Scan(...any) error }) (*Rule, error) {
@@ -227,7 +226,7 @@ func scanRule(sc interface{ Scan(...any) error }) (*Rule, error) {
 		raw  []byte
 	)
 	if err := sc.Scan(&r.ID, &r.TenantID, &r.Name, &kind, &r.Enabled, &r.Revision,
-		&raw, &r.DefinitionHash, &r.Version, &r.LegacyID, &r.ResourceKey, &r.BundleHash,
+		&raw, &r.DefinitionHash, &r.Version, &r.ResourceKey, &r.BundleHash,
 		&r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -255,7 +254,7 @@ func (s *Store) GetRule(ctx context.Context, tenantID, ruleID string) (*Rule, er
 func (s *Store) GetRuleRevision(ctx context.Context, ruleID string, revision int) (*Rule, error) {
 	row := s.DB.QueryRowContext(ctx, `
         SELECT r.id, r.tenant_id, r.name, r.kind, r.enabled, rev.revision, rev.definition,
-               rev.definition_hash, r.version, coalesce(r.legacy_id,''),
+               rev.definition_hash, r.version,
                coalesce(r.resource_key,''), coalesce(r.bundle_hash,''), r.created_at, r.updated_at
           FROM auto_rules r
           JOIN auto_rule_revisions rev ON rev.rule_id = r.id AND rev.revision = $2
@@ -464,65 +463,3 @@ func (s *Store) CandidateRules(ctx context.Context, tenantID, deviceID, deviceCo
 // ---------------------------------------------------------------------------
 // Bindings live in binding_store.go
 // ---------------------------------------------------------------------------
-
-// GetRuleByLegacyID resolves a rule by the id it had in the old console.
-//
-// The migration uses it to keep the link between an old object and the new one
-// explicit. Without it the only way to find the policy for a legacy alarm id is to
-// match on name, which is exactly the kind of guess that silently attaches an
-// action to the wrong alarm.
-func (s *Store) GetRuleByLegacyID(ctx context.Context, tenantID, legacyID string) (*Rule, error) {
-	if legacyID == "" {
-		return nil, ErrNotFound
-	}
-	var id string
-	err := s.DB.QueryRowContext(ctx, `
-        SELECT id FROM auto_rules
-         WHERE tenant_id=$1 AND legacy_id=$2 AND deleted_at IS NULL
-         ORDER BY created_at LIMIT 1`, tenantID, legacyID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.GetRule(ctx, tenantID, id)
-}
-
-// FindRulesByLegacyID returns every rule that claims the same old id.
-//
-// GetRuleByLegacyID picks the earliest and says nothing, which is right for the
-// migration (it wrote the mapping and knows it wrote one row) and wrong for the
-// compat adapter (A30), which reads a mapping it did not write. An old id that
-// resolves to two rules is a migration defect, and the adapter must report it
-// rather than route a customer's "activate scene" to whichever row sorted first.
-func (s *Store) FindRulesByLegacyID(ctx context.Context, tenantID, legacyID string, limit int) ([]*Rule, error) {
-	if legacyID == "" {
-		return nil, nil
-	}
-	if limit <= 0 || limit > 20 {
-		limit = 5
-	}
-	rows, err := s.DB.QueryContext(ctx, `
-        SELECT id FROM auto_rules
-         WHERE tenant_id=$1 AND legacy_id=$2 AND deleted_at IS NULL
-         ORDER BY created_at LIMIT $3`, tenantID, legacyID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []*Rule
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		r, err := s.GetRule(ctx, tenantID, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}

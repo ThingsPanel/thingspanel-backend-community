@@ -21,7 +21,7 @@ def check_provider_routes(runtime):
         return {'fixture': 'unavailable'}
     try:
         account = json.loads(fixture.read_text())
-        login = urllib.request.Request('http://127.0.0.1:9999/api/v1/login',
+        login = urllib.request.Request('http://127.0.0.1:14000/api/v1/login',
             data=json.dumps({'email': account['email'], 'password': account['password']}).encode(),
             headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(login, timeout=8) as response:

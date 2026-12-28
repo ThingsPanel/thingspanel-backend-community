@@ -89,7 +89,7 @@ func TestVoucherNeverLeaksIntoLogsURLsOrOperationLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use(middleware.AccessLogger(), endpoint.Recover())
 	engine.Use(func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: "user-1", TenantID: "tenant-1", Authority: "TENANT_ADMIN"})
@@ -104,7 +104,7 @@ func TestVoucherNeverLeaksIntoLogsURLsOrOperationLogs(t *testing.T) {
 		req := httptest.NewRequest(method, target, bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		engine.ServeHTTP(w, req)
+		engine.HTTPHandler().ServeHTTP(w, req)
 		return w
 	}
 	bodies := []string{}

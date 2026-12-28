@@ -20,7 +20,7 @@ import (
 const TenantHeader = "X-Automation-Tenant"
 const DeploymentHeader = "X-Automation-Deployment"
 
-type Config struct{ Mode, BaseURL, Token, Deployment string }
+type Config struct{ BaseURL, Token, Deployment string }
 
 var configMu sync.RWMutex
 var frozenConfig *Config
@@ -42,17 +42,17 @@ func ReadConfig() (Config, error) {
 }
 
 func parseConfig() (Config, error) {
-	c := Config{Mode: strings.ToLower(strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_MODE"))), BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_BASE_URL")), "/"), Token: strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_TOKEN")), Deployment: strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_DEPLOYMENT_ID"))}
-	if c.Mode == "" {
-		c.Mode = "legacy"
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_MODE")))
+	if mode != "" && mode != "native" {
+		return Config{}, errors.New("only native automation is supported")
 	}
-	if c.Mode != "legacy" && c.Mode != "native" {
-		return Config{}, errors.New("invalid automation mode")
+	c := Config{
+		BaseURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_BASE_URL")), "/"),
+		Token:      strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_TOKEN")),
+		Deployment: strings.TrimSpace(os.Getenv("GOTP_AUTOMATION_DEPLOYMENT_ID")),
 	}
-	if c.Mode == "native" {
-		if err := validateNative(c); err != nil {
-			return Config{}, err
-		}
+	if err := validateNative(c); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }
@@ -83,9 +83,9 @@ func Initialize() error {
 	return err
 }
 
-func NativeEnabled() bool {
-	c, err := ReadConfig()
-	return err == nil && c.Mode == "native"
+func Configured() bool {
+	_, err := ReadConfig()
+	return err == nil
 }
 
 func Deployment() string {
@@ -162,14 +162,22 @@ var bridgeHTTP = &http.Client{
 }
 
 func NewClient() (*Client, error) {
+	return NewClientWithTimeout(bridgeHTTP.Timeout)
+}
+
+func NewClientWithTimeout(timeout time.Duration) (*Client, error) {
+	if timeout <= 0 {
+		return nil, errors.New("automation timeout must be positive")
+	}
 	c, err := ReadConfig()
 	if err != nil {
 		return nil, err
 	}
-	if err := validateNative(c); err != nil {
-		return nil, err
+	client := bridgeHTTP
+	if timeout != bridgeHTTP.Timeout {
+		client = &http.Client{Timeout: timeout, CheckRedirect: bridgeHTTP.CheckRedirect}
 	}
-	return &Client{url: c.BaseURL, token: c.Token, deployment: c.Deployment, http: bridgeHTTP}, nil
+	return &Client{url: c.BaseURL, token: c.Token, deployment: c.Deployment, http: client}, nil
 }
 
 func (c *Client) post(ctx context.Context, path, tenant string, payload any) (*http.Response, error) {

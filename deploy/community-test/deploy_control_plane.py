@@ -1,6 +1,6 @@
 """Explicit first-stage deployment: existing device owner and databases stay put.
 
-No migrations, device import, credential reissue, Gin restart or database switch.
+No migrations, device import, credential reissue, community API restart or database switch.
 Both service images and the composed frontend are verified before replacement.
 Private configuration and previous releases remain available for rollback.
 """
@@ -26,15 +26,13 @@ DATABASES = {'native_main_20261028': ('device_metadata', 'devicemetadata'),
 DEVICE_SOURCE = 'a46f1dd8866b3c7d89328c0bc7b722e46c703581'
 
 
-def capability_route(source):
+def authentication_route(source):
     marker = 'location /api {'
-    if source.count(marker) != 1 or 'location = /api/v1/auth/login-options' in source:
-        raise ValueError('Authentication capability route needs explicit review')
-    route = ('# Staged capability discovery; password/session owner remains Community.\n'
-             '    location = /api/v1/auth/login-options {\n'
-             '        proxy_pass http://127.0.0.1:14000;\n'
-             '        add_header Cache-Control "no-store" always;\n'
-             '    }\n\n    ')
+    if source.count(marker) != 1 or '/api/v1/auth/' in source or 'location ~ ^/api/v1/(auth/' in source:
+        raise ValueError('Authentication route needs explicit review')
+    route = 'location ~ ^/api/v1/(auth/.*|login|user/(detail|logout|refresh|transform|update)|board/user/update(/password)?|tenant/(setup-state|has-admin|super-admin/init|email/register)|verification/code|reset/password)$ {\n            access_log off;\n            proxy_pass http://127.0.0.1:14000;\n            proxy_set_header Host $http_host;\n            proxy_set_header X-Forwarded-Proto $scheme;\n            proxy_set_header Authorization $http_authorization;\n            proxy_set_header X-Token $http_x_token;\n            add_header Cache-Control "no-store" always;\n        }\n\n    '
+    if 'location /automation-core/' in source and 'location ^~ /automation-core/api/' not in source:
+        route = 'location ^~ /automation-core/api/ { return 404; }\n    ' + route
     return source.replace(marker, route + marker)
 
 
@@ -146,8 +144,15 @@ def deploy(backend_sha, frontend_sha):
     compose = runtime / 'compose.encore.private.json'
     original = compose.read_bytes()
     config = json.loads(original)
-    if any(config['services'][name].get('environment', {}).get('TP_AUTH_MODE') != 'legacy-jwt' for name in SERVICES):
-        raise ValueError('This stage preserves the existing Community session owner')
+    for name in SERVICES:
+        env = config['services'][name].get('environment', {})
+        if (env.get('TP_AUTH_MODE') != 'native' or str(env.get('TP_AUTH_PRIVACY_READY')) != '1' or
+                not env.get('TP_AUTH_CONFIG_FILE') or not env.get('TP_AUTH_INFRA_SHA256') or
+                not env.get('TP_AUTH_INFRA_CONFIG_PATH') or env['TP_AUTH_INFRA_CONFIG_PATH'] != env.get('ENCORE_INFRA_CONFIG_PATH')):
+            raise ValueError('Native authentication and privacy configuration required for ' + name)
+        filename = 'runtime.encore.private.json' if name == 'encore-api' else 'runtime.notification.private.json'
+        if env['TP_AUTH_INFRA_SHA256'] != digest(runtime / filename):
+            raise ValueError('Native authentication infrastructure checksum mismatch for ' + name)
     configs = {name: json.loads((runtime / filename).read_text()) for name, filename in
                [('encore-api', 'runtime.encore.private.json'), ('notification-core', 'runtime.notification.private.json')]}
     validate_runtime(configs)
@@ -189,7 +194,7 @@ def deploy(backend_sha, frontend_sha):
     run(['nginx', '-t'])
     nginx = pathlib.Path('/etc/nginx/conf.d/community.conf')
     nginx_before = nginx.read_bytes()
-    nginx_next = capability_route(nginx_before.decode('utf-8')).encode('utf-8')
+    nginx_next = authentication_route(nginx_before.decode('utf-8')).encode('utf-8')
     (release / 'nginx.before.private.conf').write_bytes(nginx_before)
     previous = os.readlink(str(target)) if target.is_symlink() else None
     backup = target.with_name('dist.before-control-plane-' + frontend_sha)
@@ -205,7 +210,7 @@ def deploy(backend_sha, frontend_sha):
 
     def login_tenant():
         qa = json.loads((runtime / 'qa-tenant.private.json').read_text())
-        req = urllib.request.Request('http://127.0.0.1:9999/api/v1/login',
+        req = urllib.request.Request('http://127.0.0.1:14000/api/v1/login',
                                      data=json.dumps({'email': qa['email'], 'password': qa['password']}).encode(),
                                      headers={'Content-Type': 'application/json'})
         token = json.load(urllib.request.urlopen(req, timeout=15)).get('data', {}).get('token')
@@ -246,11 +251,11 @@ def deploy(backend_sha, frontend_sha):
         run(['nginx', '-s', 'reload'])
         # nginx reload returns before replacement workers necessarily serve requests.
         for attempt in range(20):
-            capabilities = json.loads(get('/api/v1/auth/login-options'))
-            if capabilities.get('data', {}).get('bindings', {}).get('enabled') is False:
+            capabilities = json.loads(get('/api/v1/auth/login-options?channel=web'))
+            if capabilities.get('data', {}).get('password', {}).get('enabled') is True:
                 break
             if attempt == 19:
-                raise RuntimeError('Disabled identity binding capability was not advertised')
+                raise RuntimeError('Native password authentication was not advertised')
             time.sleep(1)
         # Make only public frontend files traversable, keeping backups/configuration private.
         root.chmod(0o755)

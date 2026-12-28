@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"project/internal/dal"
@@ -128,25 +127,8 @@ func pluginRuntimeIdentity(c *endpoint.Call) (*middleware.PluginRuntimeIdentity,
 	return identity, true
 }
 
-// legacyPluginRequest is trusted routing state, not a caller-supplied switch.
-func legacyPluginRequest(c *endpoint.Call) bool {
-	legacy, _ := c.Get(middleware.LegacyPluginRuntimeKey)
-	return legacy == true
-}
-
-func allowLegacyPluginService(c *endpoint.Call, service string) bool {
-	if service == "" || strings.EqualFold(strings.TrimSpace(service), "homeassistant") || legacyHTTPClaimed(service) || legacyModbusClaimed(service) {
-		_, _ = pluginRuntimeIdentity(c)
-		return false
-	}
-	return true
-}
-
 // requirePluginService: the request's service_identifier must be the identity's own service.
 func requirePluginService(c *endpoint.Call, serviceIdentifier string) (*middleware.PluginRuntimeIdentity, bool) {
-	if legacyPluginRequest(c) {
-		return nil, allowLegacyPluginService(c, serviceIdentifier)
-	}
 	identity, ok := pluginRuntimeIdentity(c)
 	if !ok {
 		return nil, false
@@ -166,13 +148,9 @@ func requirePluginService(c *endpoint.Call, serviceIdentifier string) (*middlewa
 // pluginMayReadDevice: the device must belong to the identity's tenant and use the identity's protocol. A device
 // that does not exist falls through to the normal not-found path.
 func pluginMayReadDevice(c *endpoint.Call, req model.GetDeviceConfigReq) bool {
-	var identity *middleware.PluginRuntimeIdentity
-	if !legacyPluginRequest(c) {
-		var ok bool
-		identity, ok = pluginRuntimeIdentity(c)
-		if !ok {
-			return false
-		}
+	identity, ok := pluginRuntimeIdentity(c)
+	if !ok {
+		return false
 	}
 	var device *model.Device
 	var err error
@@ -188,32 +166,6 @@ func pluginMayReadDevice(c *endpoint.Call, req model.GetDeviceConfigReq) bool {
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			scopeDenied(c)
 			return false
-		}
-		return true
-	}
-	if identity == nil {
-		if device.ServiceAccessID != nil && *device.ServiceAccessID != "" {
-			access, err := dal.GetServiceAccessByID(*device.ServiceAccessID)
-			if err != nil || access == nil {
-				scopeDenied(c)
-				return false
-			}
-			plugin, err := dal.GetServicePluginByID(access.ServicePluginID)
-			if err != nil || plugin == nil {
-				scopeDenied(c)
-				return false
-			}
-			return allowLegacyPluginService(c, plugin.ServiceIdentifier)
-		}
-		if device.DeviceConfigID != nil && *device.DeviceConfigID != "" {
-			config, err := dal.GetDeviceConfigByID(*device.DeviceConfigID)
-			if err != nil || config == nil {
-				scopeDenied(c)
-				return false
-			}
-			if config.ProtocolType != nil {
-				return allowLegacyPluginService(c, *config.ProtocolType)
-			}
 		}
 		return true
 	}

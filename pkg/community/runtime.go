@@ -5,34 +5,27 @@ package community
 import (
 	"context"
 	"errors"
+	"net/http"
 	"project/internal/api"
 	"project/internal/app"
-	"project/internal/automationbridge"
-	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/router"
 	"sync"
 )
 
 type Runtime struct {
-	*endpoint.Catalog
+	Handlers    []http.HandlerFunc
 	application *app.Application
 	cancel      context.CancelFunc
 	stop        sync.Once
 }
 
-func Start(config, version string) (*Runtime, error) {
+func Start(config, version, signature string) (*Runtime, error) {
 	if config == "" {
 		return nil, errors.New("community configuration missing")
 	}
-	if err := automationbridge.Initialize(); err != nil {
-		return nil, err
-	}
 	global.SYSTEM_VERSION = version
-	application, err := app.NewApplication(app.WithConfigFile(config), app.WithRsaDecrypt("./configs/rsa_key/private_key.pem"),
-		app.WithLogger(), app.WithDatabase(), app.WithRedis(), app.WithNorthboundSource(), app.WithStorageService(),
-		app.WithFlowService(), app.WithHeartbeatMonitor(), app.WithDiagnostics(), app.WithMQTTService(),
-		app.WithDownlinkService(), app.WithGRPCService(), app.WithCronService(), app.WithTelemetry())
+	application, err := app.NewCommunityApplication(app.WithConfigFile(config), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +34,19 @@ func Start(config, version string) (*Runtime, error) {
 		cancel()
 		return nil, err
 	}
-	rt := &Runtime{Catalog: router.RouterInit(), application: application, cancel: cancel}
+	ops, err := router.NewOperations()
+	if err != nil {
+		cancel()
+		application.Shutdown()
+		return nil, err
+	}
+	handlers, err := Bind(ops, signature)
+	if err != nil {
+		cancel()
+		application.Shutdown()
+		return nil, err
+	}
+	rt := &Runtime{Handlers: handlers, application: application, cancel: cancel}
 	app.StartHealthMonitor(ctx)
 	api.StartPluginInstallEngine(ctx)
 	return rt, nil

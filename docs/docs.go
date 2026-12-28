@@ -15,29 +15,6 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/api/v1/alarm/device/counts": {
-            "get": {
-                "description": "获取租户下不同告警状态的设备数量统计",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "告警管理"
-                ],
-                "summary": "获取租户下告警状态的设备数量",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/model.AlarmDeviceCountsResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/attribute/datas/set/logs": {
             "get": {
                 "responses": {}
@@ -99,16 +76,6 @@ const docTemplate = `{
         },
         "/api/v1/board/user/info": {
             "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/board/user/update": {
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/board/user/update/password": {
-            "post": {
                 "responses": {}
             }
         },
@@ -292,7 +259,7 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/device/online/status/ws": {
+        "/api/v1/device/online/status/ws/batch": {
             "get": {
                 "description": "通过WebSocket连接获取实时设备在线状态",
                 "consumes": [
@@ -414,92 +381,11 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/login": {
-            "post": {
-                "description": "认证令牌(Token)将在用户成功登录后生成并返回。客户端需要在后续所有需要认证的API请求中，将此令牌添加到HTTP请求头(Header)的'x-token'字段中。服务器将通过验证此令牌来确认用户身份并授权访问受保护资源。",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "用户认证"
-                ],
-                "summary": "用户登录",
-                "parameters": [
-                    {
-                        "description": "登录凭证",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/model.LoginReq"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "成功",
-                        "schema": {
-                            "$ref": "#/definitions/model.LoginRsp"
-                        }
-                    },
-                    "400": {
-                        "description": "错误响应",
-                        "schema": {
-                            "$ref": "#/definitions/errcode.Error"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/logo": {
             "get": {
                 "responses": {}
             },
             "put": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification/services/config": {
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification/services/config/e-mail/test": {
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification/services/config/{type}": {
-            "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification_group": {
-            "post": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification_group/list": {
-            "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification_group/{id}": {
-            "get": {
-                "responses": {}
-            },
-            "put": {
-                "responses": {}
-            },
-            "delete": {
-                "responses": {}
-            }
-        },
-        "/api/v1/notification_history/list": {
-            "get": {
                 "responses": {}
             }
         },
@@ -524,29 +410,8 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/protocol_plugin": {
-            "get": {
-                "responses": {}
-            },
-            "put": {
-                "responses": {}
-            },
-            "post": {
-                "responses": {}
-            }
-        },
         "/api/v1/protocol_plugin/config_form": {
             "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/protocol_plugin/device_config_form": {
-            "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/protocol_plugin/{id}": {
-            "delete": {
                 "responses": {}
             }
         },
@@ -708,18 +573,8 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/user/detail": {
-            "get": {
-                "responses": {}
-            }
-        },
         "/api/v1/user/tenant/id": {
             "get": {
-                "responses": {}
-            }
-        },
-        "/api/v1/user/update": {
-            "put": {
                 "responses": {}
             }
         },
@@ -743,15 +598,6 @@ const docTemplate = `{
                 "message": {
                     "description": "用于存储自定义消息",
                     "type": "string"
-                }
-            }
-        },
-        "model.AlarmDeviceCountsResponse": {
-            "type": "object",
-            "properties": {
-                "alarm_device_total": {
-                    "description": "告警设备数量",
-                    "type": "integer"
                 }
             }
         },
@@ -793,45 +639,6 @@ const docTemplate = `{
                 },
                 "voucher": {
                     "description": "设备凭证",
-                    "type": "string"
-                }
-            }
-        },
-        "model.LoginReq": {
-            "type": "object",
-            "required": [
-                "email",
-                "password"
-            ],
-            "properties": {
-                "email": {
-                    "description": "登录账号(输入邮箱或者手机号)",
-                    "type": "string",
-                    "example": "test@test.cn"
-                },
-                "password": {
-                    "description": "密码",
-                    "type": "string",
-                    "maxLength": 512,
-                    "minLength": 6,
-                    "example": "123456"
-                },
-                "salt": {
-                    "description": "随机盐(如果在超管设置了前端RSA加密则需要上送)",
-                    "type": "string",
-                    "maxLength": 512
-                }
-            }
-        },
-        "model.LoginRsp": {
-            "type": "object",
-            "properties": {
-                "expires_in": {
-                    "description": "过期时间(单位:秒)",
-                    "type": "integer"
-                },
-                "token": {
-                    "description": "登录凭证",
                     "type": "string"
                 }
             }

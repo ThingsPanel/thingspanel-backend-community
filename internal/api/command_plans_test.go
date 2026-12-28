@@ -23,7 +23,7 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 		{name: "trailing-value", body: `{"device_id":"d","identify":"power"} {}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := endpoint.NewCatalog()
+			r := endpoint.NewScope()
 			r.POST("/", func(c *endpoint.Call) {
 				var req struct {
 					DeviceID string  `json:"device_id"`
@@ -35,7 +35,7 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 				}
 			})
 			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(tc.body)))
+			r.HTTPHandler().ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(tc.body)))
 			if tc.want && w.Code != 204 {
 				t.Fatalf("valid body status=%d want 204", w.Code)
 			}
@@ -45,13 +45,13 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 		})
 	}
 	t.Run("too-large", func(t *testing.T) {
-		r := endpoint.NewCatalog()
+		r := endpoint.NewScope()
 		r.POST("/", func(c *endpoint.Call) {
 			var req map[string]any
 			decodeCommandPlanBody(c, &req)
 		})
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"x":"`+strings.Repeat("a", maxCommandPlanBody)+`"}`)))
+		r.HTTPHandler().ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"x":"`+strings.Repeat("a", maxCommandPlanBody)+`"}`)))
 		if w.Code != 400 {
 			t.Fatalf("oversize status=%d want 400", w.Code)
 		}
@@ -60,10 +60,10 @@ func TestCommandPlanBodyIsBoundedUniqueAndStrict(t *testing.T) {
 
 func TestCommandPlanHumanSessionAndSafeErrorCategories(t *testing.T) {
 
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.POST("/plans/preview", (CommandPlanApi{}).Preview)
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("POST", "/plans/preview", strings.NewReader(`{}`)))
+	r.HTTPHandler().ServeHTTP(w, httptest.NewRequest("POST", "/plans/preview", strings.NewReader(`{}`)))
 	if w.Code != 401 || strings.Contains(w.Body.String(), "SQL") {
 		t.Fatalf("missing verified user session status=%d body=%s", w.Code, w.Body.String())
 	}

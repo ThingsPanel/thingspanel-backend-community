@@ -94,7 +94,7 @@ func TestAPIKeyLiveDatabaseAuthentication(t *testing.T) {
 	}
 	trace.Reset()
 	appLogs.Reset()
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use(middleware.JWTAuth())
 	handlerCalls := 0
 	engine.GET("/", func(c *endpoint.Call) {
@@ -110,7 +110,7 @@ func TestAPIKeyLiveDatabaseAuthentication(t *testing.T) {
 			req.Header.Set("x-token", token)
 		}
 		out := httptest.NewRecorder()
-		engine.ServeHTTP(out, req)
+		engine.HTTPHandler().ServeHTTP(out, req)
 		var body map[string]interface{}
 		if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil {
 			t.Fatal("invalid HTTP response")

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"strings"
 
 	"project/internal/middleware"
 	"project/internal/model"
@@ -17,7 +16,7 @@ import (
 func modbusRuntimeIdentity(c *endpoint.Call) *middleware.PluginRuntimeIdentity {
 	value, _ := c.Get(middleware.PluginRuntimeIdentityKey)
 	identity, _ := value.(*middleware.PluginRuntimeIdentity)
-	if identity == nil || identity.PluginInstance != plugininstall.ModbusPluginID || legacyPluginRequest(c) {
+	if identity == nil || identity.PluginInstance != plugininstall.ModbusPluginID {
 		return nil
 	}
 	return identity
@@ -33,27 +32,6 @@ func sharedModbusInstallationLive(db *gorm.DB, id *middleware.PluginRuntimeIdent
 			plugininstall.ModbusPluginID, id.Generation, plugininstall.DesiredEnabled,
 			[]string{plugininstall.StateInstalling, plugininstall.StateEnabled}).Count(&count).Error
 	return err == nil && count == 1
-}
-
-func legacyModbusClaimed(protocol string) bool {
-	protocol = strings.ToUpper(strings.TrimSpace(protocol))
-	if global.DB == nil || !plugininstall.IsModbusProtocol(protocol) {
-		return false
-	}
-	var row model.ServicePlugin
-	if err := global.DB.Select("service_config").Where("service_identifier = ?", protocol).Limit(1).Find(&row).Error; err != nil {
-		return true
-	}
-	if row.ServiceConfig == nil {
-		return false
-	}
-	var config struct {
-		ManagedPluginID string `json:"managed_plugin_id"`
-	}
-	if err := json.Unmarshal([]byte(*row.ServiceConfig), &config); err != nil {
-		return true
-	}
-	return config.ManagedPluginID == plugininstall.ModbusPluginID
 }
 
 func modbusDevices(db *gorm.DB, deviceType string) *gorm.DB {

@@ -8,12 +8,6 @@ definitions:
         description: 用于存储自定义消息
         type: string
     type: object
-  model.AlarmDeviceCountsResponse:
-    properties:
-      alarm_device_total:
-        description: 告警设备数量
-        type: integer
-    type: object
   model.DeviceAuthReq:
     properties:
       device_name:
@@ -45,35 +39,6 @@ definitions:
         description: 设备凭证
         type: string
     type: object
-  model.LoginReq:
-    properties:
-      email:
-        description: 登录账号(输入邮箱或者手机号)
-        example: test@test.cn
-        type: string
-      password:
-        description: 密码
-        example: "123456"
-        maxLength: 512
-        minLength: 6
-        type: string
-      salt:
-        description: 随机盐(如果在超管设置了前端RSA加密则需要上送)
-        maxLength: 512
-        type: string
-    required:
-    - email
-    - password
-    type: object
-  model.LoginRsp:
-    properties:
-      expires_in:
-        description: 过期时间(单位:秒)
-        type: integer
-      token:
-        description: 登录凭证
-        type: string
-    type: object
   response.Response:
     properties:
       code:
@@ -89,21 +54,6 @@ info:
   title: ThingsPanel API
   version: "1.0"
 paths:
-  /api/v1/alarm/device/counts:
-    get:
-      consumes:
-      - application/json
-      description: 获取租户下不同告警状态的设备数量统计
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/model.AlarmDeviceCountsResponse'
-      summary: 获取租户下告警状态的设备数量
-      tags:
-      - 告警管理
   /api/v1/attribute/datas/{id}:
     delete:
       responses: {}
@@ -147,12 +97,6 @@ paths:
       responses: {}
   /api/v1/board/user/info:
     get:
-      responses: {}
-  /api/v1/board/user/update:
-    post:
-      responses: {}
-  /api/v1/board/user/update/password:
-    post:
       responses: {}
   /api/v1/casbin/function:
     get:
@@ -265,7 +209,7 @@ paths:
   /api/v1/device/group/tree:
     get:
       responses: {}
-  /api/v1/device/online/status/ws:
+  /api/v1/device/online/status/ws/batch:
     get:
       consumes:
       - application/json
@@ -338,61 +282,10 @@ paths:
       responses: {}
       tags:
       - 文件上传
-  /api/v1/login:
-    post:
-      consumes:
-      - application/json
-      description: 认证令牌(Token)将在用户成功登录后生成并返回。客户端需要在后续所有需要认证的API请求中，将此令牌添加到HTTP请求头(Header)的'x-token'字段中。服务器将通过验证此令牌来确认用户身份并授权访问受保护资源。
-      parameters:
-      - description: 登录凭证
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/model.LoginReq'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 成功
-          schema:
-            $ref: '#/definitions/model.LoginRsp'
-        "400":
-          description: 错误响应
-          schema:
-            $ref: '#/definitions/errcode.Error'
-      summary: 用户登录
-      tags:
-      - 用户认证
   /api/v1/logo:
     get:
       responses: {}
     put:
-      responses: {}
-  /api/v1/notification/services/config:
-    post:
-      responses: {}
-  /api/v1/notification/services/config/{type}:
-    get:
-      responses: {}
-  /api/v1/notification/services/config/e-mail/test:
-    post:
-      responses: {}
-  /api/v1/notification_group:
-    post:
-      responses: {}
-  /api/v1/notification_group/{id}:
-    delete:
-      responses: {}
-    get:
-      responses: {}
-    put:
-      responses: {}
-  /api/v1/notification_group/list:
-    get:
-      responses: {}
-  /api/v1/notification_history/list:
-    get:
       responses: {}
   /api/v1/open/keys:
     get:
@@ -407,20 +300,7 @@ paths:
   /api/v1/operation_logs:
     get:
       responses: {}
-  /api/v1/protocol_plugin:
-    get:
-      responses: {}
-    post:
-      responses: {}
-    put:
-      responses: {}
-  /api/v1/protocol_plugin/{id}:
-    delete:
-      responses: {}
   /api/v1/protocol_plugin/config_form:
-    get:
-      responses: {}
-  /api/v1/protocol_plugin/device_config_form:
     get:
       responses: {}
   /api/v1/role:
@@ -527,14 +407,8 @@ paths:
       responses: {}
     get:
       responses: {}
-  /api/v1/user/detail:
-    get:
-      responses: {}
   /api/v1/user/tenant/id:
     get:
-      responses: {}
-  /api/v1/user/update:
-    put:
       responses: {}
 schemes:
 - http

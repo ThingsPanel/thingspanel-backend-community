@@ -31,25 +31,16 @@ func NewJWT(key interface{}) *JWT {
 	}
 }
 
-// 生成token
-func (j *JWT) GenerateToken(claims UserClaims) (string, error) {
-	claims.ExpiresAt = time.Now().Add(time.Hour * 24 * 30).Unix()
-	tokenClaims := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-
-	// 生成token
-	return tokenClaims.SignedString(j.Key)
-}
-
 // 解析token
 func (j *JWT) ParseToken(token string) (*UserClaims, error) {
-	tokenClaims, err := (&jwt.Parser{ValidMethods: []string{"HS256"}}).ParseWithClaims(token, &UserClaims{}, func(_ *jwt.Token) (interface{}, error) {
+	tokenClaims, err := (&jwt.Parser{ValidMethods: []string{"HS256"}}).ParseWithClaims(token, &UserClaims{AuthVersion: -1}, func(_ *jwt.Token) (interface{}, error) {
 		return j.Key, nil
 	})
 	if err != nil {
 		logrus.Error(err.Error())
 		return nil, err
 	}
-	if claims, ok := tokenClaims.Claims.(*UserClaims); ok && tokenClaims.Valid && claims.ExpiresAt > time.Now().Unix() && claims.AuthVersion >= 0 {
+	if claims, ok := tokenClaims.Claims.(*UserClaims); ok && tokenClaims.Valid && claims.ID != "" && claims.Id != "" && claims.ExpiresAt > time.Now().Unix() && claims.AuthVersion >= 0 {
 		return claims, nil
 	}
 	return nil, errors.New("invalid token claims")

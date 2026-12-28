@@ -1,10 +1,9 @@
 package uplink
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -14,36 +13,18 @@ import (
 
 	"project/internal/automationbridge"
 	"project/internal/model"
-	"project/internal/service"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 )
 
-// AutomationMode selects which rule engine evaluates an uplink.
-//
-// Exactly one engine runs, and that is the whole point of this file. Running
-// both would evaluate one telemetry sample twice and dispatch the matching
-// actions twice — the failure the rewrite exists to remove. Switching is
-// therefore one value, not two switches that can drift apart.
-type AutomationMode string
+type automationInput struct {
+	TriggerParamType string
+	TriggerParam     []string
+	TriggerValues    map[string]interface{}
+}
 
 const (
-	// AutomationModeLegacy keeps the in-process engine that ships with the
-	// community edition. This is the default: an installation that says nothing
-	// keeps behaving exactly as it does today.
-	AutomationModeLegacy AutomationMode = "legacy"
-	// AutomationModeNative forwards uplinks to the automation service and stops
-	// calling the in-process engine.
-	AutomationModeNative AutomationMode = "native"
-)
-
-// Environment variables. They are read directly rather than through the config
-// file so an existing deployment can be switched without editing conf.yml.
-const (
-	envAutomationMode    = "GOTP_AUTOMATION_MODE"
-	envAutomationBaseURL = "GOTP_AUTOMATION_BASE_URL"
-	envAutomationToken   = "GOTP_AUTOMATION_TOKEN"
 	envAutomationTimeout = "GOTP_AUTOMATION_TIMEOUT_MS"
 	envAutomationQueue   = "GOTP_AUTOMATION_QUEUE"
 
@@ -52,20 +33,6 @@ const (
 	nativeWorkers            = 4
 )
 
-// nativeUplink mirrors the automation service's UplinkRequest. Values and
-// Params are JSON text because the service's API schema does not allow untyped
-// maps on the wire.
-type nativeUplink struct {
-	TenantID   string `json:"-"`
-	Class      string `json:"class"`
-	DeviceID   string `json:"device_id"`
-	MessageID  string `json:"message_id,omitempty"`
-	ObservedAt string `json:"observed_at,omitempty"`
-	Values     string `json:"values"`
-	Params     string `json:"params,omitempty"`
-	Source     string `json:"source,omitempty"`
-}
-
 // nativeForwarder posts uplinks to the automation service.
 //
 // Posting happens on a bounded queue drained by a few workers. The uplink path
@@ -73,10 +40,8 @@ type nativeUplink struct {
 // service: a slow or unreachable engine costs dropped automation events, not
 // delayed telemetry. Dropping is counted and logged instead of being silent.
 type nativeForwarder struct {
-	baseURL string
-	token   string
-	client  *http.Client
-	queue   chan nativeUplink
+	client  *automationbridge.Client
+	queue   chan automationbridge.Uplink
 	dropped uint64
 	logger  *logrus.Logger
 }
@@ -86,47 +51,23 @@ var (
 	forwarder     *nativeForwarder
 )
 
-// DispatchAutomation hands one uplink to the configured engine.
-//
-// Call sites used to call service.GroupApp.Execute directly. Routing them
-// through here is what makes "which engine runs" a deployment decision instead
-// of six independent code paths that could disagree.
-func DispatchAutomation(device *model.Device, ext service.AutomateFromExt) error {
+func DispatchAutomation(device *model.Device, ext automationInput) error {
 	if device == nil {
 		return fmt.Errorf("automation dispatch: nil device")
 	}
-	c, err := automationbridge.ReadConfig()
-	if err != nil {
-		return err
-	}
 	f := sharedForwarder()
-	if c.Mode == "legacy" {
-		return service.GroupApp.Execute(device, ext)
-	}
 	if f == nil {
 		return fmt.Errorf("native automation forwarder unavailable")
 	}
 	return f.enqueue(device, ext)
 }
 
-// CurrentAutomationMode reports the validated decision used by uplinks.
-func CurrentAutomationMode() (AutomationMode, error) {
-	c, err := automationbridge.ReadConfig()
-	if err != nil {
-		return "", err
-	}
-	return AutomationMode(c.Mode), nil
-}
-
-// sharedForwarder builds the native forwarder once per process. DispatchAutomation
-// separately validates the mode and never treats a missing forwarder as legacy.
 func sharedForwarder() *nativeForwarder {
 	cfg, err := automationbridge.ReadConfig()
-	if err != nil || cfg.Mode != "native" {
+	if err != nil {
 		return nil
 	}
 	forwarderOnce.Do(func() {
-		baseURL := cfg.BaseURL
 		timeout := defaultAutomationTimeout
 		if raw := strings.TrimSpace(os.Getenv(envAutomationTimeout)); raw != "" {
 			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
@@ -139,21 +80,23 @@ func sharedForwarder() *nativeForwarder {
 				size = n
 			}
 		}
+		client, err := automationbridge.NewClientWithTimeout(timeout)
+		if err != nil {
+			return
+		}
 		f := &nativeForwarder{
-			baseURL: baseURL,
-			token:   cfg.Token,
-			client:  &http.Client{Timeout: timeout},
-			queue:   make(chan nativeUplink, size),
-			logger:  logrus.StandardLogger(),
+			client: client,
+			queue:  make(chan automationbridge.Uplink, size),
+			logger: logrus.StandardLogger(),
 		}
 		for i := 0; i < nativeWorkers; i++ {
 			go f.run()
 		}
 		logrus.WithFields(logrus.Fields{
-			"base_url": baseURL,
+			"base_url": cfg.BaseURL,
 			"queue":    size,
 			"workers":  nativeWorkers,
-		}).Info("自动化已切换到原生引擎，内置引擎不再执行规则")
+		}).Info("原生自动化转发已启动")
 		forwarder = f
 	})
 	return forwarder
@@ -169,7 +112,7 @@ func DroppedAutomationUplinks() uint64 {
 	return atomic.LoadUint64(&f.dropped)
 }
 
-func (f *nativeForwarder) enqueue(device *model.Device, ext service.AutomateFromExt) error {
+func (f *nativeForwarder) enqueue(device *model.Device, ext automationInput) error {
 	req, err := buildNativeUplink(device, ext, time.Now().UTC())
 	if err != nil {
 		return err
@@ -193,7 +136,7 @@ func (f *nativeForwarder) enqueue(device *model.Device, ext service.AutomateFrom
 
 func (f *nativeForwarder) run() {
 	for req := range f.queue {
-		if err := f.post(req); err != nil {
+		if err := f.client.Deliver(context.Background(), req); err != nil {
 			f.logger.WithError(err).WithFields(logrus.Fields{
 				"device_id": req.DeviceID,
 				"class":     req.Class,
@@ -202,40 +145,14 @@ func (f *nativeForwarder) run() {
 	}
 }
 
-func (f *nativeForwarder) post(req nativeUplink) error {
-	body, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	httpReq, err := http.NewRequest(http.MethodPost, f.baseURL+"/internal/automation/uplink", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set(automationbridge.TenantHeader, req.TenantID)
-	httpReq.Header.Set(automationbridge.DeploymentHeader, automationbridge.Deployment())
-	if f.token != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+f.token)
-	}
-	resp, err := f.client.Do(httpReq)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("automation service answered %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// buildNativeUplink translates the in-process engine's trigger payload into the
+// buildNativeUplink translates the device trigger payload into the
 // automation service's uplink envelope.
 //
 // The values are already post-transform: the uplink pipeline applied unit
 // conversion and the thing-model mapping before reaching here, so the service
 // never re-interprets a raw payload.
-func buildNativeUplink(device *model.Device, ext service.AutomateFromExt, observed time.Time) (nativeUplink, error) {
-	req := nativeUplink{
+func buildNativeUplink(device *model.Device, ext automationInput, observed time.Time) (automationbridge.Uplink, error) {
+	req := automationbridge.Uplink{
 		TenantID:   device.TenantID,
 		MessageID:  uuid.NewString(),
 		DeviceID:   device.ID,
@@ -280,7 +197,7 @@ func buildNativeUplink(device *model.Device, ext service.AutomateFromExt, observ
 // Telemetry and attributes are already key→value. Events carry their identifier
 // in the value object and their parameters separately. Status is a single
 // online/offline bit, which the old engine spelled "ON-LINE"/"OFF-LINE".
-func nativeValues(class string, ext service.AutomateFromExt) (map[string]interface{}, map[string]interface{}, error) {
+func nativeValues(class string, ext automationInput) (map[string]interface{}, map[string]interface{}, error) {
 	switch class {
 	case "telemetry", "attribute":
 		if len(ext.TriggerValues) == 0 {

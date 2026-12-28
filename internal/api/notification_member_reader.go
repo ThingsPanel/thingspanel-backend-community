@@ -71,7 +71,7 @@ func validReaderScopeID(value string) bool {
 }
 
 // GetMemberContact is mounted only at the private notification source-member
-// route before the legacy operation-log middleware.
+// route before the operation-log middleware.
 func (reader *NotificationMemberReaderApi) GetMemberContact(c *endpoint.Call) {
 	if reader == nil || !reader.enabled {
 		readerStatus(c, http.StatusNotFound)

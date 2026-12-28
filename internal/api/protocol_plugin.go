@@ -72,10 +72,10 @@ func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPlugin(c *endpoint.Call) 
 	// This is an authenticated service lookup after pluginMayReadDevice has
 	// checked the live installation and device scope. Device-ID lookup is already
 	// unlimited; applying the anonymous number-auth limiter here breaks a device's
-	// simultaneous uplink, command and poll requests. Legacy callers stay limited.
+	// simultaneous uplink, command and poll requests.
 	value, _ := c.Get(middleware.PluginRuntimeIdentityKey)
 	identity, managed := value.(*middleware.PluginRuntimeIdentity)
-	sharedHTTP := managed && identity != nil && identity.TenantID == "" && identity.ServiceIdentifier == "HTTP" && !legacyPluginRequest(c)
+	sharedHTTP := managed && identity != nil && identity.TenantID == "" && identity.ServiceIdentifier == "HTTP"
 	if limitKey != "" && !sharedHTTP {
 		limiter := initialize.NewDeviceAuthLimiter()
 		if !limiter.Allow(limitKey) {
@@ -106,10 +106,8 @@ func (*ProtocolPluginApi) HandleDeviceConfigForProtocolPluginByProtocolType(c *e
 	if !ok {
 		return
 	}
-	if identity != nil {
-		req.TenantID = identity.TenantID
-	}
-	if identity != nil && identity.TenantID == "" && identity.ServiceIdentifier == "HTTP" {
+	req.TenantID = identity.TenantID
+	if identity.TenantID == "" && identity.ServiceIdentifier == "HTTP" {
 		if req.DeviceType != "1" {
 			scopeDenied(c)
 			return

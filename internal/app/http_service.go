@@ -11,6 +11,7 @@ import (
 	"project/internal/api"
 	"project/internal/health"
 
+	"project/pkg/endpoint"
 	"project/pkg/global"
 	router "project/router"
 
@@ -77,12 +78,15 @@ func (s *HTTPService) Start() error {
 	}
 
 	// 初始化路由
-	handler := router.RouterInit()
+	ops, err := router.NewOperations()
+	if err != nil {
+		return err
+	}
 
 	// 创建服务器
 	s.server = &http.Server{
 		Addr:         net.JoinHostPort(host, port),
-		Handler:      handler,
+		Handler:      endpoint.Match(ops),
 		ReadTimeout:  s.config.ReadTimeout,
 		WriteTimeout: s.config.WriteTimeout,
 	}
@@ -96,7 +100,7 @@ func StartHealthMonitor(parent context.Context) context.CancelFunc {
 	ctx, cancel := context.WithCancel(parent)
 	monitor := health.Monitor{
 		DB:       global.DB,
-		Reliable: viper.GetString("mqtt.input_profile") == "ingress_v1",
+		Reliable: true,
 		Readiness: func(ctx context.Context) health.Report {
 			return health.Run(ctx, 2*time.Second, global.VERSION_NUMBER, api.HealthProbes()...)
 		},

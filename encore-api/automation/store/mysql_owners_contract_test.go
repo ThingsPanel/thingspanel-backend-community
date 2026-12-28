@@ -4,20 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encore.app/automation/executor"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"encore.app/automation/domain"
-	"encore.app/automation/executor"
 )
 
-// TestAlarmExecutorMigrationBehaveTheSameOnMySQLAsOnPostgres compares the alarm lifecycle, the executor
-// registry and the legacy migration records on a real PostgreSQL and a real MySQL.
-func TestAlarmExecutorMigrationBehaveTheSameOnMySQLAsOnPostgres(t *testing.T) {
+// TestAlarmExecutorBehaveTheSameOnMySQLAsOnPostgres compares the alarm lifecycle, the executor
+// registry on a real PostgreSQL and a real MySQL.
+func TestAlarmExecutorBehaveTheSameOnMySQLAsOnPostgres(t *testing.T) {
 	pg, my := contractDatabases(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -25,14 +24,6 @@ func TestAlarmExecutorMigrationBehaveTheSameOnMySQLAsOnPostgres(t *testing.T) {
 		var out []string
 		note := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 		raw := func(v any) string { b, _ := json.Marshal(v); return string(b) }
-		const migID = "00000000-0000-0000-0000-0000000000b1"
-		const ruleUUID = "00000000-0000-0000-0000-0000000000a1"
-		legacy := rule(ruleUUID, "t1", "Legacy scene", domain.KindScene, nil)
-		legacy.LegacyID = "L-1"
-		if err := s.CreateRule(ctx, legacy); err != nil {
-			t.Fatal(err)
-		}
-
 		// --- alarm episodes.
 		open := func(id string) error {
 			return s.OpenEpisode(ctx, &Episode{ID: id, TenantID: "t1", PolicyID: "p1", PolicyKey: "pk", SubjectID: "dev1", Dimension: "temp",
@@ -203,46 +194,6 @@ func TestAlarmExecutorMigrationBehaveTheSameOnMySQLAsOnPostgres(t *testing.T) {
 		msgs, total, err := s.ListExecutorMessages(ctx, "t1", "x1", 10, 0)
 		note("list messages: %s n=%d total=%d", kind(err), len(msgs), total)
 
-		// --- legacy migration.
-		items := []*MigrationItem{
-			{MigrationID: migID, LegacyID: "L-1", Kind: MigrationKindScene, Name: "scene", Status: MigrationPlanned, HasDefinition: true,
-				Definition: domain.Definition{Kind: domain.KindScene}},
-			{MigrationID: migID, LegacyID: "L-2", Kind: MigrationKindAlarm, Name: "alarm", Status: MigrationPlanned,
-				Alarm: &AlarmAdoption{PolicyLegacyID: "p", PolicyKey: "pk", Subject: "dev1", OpenedAt: "2026-01-01T00:00:00Z", LegacyStatus: "open"}},
-			{MigrationID: migID, LegacyID: "L-3", Kind: MigrationKindAutomation, Name: "odd", Status: MigrationUnsupported, ReasonCode: "x", Reason: "no"},
-		}
-		note("create migration: %s", kind(s.CreateMigration(ctx, &Migration{ID: migID, TenantID: "t1", Name: "run", Status: MigrationStatusPlanned, SnapshotHash: "sh"}, items)))
-		m, err := s.GetMigration(ctx, "t1", migID)
-		if m == nil {
-			t.Fatalf("migration missing (mysql=%v): %v", s.MySQL, err)
-		}
-		note("get migration: %s total=%d unresolved=%d status=%s", kind(err), m.Total, m.Unresolved, m.Status)
-		batch, err := s.NextMigrationBatch(ctx, migID, 10)
-		var batchIDs []string
-		for _, it := range batch {
-			batchIDs = append(batchIDs, it.LegacyID+"/"+it.Kind)
-		}
-		note("next batch: %s %v", kind(err), batchIDs)
-		note("item status with a rule: %s", kind(s.SetMigrationItemStatus(ctx, migID, "L-1", MigrationApplied, ruleUUID, "", "")))
-		note("item status without a rule keeps the old one: %s", kind(s.SetMigrationItemStatus(ctx, migID, "L-1", MigrationApplied, "", "note", "again")))
-		note("alarm outcome: %s", kind(s.SetMigrationAlarmOutcome(ctx, migID, "L-2", MigrationFailed, "e1", "boom", "failed")))
-		item, err := s.MigrationItemByLegacyID(ctx, migID, "L-1")
-		note("item L-1: %s status=%s rule=%s reason=%s/%s hasDef=%v", kind(err), item.Status, item.RuleID, item.ReasonCode, item.Reason, item.HasDefinition)
-		item, _ = s.MigrationItemByLegacyID(ctx, migID, "L-2")
-		note("item L-2: status=%s episode=%s alarm=%s", item.Status, item.EpisodeID, raw(item.Alarm))
-		pendingCount, err := s.PendingMigrationCount(ctx, migID)
-		note("pending: %d %s", pendingCount, kind(err))
-		m, err = s.RecomputeMigrationCounts(ctx, migID)
-		note("recompute: %s applied=%d skipped=%d failed=%d unresolved=%d", kind(err), m.Applied, m.Skipped, m.Failed, m.Unresolved)
-		note("status: %s", kind(s.SetMigrationStatus(ctx, migID, MigrationStatusApplied)))
-		listed, err := s.ListMigrationItems(ctx, migID, "", 10)
-		note("list items: %s n=%d", kind(err), len(listed))
-		listed, _ = s.ListMigrationItems(ctx, migID, MigrationFailed, 10)
-		note("list failed items: %d", len(listed))
-		byLegacy, err := s.RulesByLegacyIDs(ctx, "t1", []string{"L-1", "L-9"})
-		note("rules by legacy ids: %s n=%d", kind(err), len(byLegacy))
-		runs, err := s.RuleRunCount(ctx, "t1", "r1")
-		note("rule run count: %d %s", runs, kind(err))
 		return out
 	}
 	want, got := run(pg), run(my)
@@ -264,4 +215,28 @@ func TestAlarmExecutorMigrationBehaveTheSameOnMySQLAsOnPostgres(t *testing.T) {
 	if t.Failed() {
 		t.Logf("PostgreSQL steps:\n%s", strings.Join(want, "\n"))
 	}
+}
+
+func (s *Store) CountDuplicateActiveAlarms(ctx context.Context, tenantID string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `
+        SELECT count(*) FROM (
+            SELECT 1 FROM alarm_episodes
+             WHERE tenant_id=$1 AND state='active'
+             GROUP BY policy_key, subject_id, dimension
+            HAVING count(*) > 1
+        ) d`, tenantID).Scan(&n)
+	return n, err
+}
+
+func (s *Store) EpisodeByID(ctx context.Context, tenantID, id string) (*Episode, error) {
+	e, err := scanEpisode(s.DB.QueryRowContext(ctx,
+		`SELECT `+episodeColumns+` FROM alarm_episodes WHERE tenant_id=$1 AND id=$2`, tenantID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
 }

@@ -21,7 +21,7 @@ func TestMarketInstallationReadAuthorizationTrustedProviderBoundary(t *testing.T
 	serviceToken := strings.Repeat("s", 40)
 	t.Setenv("TP_MARKETINSTALL_PROVIDER_TOKEN", serviceToken)
 
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	RegisterMarketInstallProviderRoutes(engine)
 	read := func(token, body string, expected int) {
 		t.Helper()
@@ -29,7 +29,7 @@ func TestMarketInstallationReadAuthorizationTrustedProviderBoundary(t *testing.T
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-TP-Service-Token", token)
 		response := httptest.NewRecorder()
-		engine.ServeHTTP(response, request)
+		engine.HTTPHandler().ServeHTTP(response, request)
 		if response.Code != expected || response.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("provider status=%d want=%d body=%s", response.Code, expected, response.Body.String())
 		}

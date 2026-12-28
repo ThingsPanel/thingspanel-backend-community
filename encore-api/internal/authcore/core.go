@@ -124,7 +124,7 @@ func (s *Service) VerifyPassword(ctx context.Context, login, password, salt stri
 	if u.ID != "" {
 		key = Digest(u.Email)
 	}
-	locked, e := s.Redis.Exists(ctx, "auth:lock:"+key, "user:"+u.Email+":lock_until").Result()
+	locked, e := s.Redis.Exists(ctx, "auth:lock:"+key).Result()
 	if e != nil {
 		return User{}, ErrUnavailable
 	}
@@ -193,7 +193,7 @@ func (s *Service) issue(ctx context.Context, u User, source string) (Session, er
 	for attempt := 0; attempt < 8; attempt++ {
 		old := ""
 		if !share {
-			old, e = s.Redis.Get(ctx, current.Email+"_token").Result()
+			old, e = s.Redis.Get(ctx, "auth:single:"+current.ID).Result()
 			if e != nil && !errors.Is(e, redis.Nil) {
 				return Session{}, ErrUnavailable
 			}
@@ -206,7 +206,7 @@ func (s *Service) issue(ctx context.Context, u User, source string) (Session, er
           redis.call('SET',KEYS[2],KEYS[1],'PX',ARGV[1]);
           redis.call('SET',KEYS[3],ARGV[2],'PX',ARGV[1]);
         end;redis.call('SET',KEYS[1],'1','PX',ARGV[1]);if ARGV[5]~='' then redis.call('DEL',KEYS[5],KEYS[6]) end;return 1`,
-			[]string{raw, current.Email + "_token", "auth:single-push:" + current.ID, PushKey(old), source, PushKey(source)},
+			[]string{raw, "auth:single:" + current.ID, "auth:single-push:" + current.ID, PushKey(old), source, PushKey(source)},
 			s.TTL.Milliseconds(), PushKey(raw), boolDigit(share), old, source).Int()
 		if err != nil {
 			return Session{}, ErrUnavailable
@@ -230,9 +230,9 @@ func (s *Service) Check(ctx context.Context, raw string) (User, error) {
 	if raw == "" || len(raw) > 8192 {
 		return User{}, ErrUnauthorized
 	}
-	var c Claims
+	c := Claims{Version: -1}
 	t, e := jwt.ParseWithClaims(raw, &c, func(*jwt.Token) (any, error) { return s.Key, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-	if e != nil || !t.Valid || c.ID == "" || c.Version < 0 || (c.Delegated && c.ActorID == "") {
+	if e != nil || !t.Valid || c.ID == "" || c.RegisteredClaims.ID == "" || c.Version < 0 || (c.Delegated && c.ActorID == "") {
 		return User{}, ErrUnauthorized
 	}
 	u, e := s.Accounts.User(ctx, c.ID, false)
@@ -274,12 +274,12 @@ func (s *Service) Check(ctx context.Context, raw string) (User, error) {
 func (s *Service) Logout(ctx context.Context, raw string) error {
 	// Redis session keys are raw JWTs; never let an unauthenticated string
 	// delete an arbitrary Redis key. Repeated logout remains idempotent.
-	var claims Claims
+	claims := Claims{Version: -1}
 	if len(raw) == 0 || len(raw) > 8192 {
 		return ErrUnauthorized
 	}
 	token, e := jwt.ParseWithClaims(raw, &claims, func(*jwt.Token) (any, error) { return s.Key, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-	if e != nil || !token.Valid || claims.ID == "" {
+	if e != nil || !token.Valid || claims.Version < 0 || claims.ID == "" || claims.RegisteredClaims.ID == "" {
 		return ErrUnauthorized
 	}
 

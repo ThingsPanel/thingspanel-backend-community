@@ -18,9 +18,6 @@ type apps struct {
 	DataPolicy     // 数据清理
 	DeviceConfig   // 设备配置
 	DataScript     // 数据处理脚本
-	Alarm
-	SceneAutomations
-	Scene
 	SysFunction
 	ServicePlugin // 插件管理
 	OpenAPIKey    // openAPI

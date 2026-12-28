@@ -16,7 +16,10 @@ import (
 
 func TestBrokerIngressControlPlaneRejectsMySQLPlatform(t *testing.T) {
 	if os.Getenv("TP_TEST_BROKER_DIALECT") == "mysql" {
-		t.Setenv("GOTP_AUTOMATION_MODE", "legacy")
+		t.Setenv("GOTP_AUTOMATION_MODE", "native")
+		t.Setenv("GOTP_AUTOMATION_BASE_URL", "http://127.0.0.1:8000")
+		t.Setenv("GOTP_AUTOMATION_TOKEN", "test-fixture-for-native-automation")
+		t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "test")
 		viper.Set("mqtt.input_profile", "ingress_v1")
 		pool, err := sql.Open("mysql", "user@tcp(127.0.0.1:1)/unused")
 		if err != nil {

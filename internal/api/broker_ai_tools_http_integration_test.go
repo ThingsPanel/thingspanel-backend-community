@@ -125,12 +125,12 @@ func TestBrokerAIToolHTTPDelegationRevocationAndOperationLogIsolation(t *testing
 		t.Fatal("seed scoped result row")
 	}
 
-	router := endpoint.NewCatalog()
-	RegisterBrokerAIToolRoutes(router)
+	scope := endpoint.NewScope()
+	RegisterBrokerAIToolRoutes(scope)
 	// This sentinel is deliberately registered after OperationLogs so the test
 	// proves that the middleware and private log table are live.
-	router.Use(middleware.OperationLogs())
-	router.POST("/integration/sentinel", func(c *endpoint.Call) {
+	scope.Use(middleware.OperationLogs())
+	scope.POST("/integration/sentinel", func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: userID, TenantID: tenant, Authority: "TENANT_ADMIN"})
 		c.JSON(http.StatusOK, map[string]any{"marker": "sentinel-response"})
 	})
@@ -140,9 +140,10 @@ func TestBrokerAIToolHTTPDelegationRevocationAndOperationLogIsolation(t *testing
 		c.Next()
 	}
 	planAPI := &CommandPlanApi{}
-	router.POST("/api/v1/command/datas/plans/:plan_id/authorize", attachClaims, planAPI.Authorize)
-	router.POST("/api/v1/command/datas/plans/:plan_id/submit", attachClaims, planAPI.Submit)
+	scope.POST("/api/v1/command/datas/plans/:plan_id/authorize", attachClaims, planAPI.Authorize)
+	scope.POST("/api/v1/command/datas/plans/:plan_id/submit", attachClaims, planAPI.Submit)
 
+	router := scope.HTTPHandler()
 	call := func(method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 		t.Helper()
 		recorder := httptest.NewRecorder()

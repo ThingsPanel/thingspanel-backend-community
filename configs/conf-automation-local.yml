@@ -53,106 +53,23 @@ grpc:
   tptodb_server: 127.0.0.1:50052
   tptodb_type: NONE # NONE、TSDB
 
-# mqtt服务：gmqtt、vernemq
-mqtt_server: gmqtt
-
 mqtt:
+  input_profile: ingress_v1
+  # 私有部署配置需提供 broker_cell 和 broker_instance。
   access_address: 127.0.0.1:11885
   broker: 127.0.0.1:11885 # 默认localhost:1883
   client_id: thingspanel-adapter-1
   user: root # 默认root
   pass: root # 默认root
-  channel_buffer_size: 1000 # 默认10000
   # 启用共享订阅：true、false
   enable_shared_subscription: false
   # 共享订阅组名
   shared_subscription_group: tpgroup
-  write_workers: 1 # 消息队列入库线程数，默认10
-  #消息服务质量 0：消息最多传递一次，如果当时客户端不可用，则会丢失该消息。1：消息传递至少 1 次。2：消息仅传送一次。
-  # 以下主题都为默认主题
-  telemetry:
-    # devices/telemetry/control/{device_number}
-    # 如果发给协议插件，则是devices/telemetry/control/{device_id}
-    publish_topic: devices/telemetry/control/
-    subscribe_topic: devices/telemetry
-    gateway_subscribe_topic: gateway/telemetry
-    #gateway/telemetry/{device_number}/+
-    gateway_publish_topic: gateway/telemetry/control/%s
-    pool_size: 10 # 消息处理线程池，默认100
-    batch_size: 100 # 默认100 最大一次批量写入数据库的数据量
-    qos: 0
-  attributes:
-    # 订阅属性：+位置是{message_id}
-    subscribe_topic: devices/attributes/+
-    # 发布接收属性响应：devices/attributes/response/{device_number}/{message_id}
-    publish_response_topic: devices/attributes/response/
-    # 发布设置属性请求：devices/attributes/set/{device_number}/{message_id}
-    publish_topic: devices/attributes/set/
-    # 订阅设置属性响应：+位置是{message_id}
-    subscribe_response_topic: devices/attributes/set/response/+
-    # 发布获取属性请求：devices/attributes/get/{device_number}
-    publish_get_topic: devices/attributes/get/
-
-    # 设备属性上报 gateway/attributes/{message_id}
-    gateway_subscribe_topic: gateway/attributes/+
-    # 订阅平台收到属性的响应  gateway/attributes/response/{device_number}/+
-    gateway_publish_response_topic: gateway/attributes/response/%s/%s
-    # 平台设置设备属性 gateway/attributes/set/{device_number}/+
-    gateway_publish_topic: gateway/attributes/set/%s/%s
-    # 平台设置属性 设备响应 gateway/attributes/set/response/{message_id}
-    gateway_subscribe_response_topic: gateway/attributes/set/response/+
-    # 平台下发请求获取属性 gateway/attributes/get/{device_number}
-    gateway_publish_get_topic: gateway/attributes/get/%s
-
-    qos: 1
-  commands:
-    # devices/command/{device_number}/{message_id}
-    publish_topic: devices/command/
-    subscribe_topic: devices/command/response/+
-    # 设备接受命令回应 gateway/command/response/{message_id}
-    gateway_subscribe_topic: gateway/command/response/+
-    # 下发命令 gateway/command/{device_number}/+
-    gateway_publish_topic: gateway/command/
-    # 测试
-    # gateway_publish_topic: devices/command/%s/%s
-    qos: 1
-  events:
-    # 订阅事件：+位置是message_id
-    subscribe_topic: devices/event/+
-    # 发布事件响应：devices/event/response/{device_number}/{message_id}
-    publish_topic: devices/event/response/
-
-    # 设备上报事件 gateway/event/{message_id}
-    gateway_subscribe_topic: gateway/event/+
-    # 平台接受到事件响应 gateway/event/response/{device_number}/+
-    gateway_publish_topic: gateway/event/response/%s/%s
-
-    qos: 1
-
-mqtts:
-  broker: 127.0.0.1:8883
-  user: root
-  pass: root
-  caPath : ./conf/certificate/ca.crt
-  crtPath: ./conf/certificate/client.crt
-  keyPath : ./conf/certificate/client.key
+  command_ack_timeout: 30s
 
 automation_task_confg:
   once_task_limit: 100
   periodic_task_limit: 100
-
-classified-protect:
-  # 连续登录失败次数则锁定，-1表示不受限制，可以一直尝试登录
-  login-max-fail-times: -1
-  # 连续登录失败锁定时间（单位：秒），-1表示不锁定
-  login-fail-locked-seconds: 300
-
-# 会话设置
-session:
-  # 会话超时时间（以分钟为单位）
-  timeout: 6000
-  # 可选：是否在每次请求时重置超时时间
-  reset_on_request: false
 
 # Storage 存储层配置
 storage:

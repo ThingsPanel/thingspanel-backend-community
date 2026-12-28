@@ -4,7 +4,6 @@ WORKDIR /src
 COPY . ./
 ENV GO111MODULE=on
 ENV GOPROXY="https://goproxy.cn,direct"
-ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -12,9 +11,6 @@ RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETAR
 RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-installer ./cmd/installer
 
 RUN cd notification-adapters && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /out/notification-gateway ./cmd/gateway
-
-FROM builder AS legacy-builder
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-X project/pkg/global.SYSTEM_VERSION=${VERSION}" -o /out/ThingsPanel-Go .
 
 FROM alpine:latest AS runtime
 ARG VERSION=dev
@@ -47,8 +43,3 @@ COPY --from=community-binaries --chmod=755 /ThingsPanel-Go-${TARGETARCH} ./Thing
 ENV ENCORE_INFRA_CONFIG_PATH=/etc/thingspanel/community-encore.json \
     ENCORE_LISTEN_ADDR=0.0.0.0:9999
 RUN test "$(./ThingsPanel-Go --version)" = "$VERSION"
-
-# Keep plain docker build usable without a local Encore installation.
-FROM runtime AS legacy
-COPY --from=legacy-builder /out/ThingsPanel-Go ./ThingsPanel-Go
-RUN chmod +x ThingsPanel-Go && test "$(./ThingsPanel-Go --version)" = "$VERSION"

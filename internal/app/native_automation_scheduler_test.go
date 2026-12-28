@@ -86,7 +86,7 @@ func TestNativeAutomationSchedulerLifecycle(t *testing.T) {
 	t.Setenv("GOTP_AUTOMATION_TOKEN", token)
 	t.Setenv("GOTP_AUTOMATION_DEPLOYMENT_ID", "deployment-a")
 	app, err := NewApplication()
-	if mode == "invalid" {
+	if mode == "invalid" || mode == "legacy" {
 		if err == nil {
 			t.Fatal("invalid scheduler source accepted")
 		}
@@ -104,9 +104,9 @@ func TestNativeAutomationSchedulerLifecycle(t *testing.T) {
 			scheduler.interval = 10 * time.Millisecond
 		}
 	}
-	if mode == "legacy" || mode == "native-external" {
+	if mode == "native-external" {
 		if workers != 0 {
-			t.Fatal("external/legacy mode started native scheduler")
+			t.Fatal("external mode started native scheduler")
 		}
 		return
 	}

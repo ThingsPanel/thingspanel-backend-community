@@ -7,7 +7,6 @@ const MaxPluginTargets = 256
 // PluginTarget is an owner-derived socket route, never a plugin-supplied claim.
 // The legacy topic prefix and credentials remain external SDK contracts.
 type PluginTarget struct {
-	LegacyTelemetryID   bool          `json:"legacy_telemetry_id,omitempty"`
 	TenantID            string        `json:"tenant_id"`
 	DeviceID            string        `json:"device_id"`
 	DeviceNumber        string        `json:"device_number"`

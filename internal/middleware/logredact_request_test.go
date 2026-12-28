@@ -60,7 +60,7 @@ func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.
 	const escapedJSONSecret = "fake-escaped-json-token-316227"
 	const route = "/api/v1/service/access"
 	var handlerBody string
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use(AccessLogger(), OperationLogs())
 	engine.POST(route, func(c *endpoint.Call) {
 		body, err := io.ReadAll(c.Request.Body)
@@ -82,7 +82,7 @@ func TestOperationLogRedactsEncodedFormVoucherAndKeepsQueryOutOfPath(t *testing.
 		"&return_to=https%3A%2F%2Finternal.test%2F%3Ftoken%3D"+nestedURLSecret+"&normal=a+b", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()
-	engine.ServeHTTP(response, request)
+	engine.HTTPHandler().ServeHTTP(response, request)
 	if response.Code != 204 {
 		t.Fatalf("unexpected response status: %d", response.Code)
 	}
@@ -126,7 +126,7 @@ func TestAccessLoggerRedactsEncodedPathWithoutChangingRequest(t *testing.T) {
 	endpoint.AccessLog = &output
 	type observedRequest struct{ path, escapedPath, rawQuery string }
 	var observed []observedRequest
-	engine := endpoint.NewCatalog()
+	engine := endpoint.NewScope()
 	engine.Use(AccessLogger())
 	engine.GET("/api/*path", func(c *endpoint.Call) {
 		observed = append(observed, observedRequest{path: c.Request.URL.Path, escapedPath: c.Request.URL.EscapedPath(), rawQuery: c.Request.URL.RawQuery})
@@ -140,7 +140,7 @@ func TestAccessLoggerRedactsEncodedPathWithoutChangingRequest(t *testing.T) {
 	}
 	for _, tc := range cases {
 		response := httptest.NewRecorder()
-		engine.ServeHTTP(response, httptest.NewRequest("GET", tc.target, nil))
+		engine.HTTPHandler().ServeHTTP(response, httptest.NewRequest("GET", tc.target, nil))
 		if response.Code != 204 {
 			t.Fatalf("unexpected response status: %d", response.Code)
 		}

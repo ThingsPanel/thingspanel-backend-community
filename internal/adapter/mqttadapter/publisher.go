@@ -10,13 +10,9 @@ import (
 )
 
 // Response delivery must not hold a durable-ingress callback indefinitely during
-// shutdown or a broker outage. Legacy profile retains its existing wait policy.
+// shutdown or a broker outage.
 func (a *Adapter) waitResponseToken(token mqtt.Token) error {
-	if a.inputProfile == "ingress_v1" {
-		return WaitTokenContext(a.adapterContext(), token, 5*time.Second)
-	}
-	token.Wait()
-	return token.Error()
+	return WaitTokenContext(a.adapterContext(), token, 5*time.Second)
 }
 
 // publishAttributeResponse 发送属性上报 ACK 响应

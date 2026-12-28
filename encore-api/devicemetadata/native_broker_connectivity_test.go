@@ -13,7 +13,7 @@ import (
 
 func TestBrokerEvidenceRead(t *testing.T) {
 	t.Setenv("TP_MQTT_INPUT_PROFILE", "legacy")
-	if _, err := nativeBrokerConnectivity(context.Background(), nativeDeviceReadIdentity{}, "d"); err != errConnectivityUnsupported {
+	if _, err := nativeBrokerConnectivity(context.Background(), nativeDeviceReadIdentity{}, "d"); err != errBrokerConfig {
 		t.Fatal(err)
 	}
 	token := strings.Repeat("a", 32)

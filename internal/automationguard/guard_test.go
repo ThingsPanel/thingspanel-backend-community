@@ -62,7 +62,7 @@ func openGuardDB(t *testing.T) *gorm.DB {
 
 type guardHarness struct {
 	db    *gorm.DB
-	route *endpoint.Catalog
+	route http.Handler
 	calls int32
 	// reply is what the "owner" answers. status/code are configurable so the
 	// tests can produce a business error the way the legacy handlers do.
@@ -75,10 +75,10 @@ func newGuardHarness(t *testing.T, db *gorm.DB) *guardHarness {
 	t.Helper()
 
 	h := &guardHarness{db: db, status: http.StatusOK, code: 200, ref: "msg-1"}
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.POST("/api/v1/telemetry/datas/pub", Guard(db), h.handle)
 	r.POST("/api/v1/command/datas/pub", Guard(db), h.handle)
-	h.route = r
+	h.route = r.HTTPHandler()
 	return h
 }
 
@@ -375,9 +375,9 @@ func TestASupersededAnswerIsReplayable(t *testing.T) {
 func TestGuardWithoutADatabaseRefusesAutomationCallersOnly(t *testing.T) {
 
 	h := &guardHarness{}
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.POST("/api/v1/telemetry/datas/pub", Guard(nil), h.handle)
-	h.route = r
+	h.route = r.HTTPHandler()
 
 	if w := h.post(guardRequest{}); w.Code != http.StatusOK {
 		t.Fatalf("legacy callers must still pass, got %d", w.Code)
@@ -451,7 +451,7 @@ func envelopeMiddleware() endpoint.Handler {
 func TestTheResponseEnvelopeSurvivesTheGuard(t *testing.T) {
 
 	db := openGuardDB(t)
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	r.Use(Guard(db))
 	r.Use(envelopeMiddleware())
 	r.POST("/api/v1/telemetry/datas/pub", func(c *endpoint.Call) {
@@ -466,7 +466,7 @@ func TestTheResponseEnvelopeSurvivesTheGuard(t *testing.T) {
 		req.Header.Set(HeaderGeneration, "1")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
+		r.HTTPHandler().ServeHTTP(w, req)
 		return w
 	}
 

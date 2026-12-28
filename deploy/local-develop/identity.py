@@ -60,7 +60,8 @@ def api(path, body, token=None, method='POST'):
     headers = {'Content-Type': 'application/json'}
     if token:
         headers['x-token'] = token
-    request = urllib.request.Request('http://127.0.0.1:19999/api/v1/' + path,
+    port = 24000 if path in ('login', 'tenant/super-admin/init') else 19999
+    request = urllib.request.Request(f'http://127.0.0.1:{port}/api/v1/' + path,
         data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method)
     # Refuse proxy environment and redirects: credentials only reach verified loopback.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -108,7 +109,7 @@ def configure_key(root, key):
     path = root / 'compose.json'
     config = json.loads(path.read_text())
     env = config['services']['encore-api']['environment']
-    if env.get('TP_COMMUNITY_BASE_URL') != 'http://backend:9999' or env.get('TP_COMMUNITY_SESSION_BASE_URL') != 'http://backend:9999':
+    if env.get('TP_COMMUNITY_BASE_URL') != 'http://backend:9999' or env.get('TP_AUTH_MODE') != 'native':
         raise ValueError('Refusing to install credentials for a non-fixture Community destination')
     env.pop('TP_COMMUNITY_EMAIL', None)
     env.pop('TP_COMMUNITY_PASSWORD', None)

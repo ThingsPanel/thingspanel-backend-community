@@ -95,7 +95,6 @@ func PrepareExpectedDownlink(ctx context.Context, db *gorm.DB, ed *model.Expecte
 		}
 		deviceType := snapshot.Devices[0].DeviceType
 		if snapshot.Plugin != nil {
-			prepared.LegacyTelemetryID = snapshot.Plugin.ServiceType == 1 && typ == downlink.MessageTypeTelemetry
 			prepared.TransportRoute, err = brokercommands.CapturePluginRoute(tx, ed.TenantID, target)
 			if err != nil {
 				return err
@@ -148,10 +147,6 @@ func ValidateExpectedDownlinkSnapshot(ctx context.Context, tx *gorm.DB, row brok
 		if last.ParentID != nil && *last.ParentID != "" {
 			return brokercommands.ErrFenced
 		}
-	}
-	legacy := snapshot.Plugin != nil && snapshot.Plugin.ServiceType == 1 && typ == downlink.MessageTypeTelemetry
-	if p.LegacyTelemetryID != legacy {
-		return brokercommands.ErrFenced
 	}
 	if len(snapshot.Devices) == 0 || p.Message.DeviceNumber != snapshot.Devices[len(snapshot.Devices)-1].DeviceNumber || p.Message.TopicPrefix != SnapshotTopicPrefix(snapshot) || p.Message.DeviceType != SnapshotWireDeviceType(snapshot) || EffectiveMappingVersion(p.MappingVersion) != EffectiveMappingVersion(snapshot.MappingVersion) || fingerprint != p.ConfigurationSHA256 {
 		return brokercommands.ErrFenced

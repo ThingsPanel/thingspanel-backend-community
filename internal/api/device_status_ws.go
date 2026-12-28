@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -28,8 +29,24 @@ func waitStatusWSExit(done <-chan struct{}, worker string) {
 	}
 }
 
-// ServeDeviceOnlineStatusWS 通过 WebSocket 提供设备在线状态订阅（新实现）
-// @Router       /api/v1/device/online/status/ws [get]
+func parseWSDeviceIDs(initMap map[string]interface{}) ([]string, error) {
+	items, ok := initMap["device_ids"].([]interface{})
+	if !ok || len(items) == 0 {
+		return nil, errors.New("device_ids must be a non-empty array")
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		id, ok := item.(string)
+		if !ok || strings.TrimSpace(id) == "" {
+			return nil, errors.New("device_ids must contain non-empty strings")
+		}
+		ids = append(ids, strings.TrimSpace(id))
+	}
+	return ids, nil
+}
+
+// ServeDeviceOnlineStatusWS 通过 WebSocket 提供设备在线状态订阅
+// @Router       /api/v1/device/online/status/ws/batch [get]
 func (*TelemetryDataApi) ServeDeviceOnlineStatusWS(c *endpoint.Call) {
 	// 升级 WebSocket 连接
 	conn, err := Wsupgrader.Upgrade(c.Writer, c.Request, nil)
@@ -67,51 +84,13 @@ func (*TelemetryDataApi) ServeDeviceOnlineStatusWS(c *endpoint.Call) {
 		return
 	}
 
-	// 规范化并提取鉴权字段（支持多种命名与 Header）
-	getStr := func(m map[string]interface{}, keys ...string) string {
-		for _, k := range keys {
-			if v, ok := m[k]; ok {
-				if s, isStr := v.(string); isStr && s != "" {
-					return s
-				}
-				// 其它类型也尝试格式化为字符串
-				return fmt.Sprintf("%v", v)
-			}
-		}
-		return ""
+	// Browser clients use the first frame. Service clients can use standard headers.
+	if _, ok := initMap["token"]; !ok && c.GetHeader("Authorization") != "" {
+		initMap["token"] = strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	}
-
-	// 优先从初始消息中读取 token 或 authorization
-	if token := getStr(initMap, "token", "Token", "authorization", "Authorization"); token != "" {
-		token = strings.TrimPrefix(token, "Bearer ")
-		initMap["token"] = token
+	if _, ok := initMap["x-api-key"]; !ok && c.GetHeader("X-Api-Key") != "" {
+		initMap["x-api-key"] = c.GetHeader("X-Api-Key")
 	}
-
-	// 优先从初始消息中读取 api key 多种命名
-	if apiKey := getStr(initMap, "x-api-key", "x_api_key", "xapikey", "X-Api-Key", "X_Api_Key", "apikey"); apiKey != "" {
-		initMap["x-api-key"] = apiKey
-	}
-
-	// 若仍未提取到，再从 HTTP Header 中读取（兼容客户端只在 header 传 token 的场景）
-	if _, ok := initMap["token"]; !ok || initMap["token"] == "" {
-		if auth := c.GetHeader("Authorization"); auth != "" {
-			initMap["token"] = strings.TrimPrefix(auth, "Bearer ")
-		}
-	}
-	if _, ok := initMap["x-api-key"]; !ok || initMap["x-api-key"] == "" {
-		if x := c.GetHeader("X-Api-Key"); x != "" {
-			initMap["x-api-key"] = x
-		}
-	}
-
-	// 调试日志：列出初始消息中携带的键（不打印敏感值）
-	keys := make([]string, 0, len(initMap))
-	for k := range initMap {
-		keys = append(keys, k)
-	}
-	logrus.Debugf("WS initial message keys: %v", keys)
-
-	// 鉴权（复用现有 validateAuth）
 	claims, err := validateAuth(initMap)
 	if err != nil {
 		logrus.WithError(err).Error("鉴权失败")
@@ -128,26 +107,17 @@ func (*TelemetryDataApi) ServeDeviceOnlineStatusWS(c *endpoint.Call) {
 	logrus.Infof("WebSocket 鉴权通过 - 用户ID: %s, 租户ID: %s, 订阅设备数: %d", claims.ID, claims.TenantID, len(deviceIDs))
 
 	// 组装并发送初始状态（数组形式）
-	var initialList []map[string]interface{}
+	initialList := make([]map[string]interface{}, 0, len(deviceIDs))
 	for _, did := range deviceIDs {
 		st, err := service.GroupApp.Device.GetDeviceOnlineStatus(did)
 		if err != nil {
 			logrus.WithError(err).WithField("device_id", did).Warn("查询当前设备状态失败，跳过")
 			continue
 		}
-		isOnline := 0
-		// GetDeviceOnlineStatus 返回 map[string]int
-		if v, ok := st["is_online"]; ok {
-			isOnline = v
-		} else if v, ok := st["device_status"]; ok {
-			isOnline = v
-		}
-		tm := time.Now().UnixMilli()
-		// service 层目前不返回 timestamp，使用当前时间作为兜底
 		initialList = append(initialList, map[string]interface{}{
 			"device_id": did,
-			"is_online": isOnline,
-			"timestamp": tm,
+			"is_online": st["is_online"],
+			"timestamp": time.Now().UnixMilli(),
 		})
 	}
 	if b, err := json.Marshal(initialList); err == nil {

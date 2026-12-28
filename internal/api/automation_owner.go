@@ -14,7 +14,7 @@ import (
 
 // RegisterAutomationOwnerRoutes deliberately runs service authentication before
 // business processing. It grants no browser session or general community API access.
-func RegisterAutomationOwnerRoutes(router *endpoint.Catalog, db *gorm.DB) {
+func RegisterAutomationOwnerRoutes(router *endpoint.Scope, db *gorm.DB) {
 	group := router.Group("/internal/automation", func(c *endpoint.Call) {
 		tenant, err := automationbridge.Authenticate(c.Request)
 		if err != nil {

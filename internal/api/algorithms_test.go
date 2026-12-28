@@ -28,21 +28,22 @@ func TestAlgorithmRoutesRejectUnauthorized(t *testing.T) {
 		{"TENANT_ADMIN", "t", " ", 401, 200001},
 		{"SYS_ADMIN", " ", "session", 401, 200001},
 	} {
-		engine := endpoint.NewCatalog()
+		engine := endpoint.NewScope()
 		group := engine.Group("/api/v1", func(c *endpoint.Call) {
 			if test.authority != "" {
 				c.Set("claims", &utils.UserClaims{ID: "u", Authority: test.authority, TenantID: test.tenant})
 			}
 		})
 		RegisterAlgorithms(group)
-		if len(engine.Routes()) != 7 {
+		if len(engine.Operations()) != 7 {
 			t.Fatal("unexpected algorithm routes")
 		}
-		for _, route := range engine.Routes() {
+		handler := engine.HTTPHandler()
+		for _, route := range engine.Operations() {
 			req := httptest.NewRequest(route.Method, route.Path, nil)
 			req.Header.Set("x-token", test.token)
 			w := httptest.NewRecorder()
-			engine.ServeHTTP(w, req)
+			handler.ServeHTTP(w, req)
 			var resp struct{ Code int }
 			if json.Unmarshal(w.Body.Bytes(), &resp) != nil || w.Code != test.status || resp.Code != test.code {
 				t.Errorf("%s: HTTP %d, code %d", route.Path, w.Code, resp.Code)
@@ -90,16 +91,17 @@ func TestAlgorithmInstallAPI(t *testing.T) {
 	previous := global.DB
 	defer func() { global.DB = previous }()
 	global.DB = tx
-	r := endpoint.NewCatalog()
+	r := endpoint.NewScope()
 	v := r.Group("/api/v1", func(c *endpoint.Call) {
 		c.Set("claims", &utils.UserClaims{ID: "user", TenantID: "tenant", Authority: "TENANT_ADMIN"})
 	})
 	RegisterAlgorithms(v)
+	handler := r.HTTPHandler()
 	for _, id := range []string{"trend", "anomaly", "moving-average", "predictive-maintenance"} {
 		req := httptest.NewRequest("POST", "/api/v1/algorithms/install", strings.NewReader(`{"tenant_id":"other","algorithm_id":"`+id+`"}`))
 		req.Header.Set("x-token", "session")
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
+		handler.ServeHTTP(w, req)
 		want := 200
 		if id == "predictive-maintenance" {
 			want = 400

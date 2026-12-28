@@ -445,8 +445,6 @@ func TestLocalQAMigrationsPreserveExistingBusinessRowsAcrossUpgrade(t *testing.T
 
 func TestLocalQASecretPatchOmitSetClearAndConcurrentVersionReplay(t *testing.T) {
 	const jwtKey = "fixture-secret-patch-jwt-key"
-	t.Setenv("TP_JWT_KEY", jwtKey)
-	t.Setenv("TP_AUTH_MODE", "legacy-jwt")
 	store, db := newMigratedTestStore(t)
 	const tenantID = "local-qa-secret-patch"
 	registrationID := createIdentityGuardPlugin(t, store, tenantID, "secret-patch-fixture", []string{"region"})
