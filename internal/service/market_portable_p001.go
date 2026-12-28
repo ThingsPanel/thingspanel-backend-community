@@ -198,6 +198,12 @@ func applyPortableP001Publish(ctx context.Context, req model.PublishToMarketReq,
 		if _, exists := target.DeviceConfig.AdditionalInfo[portableP001Key]; exists {
 			return errPortableP001
 		}
+		if dc != nil && dc.DeviceType == "1" && ptrStr(dc.ProtocolType) == "MQTT" && ptrStr(dc.DeviceConnType) == "B" {
+			linked, e := repo.ConfigHasLinkedServicePlugin(ctx, global.DB, dc.TenantID, dc.ID, portableP001Plugin)
+			if e != nil || linked {
+				return errPortableP001
+			}
+		}
 		return nil
 	}
 	if dc == nil || dc.TenantID == "" || dc.DeviceType != "1" || ptrStr(dc.ProtocolType) != "MQTT" || ptrStr(dc.DeviceConnType) != "B" || target.CoverURL != "" || target.DeviceConfig.ImageURL != "" || ptrStr(target.NativeCoverURL) != "" {

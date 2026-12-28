@@ -110,6 +110,11 @@ def main():
         assert capture()['package'] is None
         print('CE PASS '+label,flush=True)
 
+    no_source={'device_config_id':cid,'market_token':MOCK_TOKEN,'market_name':'TP819-LAB-LEGACY-DENIED','brand':'APsystems','model':'EZ1','category':'default','version':'1.0.0'}
+    try:api('POST','/api/v1/device/template/market/publish',src,no_source,headers={'Authorization':'Bearer '+src})
+    except RuntimeError:print('CE PASS denied-linked-legacy-source-omission',flush=True)
+    else:raise AssertionError('linked P001 legacy template publication accepted')
+    assert capture()['package'] is None
     def publish_market():
         x=api('POST','/api/v1/device/template/market/publish',src,{'device_config_id':cid,'portable_service_access_id':source_info['access_id'],'market_token':MOCK_TOKEN,'market_name':'TP819-LAB-T001 CE native package','brand':'APsystems','model':'EZ1','category':'default','version':'1.0.0','author':'ThingsPanel lab only','description':'Synthetic read-only acceptance; not a listing'},headers={'Authorization':'Bearer '+src})
         z=capture();captured=z['package'];assert isinstance(captured,dict) and captured['source_template_id']==cid and captured['version']=='1.0.0'

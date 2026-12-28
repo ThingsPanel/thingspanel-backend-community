@@ -130,3 +130,20 @@ func FindCompleteNativeImportByConfig(ctx context.Context, tenant, config string
 	}
 	return &row, nil
 }
+
+// ConfigHasLinkedServicePlugin checks only actual registered tenant-local
+// device/service relationships; it does not inspect a voucher or infer a
+// connector from a template name. A disabled relationship still identifies
+// an incomplete service-backed template that needs explicit publication input.
+func ConfigHasLinkedServicePlugin(ctx context.Context, db *gorm.DB, tenant, config, identifier string) (bool, error) {
+	if db == nil || tenant == "" || config == "" || identifier == "" {
+		return false, fmt.Errorf("missing tenant service relation scope")
+	}
+	var linked bool
+	err := db.WithContext(ctx).Raw(`SELECT EXISTS (
+ SELECT 1 FROM devices d JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id
+ JOIN service_plugins p ON p.id=a.service_plugin_id
+ WHERE d.tenant_id=? AND d.device_config_id=? AND p.service_identifier=? AND p.service_type=2
+ )`, tenant, config, identifier).Scan(&linked).Error
+	return linked, err
+}

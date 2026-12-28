@@ -177,3 +177,36 @@ func TestPortableP001InstallationRequiresExactEnabledVersion(t *testing.T) {
 		t.Fatalf("ready exact P001 rejected: %v", e)
 	}
 }
+
+func TestPortableP001LinkedConfigCannotPublishLegacyMQTTDependency(t *testing.T) {
+	old := global.DB
+	defer func() { global.DB = old }()
+	db, e := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	underlying, _ := db.DB()
+	defer underlying.Close()
+	global.DB = db
+	for _, q := range []string{
+		"CREATE TABLE devices (id TEXT, tenant_id TEXT, device_config_id TEXT, service_access_id TEXT)",
+		"CREATE TABLE service_access (id TEXT, tenant_id TEXT, service_plugin_id TEXT)",
+		"CREATE TABLE service_plugins (id TEXT, service_identifier TEXT, service_type INTEGER)",
+		"INSERT INTO service_plugins VALUES ('p','http-poll',2),('other','different-service',2),('pm','http-poll',1)",
+		"INSERT INTO service_access VALUES ('a','t','p'),('aother','t','other'),('aforeign','foreign','p'),('aproto','t','pm')",
+		"INSERT INTO devices VALUES ('d','t','linked','a'),('d2','t','other','aother'),('d3','t','not-owned','aforeign'),('d4','t','proto','aproto')",
+	} {
+		if e = db.Exec(q).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	mqtt, mode := "MQTT", "B"
+	target := &model.PublishTemplateReq{DeviceConfig: &model.DeviceConfigPayload{}}
+	for _, cfg := range []string{"linked", "other", "not-owned", "proto", "unbound"} {
+		dc := &model.DeviceConfig{ID: cfg, TenantID: "t", ProtocolType: &mqtt, DeviceConnType: &mode, DeviceType: "1"}
+		err := applyPortableP001Publish(context.Background(), model.PublishToMarketReq{}, dc, target)
+		if (cfg == "linked") != (err != nil) {
+			t.Fatalf("unexpected legacy guard result for %s: %v", cfg, err)
+		}
+	}
+}
