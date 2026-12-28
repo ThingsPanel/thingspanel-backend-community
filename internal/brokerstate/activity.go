@@ -37,12 +37,51 @@ func (s *Store) OwnsDevice(ctx context.Context, tenant, device string) (bool, er
 	e := s.db.WithContext(ctx).Raw(`SELECT (SELECT count(*) FROM broker_transport_bindings WHERE tenant_id=? AND device_id=?)+(SELECT count(*) FROM broker_telemetry_activity WHERE tenant_id=? AND device_id=?)`, tenant, device, tenant, device).Scan(&count).Error
 	return count > 0, e
 }
+
+// A deadline or a dirty key can outlive a device or its gateway path. Only
+// schedule work that can run now. Keep the evidence and dirty key intact so a
+// restored binding, re-enabled device or new activity can make it eligible again.
+// ProjectCurrent still rechecks the device and route under lock before writing.
+const currentProjectionEligibility = `
+ JOIN broker_transport_bindings b ON b.tenant_id=d.tenant_id
+   AND b.device_id=COALESCE(a.transport_device_id,d.id)
+ WHERE d.is_enabled='enabled' AND d.activate_flag='active'
+   AND b.phase='active' AND b.broker_cell<>'' AND b.route_epoch>0
+   AND CASE WHEN a.transport_device_id IS NULL OR a.transport_device_id=d.id THEN true
+   ELSE EXISTS (
+     WITH RECURSIVE path(id,parent_id,depth) AS (
+       SELECT d.id,d.parent_id,0
+       UNION ALL
+       SELECT p.id,p.parent_id,path.depth+1 FROM path
+       JOIN devices p ON p.tenant_id=d.tenant_id AND p.id=path.parent_id
+       WHERE path.depth < ? AND path.parent_id<>'' AND p.is_enabled='enabled' AND p.activate_flag='active'
+     )
+     SELECT 1 FROM path WHERE id=a.transport_device_id AND COALESCE(parent_id,'')=''
+   ) END`
+
+const maxProjectionHops = 7
+
 func (s *Store) PendingCurrent(ctx context.Context, limit int) ([]PendingKey, error) {
-	// Expiry and configuration rechecks remain recoverable after a process restart.
-	if e := s.db.WithContext(ctx).Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id,updated_at) SELECT tenant_id,device_id,now() FROM broker_telemetry_activity WHERE next_check_at<=now() ORDER BY next_check_at,tenant_id,device_id LIMIT 256 ON CONFLICT DO NOTHING`).Error; e != nil {
-		return nil, e
+	if limit <= 0 || limit > 256 {
+		limit = 256
 	}
-	return s.Pending(ctx, limit)
+	db := s.db.WithContext(ctx)
+	// Exclude already queued deadlines before LIMIT so they cannot monopolize a page.
+	if err := db.Exec(`INSERT INTO broker_state_projection_queue(tenant_id,device_id,updated_at)
+ SELECT a.tenant_id,a.device_id,now() FROM broker_telemetry_activity a
+ JOIN devices d ON d.tenant_id=a.tenant_id AND d.id=a.device_id`+currentProjectionEligibility+`
+   AND a.next_check_at<=now()
+   AND NOT EXISTS (SELECT 1 FROM broker_state_projection_queue q
+                   WHERE q.tenant_id=a.tenant_id AND q.device_id=a.device_id)
+ ORDER BY a.next_check_at,a.tenant_id,a.device_id LIMIT 256 ON CONFLICT DO NOTHING`, maxProjectionHops).Error; err != nil {
+		return nil, err
+	}
+	var rows []PendingKey
+	err := db.Raw(`SELECT q.tenant_id,q.device_id FROM broker_state_projection_queue q
+ JOIN devices d ON d.tenant_id=q.tenant_id AND d.id=q.device_id
+ LEFT JOIN broker_telemetry_activity a ON a.tenant_id=q.tenant_id AND a.device_id=q.device_id`+currentProjectionEligibility+`
+ ORDER BY q.updated_at,q.tenant_id,q.device_id LIMIT ?`, maxProjectionHops, limit).Scan(&rows).Error
+	return rows, err
 }
 func lockCurrentRoute(tx *gorm.DB, tenant, device string) (routeRow, string, error) {
 	var activity activityRow
@@ -86,7 +125,7 @@ func evaluateCurrent(tx *gorm.DB, device model.Device, root string, route routeR
 	// Validate the logical device's CURRENT path while holding its transport fence.
 	id := device.ID
 	for depth := 0; id != root; depth++ {
-		if depth >= 7 {
+		if depth >= maxProjectionHops {
 			return Decision{}, ErrFenced
 		}
 		var child model.Device
