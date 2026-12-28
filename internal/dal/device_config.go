@@ -571,7 +571,11 @@ func ReplaceTenantDeviceConfigurations(ctx context.Context, tenantID string, dev
 	}
 	if err == nil {
 		for _, id := range ids {
-			info, updateErr := q.Where(q.ID.Eq(id), q.TenantID.Eq(tenantID)).Update(q.DeviceConfigID, configID)
+			changes := map[string]any{"device_config_id": configID}
+			if err = protectDeviceControls(changes); err != nil {
+				break
+			}
+			info, updateErr := q.Where(q.ID.Eq(id), q.TenantID.Eq(tenantID)).Updates(changes)
 			err = updateErr
 			if err == nil && info.RowsAffected != 1 {
 				err = ErrDeviceConfigurationConflict

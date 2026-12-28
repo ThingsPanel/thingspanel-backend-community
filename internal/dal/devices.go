@@ -308,6 +308,9 @@ func BindExistingSubDevices(ctx context.Context, tenantID, parentID string, chil
 }
 
 func UpdateDeviceByMap(deviceID, tenantID string, deviceMap map[string]interface{}) (*model.Device, error) {
+	if err := protectDeviceControls(deviceMap); err != nil {
+		return nil, err
+	}
 	tx := query.Use(global.DB).Begin()
 	if tx.Error != nil {
 		return nil, tx.Error

@@ -141,3 +141,13 @@ func (b *Bus) Start(ctx context.Context, handler *Handler) {
 		}
 	}()
 }
+
+// TryPublishTelemetry never retries a control whose receipt has already been reserved.
+func (b *Bus) TryPublishTelemetry(msg *Message) bool {
+	select {
+	case b.telemetryChan <- msg:
+		return true
+	default:
+		return false
+	}
+}
