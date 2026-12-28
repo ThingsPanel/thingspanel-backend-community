@@ -152,21 +152,15 @@ func ExpirePendingExpected(ctx context.Context) error {
 	if ctx == nil || global.DB == nil {
 		return errors.New("expected message database is unavailable")
 	}
-	var rows []model.ExpectedData
-	if err := global.DB.WithContext(ctx).Select("id, tenant_id, device_id, send_type, status, payload, expiry_time").Where("status = ? AND expiry_time IS NOT NULL AND expiry_time <= ?", "pending", time.Now()).Order("expiry_time,id").Limit(32).Find(&rows).Error; err != nil {
-		return err
-	}
-	var firstErr error
-	for i := range rows {
-		owner, err := getExpectedContext(ctx, global.DB, &rows[i])
-		if err == nil {
-			_, err = dispatchExpectedIngress(ctx, &rows[i], owner, "")
-		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	// Expiry only closes pending work. Historical rows without a creator
+	// cannot be published, but must not occupy the first batch forever.
+	return global.DB.WithContext(ctx).Exec(`WITH due AS (
+		SELECT id FROM expected_datas
+		WHERE status='pending' AND expiry_time <= now()
+		ORDER BY expiry_time,id LIMIT 32 FOR UPDATE SKIP LOCKED
+	)
+	UPDATE expected_datas e SET status='expired', message=NULL
+	FROM due WHERE e.id=due.id AND e.status='pending' AND e.expiry_time <= now()`).Error
 }
 
 // DispatchPendingExpected is called by the broker-cell worker. Only pending
@@ -194,7 +188,7 @@ func DispatchPendingExpected(ctx context.Context, cell string) error {
 		return err
 	}
 	var unsupported int64
-	if err := global.DB.WithContext(ctx).Raw(`SELECT 1 FROM expected_datas e WHERE e.status='pending' AND NOT EXISTS (SELECT 1 FROM broker_expected_context x WHERE x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type) LIMIT 1`).Scan(&unsupported).Error; err != nil {
+	if err := global.DB.WithContext(ctx).Raw(`SELECT 1 FROM expected_datas e WHERE e.status='pending' AND (e.expiry_time IS NULL OR e.expiry_time>now()) AND NOT EXISTS (SELECT 1 FROM broker_expected_context x WHERE x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type) LIMIT 1`).Scan(&unsupported).Error; err != nil {
 		return err
 	}
 	var firstErr error
@@ -236,7 +230,7 @@ func sendExpectedIngress(ctx context.Context, deviceID string) error {
 		return err
 	}
 	var unsupported int64
-	if err := global.DB.WithContext(ctx).Raw(`SELECT 1 FROM expected_datas e WHERE e.device_id=? AND e.status='pending' AND NOT EXISTS (SELECT 1 FROM broker_expected_context x WHERE x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type) LIMIT 1`, deviceID).Scan(&unsupported).Error; err != nil {
+	if err := global.DB.WithContext(ctx).Raw(`SELECT 1 FROM expected_datas e WHERE e.device_id=? AND e.status='pending' AND (e.expiry_time IS NULL OR e.expiry_time>now()) AND NOT EXISTS (SELECT 1 FROM broker_expected_context x WHERE x.expected_id=e.id AND x.tenant_id=e.tenant_id AND x.device_id=e.device_id AND x.send_type=e.send_type) LIMIT 1`, deviceID).Scan(&unsupported).Error; err != nil {
 		return err
 	}
 	var firstErr error

@@ -225,6 +225,26 @@ func TestExpectedDataIngressPostgresAdmissionDispatchRetryAndScope(t *testing.T)
 	if err := db.Exec(`DELETE FROM broker_connection_observations`).Error; err != nil {
 		t.Fatal("clear broker online evidence")
 	}
+	// A full batch of expired legacy rows must not stall a later owned row.
+	old := expiredAt.Add(-time.Hour)
+	stale := make([]model.ExpectedData, 32)
+	for i := range stale {
+		stale[i] = model.ExpectedData{ID: uuid.New(), DeviceID: "historical", TenantID: tenant,
+			SendType: "command", Payload: `{"legacy":true}`, ExpiryTime: &old, Status: "pending"}
+	}
+	if err := db.Create(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := sendExpectedIngress(context.Background(), "historical"); err != nil {
+		t.Fatalf("expired messages were considered for dispatch: %v", err)
+	}
+	if err := ExpirePendingExpected(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var closed int64
+	if err := db.Model(&model.ExpectedData{}).Where("device_id='historical' AND status='expired' AND send_time IS NULL").Count(&closed).Error; err != nil || closed != 32 {
+		t.Fatalf("expired historical rows=%d err=%v", closed, err)
+	}
 	if err := ExpirePendingExpected(context.Background()); err != nil {
 		t.Fatalf("independent expiry: %v", err)
 	}

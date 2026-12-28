@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -19,10 +18,9 @@ import (
 	"project/pkg/global"
 )
 
-const pluginIngressClockSkew = 5 * time.Second
-
 var (
 	errPluginIngressDenied      = errors.New("plugin ingress denied")
+	errPluginTargetOutsideScope = errors.New("plugin target outside authenticated scope")
 	errPluginIngressUnavailable = errors.New("plugin ingress authorization unavailable")
 )
 
@@ -51,15 +49,7 @@ func (a *Adapter) normalizePluginIngress(env bc.Envelope) (bc.Envelope, string, 
 		}
 		return bc.Envelope{}, "", true, errPluginIngressUnavailable
 	}
-	if ctx.ID != env.Metadata.PluginContextID || ctx.Principal.TenantID != env.Metadata.TenantID ||
-		ctx.Principal.DeviceID != env.DeviceID || ctx.Principal.Kind != env.Metadata.PrincipalKind ||
-		ctx.BrokerCell != env.Metadata.BrokerCell || ctx.BrokerInstance != env.Metadata.BrokerInstance ||
-		ctx.ConnectionID == "" || ctx.ConnectionID != env.Metadata.ConnectionID ||
-		env.Metadata.ObservedAt.Before(ctx.IssuedAt.Add(-pluginIngressClockSkew)) ||
-		env.Metadata.ObservedAt.After(ctx.ExpiresAt.Add(pluginIngressClockSkew)) || len(ctx.Targets) == 0 {
-		return bc.Envelope{}, "", true, errPluginIngressDenied
-	}
-	if isService && ctx.Principal.Kind != bc.PrincipalService {
+	if !ctx.MatchesIngress(env) {
 		return bc.Envelope{}, "", true, errPluginIngressDenied
 	}
 
@@ -110,6 +100,9 @@ func (a *Adapter) normalizePluginIngress(env bc.Envelope) (bc.Envelope, string, 
 			selected, canonicalTopic, err = a.selectPluginCommandTarget(canonicalCandidates, messageID, ctx.BrokerCell)
 		} else {
 			selected, canonicalTopic, err = selectPluginBusinessTarget(canonicalCandidates, decoded)
+			if err != nil && isService && decoded.Wrapped && ctx.ExcludesTarget(decoded.DeviceID) {
+				return bc.Envelope{}, "", true, errPluginTargetOutsideScope
+			}
 		}
 		if err == nil && decoded.Wrapped {
 			ack := a.isPluginCommandAck(canonicalTopic)

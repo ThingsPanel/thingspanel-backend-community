@@ -34,7 +34,11 @@ func (a *Adapter) rejectTrustedIngress(topic string, body []byte, env bc.Envelop
 	if !ok {
 		return errors.Join(cause, errors.New("durable ingress quarantine unavailable"))
 	}
-	err := r.Reject(a.adapterContext(), brokerledger.Rejection{TenantID: env.Metadata.TenantID, DeviceID: env.DeviceID, BrokerCell: env.Metadata.BrokerCell, RouteEpoch: env.Metadata.RouteEpoch, Topic: topic, Body: body, Reason: reason})
+	err := r.Reject(a.adapterContext(), brokerledger.Rejection{
+		TenantID: env.Metadata.TenantID, DeviceID: env.DeviceID, BrokerCell: env.Metadata.BrokerCell,
+		RouteEpoch: env.Metadata.RouteEpoch, PluginContextID: env.Metadata.PluginContextID,
+		Topic: topic, Body: body, Reason: reason,
+	})
 	if err != nil {
 		return errors.Join(cause, err)
 	}

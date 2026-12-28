@@ -14,19 +14,7 @@ import (
 	"project/internal/brokercontract"
 )
 
-// PluginContext is the immutable authorization snapshot associated with one
-// plugin-socket grant. It is intentionally keyed by a scope-derived ID rather
-// than by a reusable wire ClientID or connection ID.
-type PluginContext struct {
-	ID             string
-	Principal      brokercontract.Principal
-	BrokerCell     string
-	BrokerInstance string
-	ConnectionID   string
-	Targets        []brokercontract.PluginTarget
-	IssuedAt       time.Time
-	ExpiresAt      time.Time
-}
+type PluginContext = brokercontract.PluginContext
 
 type pluginContextRow struct {
 	ID             string    `gorm:"column:id;primaryKey;size:64"`
