@@ -16,7 +16,7 @@ a=(installer/'niginx.conf').read_text()
 b=(installer/'docker-compose.yml').read_text()
 n,c=generate(a,b)
 assert n.count('location ^~ /api/v1/plugin/netatmo/')==1
-assert 'TP_PORT_BACKEND:-9999' not in c
+assert all(k not in c for k in ('TP_PORT_BACKEND:-9999','TP_PORT_POSTGRES:-5555','TP_PORT_REDIS:-6379'))
 for altered in (a.replace('location /api {','location /api2 {'),a+a):
     try: generate(altered,b)
     except ValueError: pass
@@ -68,9 +68,10 @@ HTTPServer(('0.0.0.0',9999),H).serve_forever()
         data=json.loads(body); assert data['origin']=='https://panel.example.test' and data['site']=='same-origin' and data['token']=='fixture-token'
         status,headers,body=request('/service-access/netatmo-return?code=secret-fixture&state=secret-state')
         assert status==200 and headers['Cache-Control']=='no-store' and headers['Referrer-Policy']=='no-referrer' and body==b'fixture frontend'
-        logs=run('logs',proxy)
+        logs=subprocess.check_output(['docker','logs',proxy],stderr=subprocess.STDOUT,text=True)
+        assert '/api/health' in logs
         assert 'secret-fixture' not in logs and 'secret-state' not in logs and 'netatmo/connect' not in logs
-        print('PASS real Nginx public runtime and alternate prefix denied, browser headers preserved, callback no-store/no-referrer/query not logged; backend host publication removed from exact derived Compose')
+        print('PASS real Nginx public runtime and alternate prefix denied, browser headers preserved, callback no-store/no-referrer/query not logged; backend/PG/Redis host publication removed from exact derived Compose')
     finally:
         for name in (proxy,backend):
             subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

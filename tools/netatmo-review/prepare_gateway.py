@@ -50,6 +50,13 @@ def generate(nginx: str, compose: str):
     compose, count = re.subn(pattern, r'  backend:\n\1', compose)
     if count != 1:
         raise ValueError('Unexpected installer backend publication contract')
+    # Native platform PG and Redis carry consent, encrypted material and
+    # live session markers. The review stack needs no external DB/cache port.
+    for key,port,default in [('POSTGRES','5432','5555'),('REDIS','6379','6379')]:
+        pattern=rf'(?m)^    ports:\n    - \$\{{TP_PORT_{key}:-{default}\}}:{port}\n'
+        compose,count=re.subn(pattern,'',compose)
+        if count!=1:
+            raise ValueError('Unexpected installer private data service publication contract')
     # Other direct reverse proxy/host publication is not authorized for the pilot.
     encore = re.split(r'(?m)^  [A-Za-z0-9_-]+:\s*$', compose.split('\n  encore-api:\n',1)[1],maxsplit=1)[0]
     if re.search(r'(?m)^    ports:', encore):
