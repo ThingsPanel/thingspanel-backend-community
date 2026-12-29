@@ -3,10 +3,12 @@ package router
 import (
 	"fmt"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/spf13/viper"
 	"project/internal/automationguard"
 	middleware "project/internal/middleware"
 	"project/internal/middleware/response"
 	"project/internal/nodered"
+	"project/internal/servicecredential"
 	"project/pkg/endpoint"
 	"project/pkg/global"
 	"project/pkg/metrics"
@@ -24,7 +26,7 @@ import (
 // Patterns describes the HTTP contract without loading deployment files,
 // registering global collectors or launching background tasks.
 func Patterns() []endpoint.Operation {
-	ops := declare(nil, nil)
+	ops := declare(nil, nil, nil)
 	for i := range ops {
 		ops[i].Serve = nil
 	}
@@ -38,15 +40,28 @@ func NewOperations() ([]endpoint.Operation, error) {
 		return nil, fmt.Errorf("load response messages: %w", err)
 	}
 	global.ResponseHandler = handler
+	netatmo, err := servicecredential.NewNetatmoReviewRoutes(global.DB, global.REDIS, []byte(viper.GetString("jwt.key")), netatmoNativePermission)
+	if err != nil {
+		return nil, fmt.Errorf("Netatmo review configuration unavailable: %w", err)
+	}
 	m := metrics.NewMetrics("ThingsPanel")
 	m.SetHistoryStorage(metrics.NewMemoryStorage())
 	m.StartMetricsCollection(15 * time.Second)
 	service.SetMetricsManager(m)
-	return declare(m, handler), nil
+	return declare(m, handler, netatmo), nil
 }
 
-func declare(m *metrics.Metrics, handler *response.Handler) []endpoint.Operation {
+// Require the actual registered native Casbin resource and current owner;
+// never rely on the legacy unregistered-resource passthrough.
+func netatmoNativePermission(owner servicecredential.OwnerPrincipal, resource string) bool {
+	if resource != "api/v1/service/access" && resource != "api/v1/device/service/access/batch" {
+		return false
+	}
+	return global.CasbinEnforcer != nil && owner.Authority == "TENANT_ADMIN" && !owner.Delegated && owner.UserID != "" && owner.TenantID != "" && service.GroupApp.Casbin.GetUrl(resource) && service.GroupApp.Casbin.Verify(owner.UserID, resource)
+}
+func declare(m *metrics.Metrics, handler *response.Handler, netatmo *servicecredential.NetatmoReviewRoutes) []endpoint.Operation {
 	router := endpoint.NewScope()
+	servicecredential.RegisterNetatmoReviewRoutes(router, netatmo)
 	router.Use(middleware.AccessLogger(), endpoint.Recover())
 	router.GET("/swagger/*any", swagger)
 	router.Use(middleware.MetricsMiddleware(m))

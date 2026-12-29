@@ -38,6 +38,7 @@ type netatmoPolicyEntry struct {
 type netatmoPolicy struct {
 	origin  string
 	entries map[string]netatmoPolicyEntry
+	permit  func(OwnerPrincipal, string) bool
 }
 
 func (netatmoPolicy) String() string                    { return "[private Netatmo policy]" }
@@ -164,6 +165,9 @@ func (p *netatmoPolicy) resolve(owner OwnerPrincipal, access string) (netatmoPol
 	if p == nil {
 		return netatmoPolicyEntry{}, netatmoApp{}, ErrDenied
 	}
+	if p.permit != nil && !p.permit(owner, "api/v1/service/access") {
+		return netatmoPolicyEntry{}, netatmoApp{}, ErrDenied
+	}
 	e, ok := p.entries[policyKey(owner.TenantID, access)]
 	if !ok {
 		return netatmoPolicyEntry{}, netatmoApp{}, ErrDenied
@@ -212,7 +216,23 @@ func newNetatmoBrowserHTTP(auth browserAuthorization, p *netatmoPolicy, keys Key
 	if auth.grants == nil || auth.verifier == nil || p == nil || keys == nil {
 		return nil
 	}
-	return &netatmoBrowserHTTP{auth: auth, policy: p, keys: keys, complete: auth.finish}
+	return &netatmoBrowserHTTP{auth: auth, policy: p, keys: keys, complete: func(ctx context.Context, keys KeyProvider, token, access, station, state, code string, app netatmoApp) error {
+		owner, session, e := auth.verifier.live(ctx, token)
+		if e != nil {
+			return e
+		}
+		if _, _, e = p.resolve(owner, access); e != nil {
+			return e
+		}
+		return auth.grants.finishNetatmoConnectChecked(ctx, keys, owner, session, access, station, state, code, app, netatmoClient(), netatmoTokenEndpoint, netatmoStationEndpoint, time.Now, func(cx context.Context) error {
+			current, s, e := auth.verifier.live(cx, token)
+			if e != nil || current != owner || s != session {
+				return ErrDenied
+			}
+			_, _, e = p.resolve(current, access)
+			return e
+		})
+	}}
 }
 func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -303,9 +323,13 @@ func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			invalid()
 			return
 		}
+		if h.policy.permit != nil && !h.policy.permit(owner, "api/v1/device/service/access/batch") {
+			deny()
+			return
+		}
 		result, e := h.auth.grants.importNetatmoDevice(r.Context(), owner, body.AccessID, body.Number, h.policy, func(ctx context.Context) bool {
 			v, e := h.auth.verifier.redis.Get(ctx, token).Result()
-			return e == nil && v == "1" && owner.ExpiresAt.After(time.Now())
+			return e == nil && v == "1" && owner.ExpiresAt.After(time.Now()) && (h.policy.permit == nil || (h.policy.permit(owner, "api/v1/service/access") && h.policy.permit(owner, "api/v1/device/service/access/batch")))
 		})
 		if e != nil {
 			deny()

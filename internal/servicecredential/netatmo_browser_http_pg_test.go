@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"project/internal/pluginidentity"
+	"project/pkg/endpoint"
 )
 
 const netatmoPolicyFixture = `{"origin":"https://panel.example.test","entries":[{"tenant_id":"tenant-a","access_id":"a","station_id":"aa:bb:cc:dd:ee:ff","client_id":"fixture-app","client_secret":"fixture-secret"},{"tenant_id":"tenant-b","access_id":"b","station_id":"aa:bb:cc:dd:ee:01","client_id":"fixture-app-b","client_secret":"fixture-secret-b"}]}`
@@ -137,6 +138,21 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if _, e = rand.Read(keys.key[:]); e != nil {
 		t.Fatal(e)
 	}
+	var accessAllowed, importAllowed atomic.Bool
+	accessAllowed.Store(true)
+	importAllowed.Store(true)
+	p.permit = func(owner OwnerPrincipal, resource string) bool {
+		if owner.Authority != "TENANT_ADMIN" || owner.Delegated {
+			return false
+		}
+		switch resource {
+		case "api/v1/service/access":
+			return accessAllowed.Load()
+		case "api/v1/device/service/access/batch":
+			return importAllowed.Load()
+		}
+		return false
+	}
 	g := NewGrantStore(db)
 	a := browserAuthorization{NewBrowserSessionVerifier(db, r, key), g}
 	handler := newNetatmoBrowserHTTP(a, p, keys)
@@ -207,7 +223,9 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			return nil
 		})
 	}
-	server := httptest.NewTLSServer(handler)
+	registered := endpoint.NewScope()
+	RegisterNetatmoReviewRoutes(registered, &NetatmoReviewRoutes{browser: handler, runtime: http.NotFoundHandler()})
+	server := httptest.NewTLSServer(registered.HTTPHandler())
 	defer server.Close()
 	hc := server.Client()
 	call := func(method, path, raw, token, origin, site string, extra bool) (int, string) {
@@ -260,6 +278,11 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			t.Fatalf("status %d want %d", status, test.want)
 		}
 	}
+	accessAllowed.Store(false)
+	if status, _ := call("POST", netatmoStartPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); status != 403 {
+		t.Fatal("native access permission denied")
+	}
+	accessAllowed.Store(true)
 	if status, body := call("POST", netatmoStatusPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); status != 200 || !strings.Contains(body, "not_connected") {
 		t.Fatal("initial status")
 	}
@@ -323,6 +346,11 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	execSQL(`INSERT INTO groups(id,parent_id,name,created_at,updated_at,tenant_id) VALUES('root-a','0','Root A',now(),now(),'tenant-a'),('root-b','0','Root B',now(),now(),'tenant-b')`)
 	ext := netatmoExternalNumber("aa:bb:cc:dd:ee:ff")
 	bodyImport := fmt.Sprintf(`{"access_id":"a","device_number":%q}`, ext)
+	importAllowed.Store(false)
+	if code, _ := call("POST", netatmoImportPath, bodyImport, owner, p.origin, "same-origin", false); code != 403 {
+		t.Fatal("native device import permission denied")
+	}
+	importAllowed.Store(true)
 	forged := fmt.Sprintf(`{"access_id":"a","device_number":%q}`, netatmoExternalNumber("aa:bb:cc:dd:ee:01"))
 	for _, tc := range []struct {
 		body, token string
@@ -456,7 +484,9 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	runtime.poll = func(ctx context.Context, k KeyProvider, i RuntimeIdentity, d string, p *netatmoPolicy) (netatmoReadings, error) {
 		return g.pollNetatmoWith(ctx, k, i, d, p, client, provider.URL+"/oauth2/token", provider.URL+"/api/getstationsdata", time.Now)
 	}
-	runtimeServer := httptest.NewTLSServer(runtime)
+	runtimeScope := endpoint.NewScope()
+	RegisterNetatmoReviewRoutes(runtimeScope, &NetatmoReviewRoutes{browser: http.NotFoundHandler(), runtime: runtime})
+	runtimeServer := httptest.NewTLSServer(runtimeScope.HTTPHandler())
 	defer runtimeServer.Close()
 	rh := runtimeServer.Client()
 	runtimeCall := func(path, body, token string) (int, string) {
@@ -566,6 +596,13 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if v, e := poll(deviceA, id); e == nil || v.Values != nil {
 		t.Fatal("revoked consenting account allowed")
 	}
+	// A current owner permission revocation is checked on each private broker poll.
+	execSQL("UPDATE users SET auth_version=0 WHERE id='owner-a'")
+	accessAllowed.Store(false)
+	if v, e := poll(deviceA, id); e == nil || v.Values != nil {
+		t.Fatal("revoked native access permission allowed")
+	}
+	accessAllowed.Store(true)
 	t.Log("PASS durable browser consent to actual source-derived bound device polling, logout does not stop consenting background reads, no tokens or metadata returned; tenant/device/runtime fencing, autonomous rotate, late disabled binding rejected")
 
 	t.Log("PASS actual TLS HTTP adapter + real PG/Redis + synthetic provider TLS; exact origin/token/policy, no client target/secret, callback state-derived and single use; no production routing")

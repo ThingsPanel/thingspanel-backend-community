@@ -178,6 +178,15 @@ func (*Device) CreateDeviceBatch(req model.BatchCreateDeviceReq, claims *utils.U
 	if claims == nil || serviceAccess.TenantID != claims.TenantID {
 		return nil, errcode.New(errcode.CodeNoPermission)
 	}
+	if os.Getenv("TP_NETATMO_NATIVE_REVIEW") == "true" {
+		plugin, e := dal.GetServicePluginByID(serviceAccess.ServicePluginID)
+		if e != nil || plugin == nil {
+			return nil, errcode.New(errcode.CodeNoPermission)
+		}
+		if plugin.ServiceIdentifier == "netatmo-weather" {
+			return nil, errcode.NewWithMessage(errcode.CodeOpDenied, "Use authorized Netatmo station import")
+		}
+	}
 	t := time.Now().UTC()
 	var deviceList []*model.Device
 	for _, v := range req.DeviceList {
