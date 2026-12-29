@@ -21,6 +21,10 @@ import (
 
 	"github.com/golang-jwt/jwt"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"project/internal/pluginidentity"
 )
 
 const netatmoPolicyFixture = `{"origin":"https://panel.example.test","entries":[{"tenant_id":"tenant-a","access_id":"a","station_id":"aa:bb:cc:dd:ee:ff","client_id":"fixture-app","client_secret":"fixture-secret"},{"tenant_id":"tenant-b","access_id":"b","station_id":"aa:bb:cc:dd:ee:01","client_id":"fixture-app-b","client_secret":"fixture-secret-b"}]}`
@@ -100,7 +104,9 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	exec("INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','netatmo-http','netatmo-weather',2,now(),now())")
 	exec("INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','stable-reference','tenant-a',now(),now()),('b','fixture2','p','foreign-reference','tenant-b',now(),now())")
 	seedOwnerFixture(t, db, "netatmo-weather")
-	exec("INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_fixture','netatmo-weather','netatmo-weather','',1,repeat('a',64),now()+interval '10 minutes')")
+	runtimeSecret := strings.Repeat("a", 48)
+	runtimeToken := "pri_0102030405060708." + runtimeSecret
+	exec("INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_0102030405060708','netatmo-weather','netatmo-weather','',1,'" + pluginidentity.HashSecret(runtimeSecret) + "',now()+interval '10 minutes')")
 	r := redis.NewClient(&redis.Options{Addr: addr, DB: 8})
 	defer r.Close()
 	if n, e := r.DBSize(ctx).Result(); e != nil || n != 0 {
@@ -297,14 +303,14 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	number := "svc-" + hex.EncodeToString(sum[:])[:32]
 	add := func(id, tenant, access, number, external string) {
 		t.Helper()
-		if _, e := db.Exec("INSERT INTO devices(id,voucher,tenant_id,service_access_id,device_number,access_way,is_enabled,activate_flag,protocol_config) VALUES($1,$2,$3,$4,$5,'B','enabled','active',$6::json)", id, id+"-voucher", tenant, access, number, fmt.Sprintf(`{"device_number":%q}`, external)); e != nil {
+		if _, e := db.Exec("INSERT INTO devices(id,voucher,tenant_id,service_access_id,device_number,access_way,is_enabled,activate_flag,protocol_config) VALUES($1,$2,$3,$4,$5,'B','enabled','active',$6::json)", id, fmt.Sprintf(`{"username":%q}`, id+"-mqtt-username"), tenant, access, number, fmt.Sprintf(`{"device_number":%q}`, external)); e != nil {
 			t.Fatal(e)
 		}
 	}
 	add("device-a", "tenant-a", "a", number, ext)
 	add("device-b", "tenant-b", "b", "foreign-number", ext)
 	add("forged-a", "tenant-a", "a", "forged-number", ext)
-	id := RuntimeIdentity{"pri_fixture", "netatmo-weather", "netatmo-weather", "", 1}
+	id := RuntimeIdentity{"pri_0102030405060708", "netatmo-weather", "netatmo-weather", "", 1}
 	poll := func(d string, identity RuntimeIdentity) (netatmoReadings, error) {
 		return g.pollNetatmoWith(ctx, keys, identity, d, p, client, provider.URL+"/oauth2/token", provider.URL+"/api/getstationsdata", time.Now)
 	}
@@ -330,6 +336,60 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if strings.Contains(string(data), "private-name") || strings.Contains(string(data), "location") || strings.Contains(string(data), "token") {
 		t.Fatal("provider private metadata exposed")
 	}
+	// Authenticate with the actual platform managed identity store, not a mock.
+	orm, e := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	runtime := newNetatmoRuntimeHTTP(g, p, keys, pluginidentity.NewStore(func() *gorm.DB { return orm }))
+	runtime.poll = func(ctx context.Context, k KeyProvider, i RuntimeIdentity, d string, p *netatmoPolicy) (netatmoReadings, error) {
+		return g.pollNetatmoWith(ctx, k, i, d, p, client, provider.URL+"/oauth2/token", provider.URL+"/api/getstationsdata", time.Now)
+	}
+	runtimeServer := httptest.NewTLSServer(runtime)
+	defer runtimeServer.Close()
+	rh := runtimeServer.Client()
+	runtimeCall := func(path, body, token string) (int, string) {
+		t.Helper()
+		r, e := http.NewRequest("POST", runtimeServer.URL+path, strings.NewReader(body))
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		rsp, e := rh.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer rsp.Body.Close()
+		var value json.RawMessage
+		if e = json.NewDecoder(rsp.Body).Decode(&value); e != nil {
+			t.Fatal(e)
+		}
+		for _, bad := range []string{"fixture-a-token", "fixture-a-refresh", "fixture-secret", "foreign-reference", runtimeToken} {
+			if strings.Contains(string(value), bad) {
+				t.Fatal("secret leaked")
+			}
+		}
+		return rsp.StatusCode, string(value)
+	}
+	for _, token := range []string{"", owner, "pri_0102030405060708." + strings.Repeat("b", 48)} {
+		if code, _ := runtimeCall(netatmoRuntimeListPath, "{}", token); code != 403 {
+			t.Fatal("runtime impersonation")
+		}
+	}
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 200 || !strings.Contains(body, "device-a-mqtt-username") || strings.Contains(body, "device-b") || strings.Contains(body, "forged-a") {
+		t.Fatal("scope listing not exact")
+	}
+	for _, body := range []string{`{"device_id":"device-b"}`, `{"device_id":"forged-a"}`, `{"device_id":"device-a","tenant_id":"tenant-b"}`} {
+		if code, _ := runtimeCall(netatmoRuntimePollPath, body, runtimeToken); code == 200 {
+			t.Fatal("poll scope bypass")
+		}
+	}
+	if code, body := runtimeCall(netatmoRuntimePollPath, `{"device_id":"device-a"}`, runtimeToken); code != 200 || !strings.Contains(body, "21.5") {
+		t.Fatal("managed runtime poll failed")
+	}
+	t.Log("PASS actual platform managed identity store + TLS runtime binding/poll, wrong token/tenant/device rejected; MQTT username only and measured values, no vendor secrets")
+
 	// A fresh ready credential might require rotation; only the broker sees token
 	// material. Re-wrap a synthetic expired version at the same exact scope.
 	scope := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
