@@ -56,7 +56,7 @@ func (g *GrantStore) listNetatmoBindings(ctx context.Context, id RuntimeIdentity
 	if e != nil || !ok {
 		return nil, ErrDenied
 	}
-	rows, e := g.db.QueryContext(ctx, `SELECT d.id FROM devices d JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id JOIN service_plugins p ON p.id=a.service_plugin_id AND p.service_identifier='netatmo-weather' AND p.service_type=2 WHERE d.access_way='B' AND d.is_enabled='enabled' AND d.activate_flag='active' ORDER BY d.id LIMIT 257`)
+	rows, e := g.db.QueryContext(ctx, `SELECT d.id FROM devices d JOIN service_access_netatmo_binding b ON b.device_id=d.id AND b.access_id=d.service_access_id AND b.tenant_id=d.tenant_id JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id JOIN service_plugins p ON p.id=a.service_plugin_id AND p.service_identifier='netatmo-weather' AND p.service_type=2 WHERE d.access_way='B' AND d.is_enabled='enabled' AND d.activate_flag='active' ORDER BY d.id LIMIT 257`)
 	if e != nil {
 		return nil, ErrUnavailable
 	}

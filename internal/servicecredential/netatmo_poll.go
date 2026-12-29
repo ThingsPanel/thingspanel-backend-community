@@ -48,7 +48,8 @@ func lockNetatmoPoll(ctx context.Context, tx *sql.Tx, id RuntimeIdentity, device
 	n.s.Kind = "netatmo_oauth_v1"
 	n.s.ServiceIdentifier = "netatmo-weather"
 	e := tx.QueryRowContext(ctx, `SELECT a.tenant_id,a.id,p.id,c.issuer_user_id,c.issuer_auth_version,c.target_station
- FROM devices d JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id
+ FROM devices d JOIN service_access_netatmo_binding b ON b.device_id=d.id AND b.access_id=d.service_access_id AND b.tenant_id=d.tenant_id AND b.external_number=d.protocol_config->>'device_number'
+ JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id
  JOIN service_plugins p ON p.id=a.service_plugin_id AND p.service_identifier='netatmo-weather' AND p.service_type=2
  JOIN service_access_netatmo_connect c ON c.access_id=a.id AND c.tenant_id=a.tenant_id AND c.service_plugin_id=p.id AND c.phase='authorized'
  WHERE d.id=$1 AND d.access_way='B' AND d.is_enabled='enabled' AND d.activate_flag='active'`, device).Scan(&n.s.TenantID, &n.s.AccessID, &n.s.ServicePluginID, &n.owner.UserID, &n.owner.AuthVersion, &n.station)
@@ -78,18 +79,18 @@ func lockNetatmoPoll(ctx context.Context, tx *sql.Tx, id RuntimeIdentity, device
 	var ext, number, storedApp string
 	var consentRev int64
 	e = tx.QueryRowContext(ctx, `SELECT COALESCE(d.protocol_config->>'device_number',''),d.device_number,c.app_sha256,c.authorized_revision
- FROM devices d JOIN service_access_netatmo_connect c ON c.access_id=d.service_access_id
+ FROM devices d JOIN service_access_netatmo_binding b ON b.device_id=d.id AND b.access_id=d.service_access_id AND b.tenant_id=d.tenant_id AND b.external_number=d.protocol_config->>'device_number'
+ JOIN service_access_netatmo_connect c ON c.access_id=d.service_access_id
  WHERE d.id=$1 AND d.service_access_id=$2 AND d.tenant_id=$3 AND d.access_way='B' AND d.is_enabled='enabled' AND d.activate_flag='active'
  AND c.tenant_id=$3 AND c.service_plugin_id=$4 AND c.issuer_user_id=$5 AND c.issuer_auth_version=$6 AND c.target_station=$7 AND c.phase='authorized'
- FOR UPDATE OF d,c`, device, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID, n.owner.UserID, n.owner.AuthVersion, n.station).Scan(&ext, &number, &storedApp, &consentRev)
+ FOR UPDATE OF d,b,c`, device, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID, n.owner.UserID, n.owner.AuthVersion, n.station).Scan(&ext, &number, &storedApp, &consentRev)
 	if e != nil || storedApp != app.fingerprint() || consentRev > rev {
 		return n, ErrDenied
 	}
 	// Exact external station identity from the connector and the current
 	// platform's namespaced device number. No legacy ambiguous fallback.
 	expect := netatmoExternalNumber(n.station)
-	sum := sha256.Sum256([]byte(n.s.TenantID + ":" + n.s.AccessID + ":" + expect))
-	if ext != expect || number != "svc-"+hex.EncodeToString(sum[:])[:32] {
+	if ext != expect || number != netatmoDeviceNumber(n.s.TenantID, n.s.AccessID, expect) {
 		return n, ErrDenied
 	}
 	return n, nil

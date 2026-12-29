@@ -3,9 +3,7 @@ package servicecredential
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -17,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,7 +87,7 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')").Scan(&occupied); e != nil || occupied {
 		t.Fatal("fresh DB required")
 	}
-	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql", "private_netatmo_connect.candidate.sql", "official_netatmo_devices.sql"} {
+	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql", "private_netatmo_connect.candidate.sql", "official_netatmo_devices.sql", "official_device_import.sql", "private_netatmo_binding.candidate.sql"} {
 		b, e := os.ReadFile("testdata/" + f)
 		if e != nil {
 			t.Fatal(e)
@@ -304,27 +303,123 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if code, _ := call("POST", netatmoDiscoveryPath, `{"access_id":"a"}`, other, p.origin, "same-origin", false); code != 403 {
 		t.Fatal("foreign discovery")
 	}
-	if e := g.checkNetatmoBindingIntent(ctx, fixtureOwner("tenant-a"), "a", "forged-number", p); e == nil {
-		t.Fatal("forged binding intent")
+	// No fixture rows for the consenting device. Use the actual DAL writes,
+	// exact migration/trigger, root group foreign keys and HTTP flow.
+	migration, e := os.ReadFile("../../sql/31.sql")
+	if e != nil {
+		t.Fatal(e)
 	}
-
-	// A user has already consented and bound the station. The platform must
-	// not require keeping a browser session alive for background telemetry.
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tx.Exec(string(migration)); e != nil {
+		_ = tx.Rollback()
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	execSQL(`INSERT INTO groups(id,parent_id,name,created_at,updated_at,tenant_id) VALUES('root-a','0','Root A',now(),now(),'tenant-a'),('root-b','0','Root B',now(),now(),'tenant-b')`)
 	ext := netatmoExternalNumber("aa:bb:cc:dd:ee:ff")
-	sum := sha256.Sum256([]byte("tenant-a:a:" + ext))
-	number := "svc-" + hex.EncodeToString(sum[:])[:32]
+	bodyImport := fmt.Sprintf(`{"access_id":"a","device_number":%q}`, ext)
+	forged := fmt.Sprintf(`{"access_id":"a","device_number":%q}`, netatmoExternalNumber("aa:bb:cc:dd:ee:01"))
+	for _, tc := range []struct {
+		body, token string
+		expected    int
+	}{
+		{forged, owner, 403}, {bodyImport, other, 403}, {strings.TrimSuffix(bodyImport, "}") + `,"voucher":"injected"}`, owner, 400},
+	} {
+		if code, _ := call("POST", netatmoImportPath, tc.body, tc.token, p.origin, "same-origin", false); code != tc.expected {
+			t.Fatal("forged import", code)
+		}
+	}
+	// Roll back after the native DAL INSERT and root-group relation. No
+	// orphan ID reservation, binding or device should survive.
+	var checks int
+	_, e = g.importNetatmoDevice(ctx, fixtureOwner("tenant-a"), "a", ext, p, func(context.Context) bool { checks++; return checks == 1 })
+	if !errors.Is(e, ErrDenied) || checks != 2 {
+		t.Fatal("late browser revocation did not roll back", e, checks)
+	}
+	counts := func(sql string, want int) {
+		t.Helper()
+		var n int
+		if e := db.QueryRow(sql).Scan(&n); e != nil || n != want {
+			t.Fatalf("count=%d expected=%d error=%v", n, want, e)
+		}
+	}
+	counts("SELECT count(*) FROM devices", 0)
+	counts("SELECT count(*) FROM device_id_reservations", 0)
+	counts("SELECT count(*) FROM r_group_device", 0)
+	counts("SELECT count(*) FROM service_access_netatmo_binding", 0)
+	// Simulate a real storage error (root group relation) without bypassing DAL.
+	execSQL("ALTER TABLE r_group_device ADD CONSTRAINT test_fail_group CHECK(group_id<>'root-a')")
+	if code, _ := call("POST", netatmoImportPath, bodyImport, owner, p.origin, "same-origin", false); code != 403 {
+		t.Fatal("failed group write accepted")
+	}
+	counts("SELECT count(*) FROM devices", 0)
+	counts("SELECT count(*) FROM device_id_reservations", 0)
+	execSQL("ALTER TABLE r_group_device DROP CONSTRAINT test_fail_group")
+	// Concurrent user clicks reconcile to one native record.
+	var wg sync.WaitGroup
+	results := make(chan netatmoImportResult, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, body := call("POST", netatmoImportPath, bodyImport, owner, p.origin, "same-origin", false)
+			var x netatmoImportResult
+			if code != 200 || json.Unmarshal([]byte(body), &x) != nil || x.DeviceID == "" {
+				t.Error("native import", code)
+				return
+			}
+			results <- x
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var deviceA string
+	created, n := 0, 0
+	for x := range results {
+		n++
+		if deviceA == "" {
+			deviceA = x.DeviceID
+		}
+		if deviceA != x.DeviceID {
+			t.Fatal("duplicate ledger records")
+		}
+		if x.Created {
+			created++
+		}
+	}
+	if n != 8 || created != 1 {
+		t.Fatal("expected one successful native import", n, created)
+	}
+	counts("SELECT count(*) FROM devices WHERE tenant_id='tenant-a' AND service_access_id='a' AND access_way='B' AND is_enabled='enabled' AND activate_flag='active' AND is_online=0", 1)
+	counts("SELECT count(*) FROM device_id_reservations WHERE tenant_id='tenant-a' AND state='active'", 1)
+	counts("SELECT count(*) FROM r_group_device WHERE tenant_id='tenant-a' AND group_id='root-a'", 1)
+	counts("SELECT count(*) FROM service_access_netatmo_binding WHERE tenant_id='tenant-a'", 1)
+	var username, actualNumber string
+	if e = db.QueryRow("SELECT voucher::json->>'username',device_number FROM devices WHERE id=$1", deviceA).Scan(&username, &actualNumber); e != nil || len(username) != 22 || actualNumber != netatmoDeviceNumber("tenant-a", "a", ext) {
+		t.Fatal("native identity/voucher", e)
+	}
+	// Legacy-looking rows deliberately lack the authorized import marker. They
+	// cannot start provider polling, even with the exact new row's external ID.
 	add := func(id, tenant, access, number, external string) {
 		t.Helper()
+		if _, e := db.Exec("INSERT INTO device_id_reservations(id,tenant_id,state) VALUES($1,$2,'active')", id, tenant); e != nil {
+			t.Fatal(e)
+		}
 		if _, e := db.Exec("INSERT INTO devices(id,voucher,tenant_id,service_access_id,device_number,access_way,is_enabled,activate_flag,protocol_config) VALUES($1,$2,$3,$4,$5,'B','enabled','active',$6::json)", id, fmt.Sprintf(`{"username":%q}`, id+"-mqtt-username"), tenant, access, number, fmt.Sprintf(`{"device_number":%q}`, external)); e != nil {
 			t.Fatal(e)
 		}
 	}
-	add("device-a", "tenant-a", "a", number, ext)
-	add("device-b", "tenant-b", "b", "foreign-number", ext)
+	add("device-b", "tenant-b", "b", netatmoDeviceNumber("tenant-b", "b", ext), ext)
 	add("forged-a", "tenant-a", "a", "forged-number", ext)
 	if code, body := call("POST", netatmoDiscoveryPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 || !strings.Contains(body, `"is_bind":true`) {
-		t.Fatal("existing binding not detected")
+		t.Fatal("exact existing binding not detected")
 	}
+	t.Log("PASS actual native DAL import via TLS: 8 concurrent clicks, one device and reservation/root-group/consent marker, late-session and group failure roll back, wrong owner/number/voucher denied")
 
 	id := RuntimeIdentity{"pri_0102030405060708", "netatmo-weather", "netatmo-weather", "", 1}
 	poll := func(d string, identity RuntimeIdentity) (netatmoReadings, error) {
@@ -341,10 +436,10 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	}
 	otherID := id
 	otherID.Generation = 2
-	if _, e = poll("device-a", otherID); e == nil || readCalls.Load() != before {
+	if _, e = poll(deviceA, otherID); e == nil || readCalls.Load() != before {
 		t.Fatal("unapproved runtime issued provider request")
 	}
-	readings, e := poll("device-a", id)
+	readings, e := poll(deviceA, id)
 	if e != nil || readings.Values["temperature_c"] != 21.5 || readings.Values["humidity_pct"] != 47 || len(readings.Values) != 2 {
 		t.Fatal("authorized bound poll failed", e)
 	}
@@ -393,15 +488,15 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			t.Fatal("runtime impersonation")
 		}
 	}
-	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 200 || !strings.Contains(body, "device-a-mqtt-username") || strings.Contains(body, "device-b") || strings.Contains(body, "forged-a") {
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 200 || !strings.Contains(body, username) || strings.Contains(body, "device-b") || strings.Contains(body, "forged-a") {
 		t.Fatal("scope listing not exact")
 	}
-	for _, body := range []string{`{"device_id":"device-b"}`, `{"device_id":"forged-a"}`, `{"device_id":"device-a","tenant_id":"tenant-b"}`} {
+	for _, body := range []string{`{"device_id":"device-b"}`, `{"device_id":"forged-a"}`, fmt.Sprintf(`{"device_id":%q,"tenant_id":"tenant-b"}`, deviceA)} {
 		if code, _ := runtimeCall(netatmoRuntimePollPath, body, runtimeToken); code == 200 {
 			t.Fatal("poll scope bypass")
 		}
 	}
-	if code, body := runtimeCall(netatmoRuntimePollPath, `{"device_id":"device-a"}`, runtimeToken); code != 200 || !strings.Contains(body, "21.5") {
+	if code, body := runtimeCall(netatmoRuntimePollPath, fmt.Sprintf(`{"device_id":%q}`, deviceA), runtimeToken); code != 200 || !strings.Contains(body, "21.5") {
 		t.Fatal("managed runtime poll failed")
 	}
 	t.Log("PASS actual platform managed identity store + TLS runtime binding/poll, wrong token/tenant/device rejected; MQTT username only and measured values, no vendor secrets")
@@ -412,7 +507,7 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(ctx, binary, "-test.run=^TestCrossRepositoryManagedFixture$", "-test.v", "-test.count=1")
-		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "TP_NETATMO_FIXTURE_BROKER_URL="+runtimeServer.URL, "TP_NETATMO_FIXTURE_RUNTIME_TOKEN="+runtimeToken)
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "TP_NETATMO_FIXTURE_BROKER_URL="+runtimeServer.URL, "TP_NETATMO_FIXTURE_RUNTIME_TOKEN="+runtimeToken, "TP_NETATMO_FIXTURE_DEVICE="+deviceA, "TP_NETATMO_FIXTURE_MQTT_USERNAME="+username)
 		b, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatal("exact connector cross-repository fixture failed")
@@ -420,7 +515,7 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 		if !strings.Contains(string(b), "PASS exact connector SDK binary") {
 			t.Fatal("cross-repository verification was skipped")
 		}
-		t.Log("PASS exact connector source 95d0bdc43d3ff613dc64f5053ad908534c81b7fe executed as separate Go test binary using actual managed TLS SDK transport and real PG/Redis, authorized bound telemetry and unauthorized scope denied")
+		t.Log("PASS exact connector source 140a89382c59f9d78970d10e2d9a9ea468accb57 executed as separate Go test binary using actual managed TLS SDK transport and real PG/Redis, authorized bound telemetry and unauthorized scope denied")
 	}
 
 	// A fresh ready credential might require rotation; only the broker sees token
@@ -431,17 +526,17 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if e = store.Provision(ctx, scope, 1, expired); e != nil {
 		t.Fatal(e)
 	}
-	if result, e := poll("device-a", id); !errors.Is(e, errNewGrantRequired) || result.Values != nil {
+	if result, e := poll(deviceA, id); !errors.Is(e, errNewGrantRequired) || result.Values != nil {
 		t.Fatal("expected safe autonomous rotation", e)
 	}
-	if result, e := poll("device-a", id); e != nil || result.Values["temperature_c"] != 21.5 || tokenCalls.Load() != 2 {
+	if result, e := poll(deviceA, id); e != nil || result.Values["temperature_c"] != 21.5 || tokenCalls.Load() != 2 {
 		t.Fatal("rotation did not resume", e)
 	}
 	// Unbind or disable during vendor I/O: reject late measurements instead of publishing stale data.
 	pollMode.Store(1)
 	done := make(chan error, 1)
 	go func() {
-		v, e := poll("device-a", id)
+		v, e := poll(deviceA, id)
 		if v.Values != nil {
 			done <- fmt.Errorf("late data leaked")
 			return
@@ -453,15 +548,19 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("poll did not start")
 	}
-	execSQL("UPDATE devices SET is_enabled='disabled' WHERE id='device-a'")
+	if _, e = db.Exec("UPDATE devices SET is_enabled='disabled' WHERE id=$1", deviceA); e != nil {
+		t.Fatal(e)
+	}
 	close(allow)
 	if e = <-done; e == nil {
 		t.Fatal("disabled binding accepted after provider I/O")
 	}
 	pollMode.Store(0)
-	execSQL("UPDATE devices SET is_enabled='enabled' WHERE id='device-a'")
+	if _, e = db.Exec("UPDATE devices SET is_enabled='enabled' WHERE id=$1", deviceA); e != nil {
+		t.Fatal(e)
+	}
 	execSQL("UPDATE users SET auth_version=1 WHERE id='owner-a'")
-	if v, e := poll("device-a", id); e == nil || v.Values != nil {
+	if v, e := poll(deviceA, id); e == nil || v.Values != nil {
 		t.Fatal("revoked consenting account allowed")
 	}
 	t.Log("PASS durable browser consent to actual source-derived bound device polling, logout does not stop consenting background reads, no tokens or metadata returned; tenant/device/runtime fencing, autonomous rotate, late disabled binding rejected")

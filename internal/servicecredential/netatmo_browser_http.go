@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // This is an unmounted, review-only HTTP adapter. It does not register a route,
@@ -19,6 +20,7 @@ import (
 // it behind the exact trusted HTTPS origin and native owner session machinery,
 // outside access/body logging. It never accepts a vendor app/target from JSON.
 const (
+	netatmoImportPath    = "/api/v1/service/access/netatmo/import"
 	netatmoDiscoveryPath = "/api/v1/service/access/netatmo/discover"
 	netatmoStartPath     = "/api/v1/service/access/netatmo/connect"
 	netatmoStatusPath    = "/api/v1/service/access/netatmo/status"
@@ -291,6 +293,25 @@ func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only an explicit browser navigation URL is returned. No secret or raw
 		// provider error. Client must navigate without referrer and not log it.
 		send(200, map[string]string{"authorize_url": start.location})
+		return
+	case netatmoImportPath:
+		var body struct {
+			AccessID string `json:"access_id"`
+			Number   string `json:"device_number"`
+		}
+		if strictJSON(raw, &body) != nil || !validPolicyID(body.AccessID) || len(body.Number) != 40 {
+			invalid()
+			return
+		}
+		result, e := h.auth.grants.importNetatmoDevice(r.Context(), owner, body.AccessID, body.Number, h.policy, func(ctx context.Context) bool {
+			v, e := h.auth.verifier.redis.Get(ctx, token).Result()
+			return e == nil && v == "1" && owner.ExpiresAt.After(time.Now())
+		})
+		if e != nil {
+			deny()
+			return
+		}
+		send(200, result)
 		return
 	case netatmoFinishPath:
 		var body struct {
