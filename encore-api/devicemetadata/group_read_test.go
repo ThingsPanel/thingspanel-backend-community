@@ -107,6 +107,12 @@ func TestGroupReadRawRejectsMalformedQueryWithProblemResponse(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			data := &authn.Data{UserID: testActorID(), TenantID: testTenantID(), Roles: []string{"TENANT_ADMIN"}}
+			et.OverrideAuthInfo(auth.UID(data.UserID), data)
+			t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+			if tenant, err := groupPrincipalForRead(); err != nil || tenant != data.TenantID {
+				t.Fatalf("authenticated group-read fixture was not established: %v", err)
+			}
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			recorder := httptest.NewRecorder()
 			tc.handler(recorder, req)

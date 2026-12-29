@@ -50,7 +50,7 @@ func wireDetail(t *testing.T, err error) map[string]any {
 // TestARejectedDefinitionCarriesItsFieldOutOfProcess: the web form marks the
 // input, the CLI sets exit code 4, and neither parses Chinese to do it.
 func TestARejectedDefinitionCarriesItsFieldOutOfProcess(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	def := domain.Definition{Kind: domain.KindAutomation, Mode: domain.ModeSingle, Scope: domain.ScopeDevice}
 
 	_, err := e.svc().CreateRule(e.ctx(), &CreateRuleRequest{Name: "空的", Definition: def})
@@ -77,7 +77,7 @@ func TestARejectedDefinitionCarriesItsFieldOutOfProcess(t *testing.T) {
 // TestAStalePreviewIsIdentifiableByCode: a caller that cannot tell "stale" from
 // "expired" cannot decide whether to re-preview or to give up.
 func TestAStalePreviewIsIdentifiableByCode(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a26-err-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会被改的规则", thresholdRule(dev, "30", 0))
 
@@ -108,7 +108,7 @@ func TestAStalePreviewIsIdentifiableByCode(t *testing.T) {
 // TestARefusedDeleteNamesTheReferencersOutOfProcess: "谁在引用" is the whole
 // answer; a message that only says "有引用" leaves the user hunting.
 func TestARefusedDeleteNamesTheReferencersOutOfProcess(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a26-ref-" + runtime.NewID()[:8])
 	target := e.createNamedRuleIn(serviceTestTenant, "被引用的规则", thresholdRule(dev, "30", 0))
 	caller := e.createNamedRuleIn(serviceTestTenant, "调用者", sceneCalling(dev, target.ID))
@@ -130,7 +130,7 @@ func TestARefusedDeleteNamesTheReferencersOutOfProcess(t *testing.T) {
 // TestABrokenBindingEditSaysWhichField: the editor needs to point at the
 // binding, not print a paragraph.
 func TestABrokenBindingEditSaysWhichField(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a26-bind-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "有覆盖值的规则", thresholdRule(dev, "30", 0))
 	e.bind(rule, "device", dev, map[string]string{"limit": "55"})
@@ -162,7 +162,7 @@ func TestABrokenBindingEditSaysWhichField(t *testing.T) {
 // runtime directly cannot see it — which is why this one goes through the
 // service method the HTTP endpoint calls.
 func TestTheSimulatedActionsReachTheCaller(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a26-sim-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会动手的规则", thresholdRule(dev, "30", 0))
 

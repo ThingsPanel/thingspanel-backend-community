@@ -312,7 +312,7 @@ func (e *testEnv) createRuleIn(tenant string, def domain.Definition) *store.Rule
 }
 
 func TestTheDevicePageListsTemplateDeviceAndConditionRules(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createRuleIn(serviceTestTenant, paramRule(e, "30"))
 	// A plain rule that matches by condition, not by binding — the legacy shape.
 	plain := paramRule(e, "30")
@@ -399,7 +399,7 @@ func TestDeviceConditionRuleIsVisibleOnlyForItsTriggerDeviceAndTenant(t *testing
 }
 
 func TestTheTemplatePageCountsAttachedAndDetached(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createRuleIn(serviceTestTenant, paramRule(e, "30"))
 	other := e.createRuleIn(serviceTestTenant, paramRule(e, "40"))
 

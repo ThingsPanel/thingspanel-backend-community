@@ -8,7 +8,7 @@ import (
 )
 
 func TestAlarmHistoryIncludesRecoveredEpisodesAndRejectsOtherTenants(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	for _, state := range []string{"active", "cleared"} {
 		id := runtime.NewID()
 		policy := runtime.NewID()

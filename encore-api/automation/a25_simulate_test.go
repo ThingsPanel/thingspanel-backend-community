@@ -236,7 +236,7 @@ func TestTheSimulationAgreesWithTheRealEvaluation(t *testing.T) {
 // list says nothing, so a preview that only reads the definition reports "one
 // device" while forty are affected.
 func TestThePreviewShowsEveryDeviceTheChangeWouldTouch(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	cfg := "cfg-a25-" + runtime.NewID()[:8]
 	d1 := e.templateDevice("dev-a25-a-" + runtime.NewID()[:8])
 	d2 := e.templateDevice("dev-a25-b-" + runtime.NewID()[:8])
@@ -281,7 +281,7 @@ func TestThePreviewShowsEveryDeviceTheChangeWouldTouch(t *testing.T) {
 
 // TestASaveWithAStalePreviewIsRefused: "过期计划…不能继续套用旧预览".
 func TestASaveWithAStalePreviewIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a25-5-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会被别人改的规则", thresholdRule(dev, "30", 0))
 
@@ -315,7 +315,7 @@ func TestASaveWithAStalePreviewIsRefused(t *testing.T) {
 // TestASaveWithADifferentBodyThanThePreviewIsRefused: the token is bound to the
 // body, not just to the rule.
 func TestASaveWithADifferentBodyThanThePreviewIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a25-6-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "表单被改过的规则", thresholdRule(dev, "30", 0))
 
@@ -340,7 +340,7 @@ func TestASaveWithADifferentBodyThanThePreviewIsRefused(t *testing.T) {
 // TestASaveThatWouldOrphanDeviceValuesIsRefused: the plain save does its own
 // check, so the customer does not have to remember to preview.
 func TestASaveThatWouldOrphanDeviceValuesIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a25-7-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "有设备覆盖值的规则", thresholdRule(dev, "30", 0))
 	e.bind(rule, "device", dev, map[string]string{"limit": "55"})
@@ -397,7 +397,7 @@ func hasAction(actions []runtime.SimAction, want string) bool {
 // every recheck computed a fresh expiry, so the digest never matched and every
 // save was refused as stale. A frozen test clock hid it completely.
 func TestAPreviewStillAppliesAfterTheClockTicks(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a25-8-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "慢慢看再保存", thresholdRule(dev, "30", 0))
 	body := thresholdRule(dev, "40", 0)
@@ -419,7 +419,7 @@ func TestAPreviewStillAppliesAfterTheClockTicks(t *testing.T) {
 
 // TestAnExpiredPreviewIsRefused: the other half — the TTL still means something.
 func TestAnExpiredPreviewIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a25-9-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "放了太久的预览", thresholdRule(dev, "30", 0))
 	body := thresholdRule(dev, "40", 0)

@@ -201,8 +201,8 @@ func newEnv(t *testing.T) *testEnv {
 // closeUnfinishedWork cancels everything this test left running, so no other
 // test's clock advance can wake it up.
 //
-// The service-level tests all run under the fixed tenant the auth layer hands
-// back outside a real request, so their leftovers have to be cleared here as
+// The service-level tests share an explicitly authenticated fixture tenant,
+// so their leftovers have to be cleared here as
 // well: Tick sweeps the whole database, and one stale pending window from an
 // earlier test fires inside a later test's tick and breaks an assertion that has
 // nothing to do with it.

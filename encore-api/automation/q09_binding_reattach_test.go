@@ -12,7 +12,7 @@ import (
 func TestPostgresBindingReattachReturnsPersistentIdentity(t *testing.T) {
 	for _, scope := range []string{"device", "device_config"} {
 		t.Run(scope, func(t *testing.T) {
-			e := newEnv(t)
+			e := newAuthenticatedServiceEnv(t)
 			rule := e.createRuleIn(serviceTestTenant, paramRule(e, "30"))
 			id := e.dev1
 			if scope == "device_config" {
@@ -55,7 +55,7 @@ func TestPostgresBindingReattachReturnsPersistentIdentity(t *testing.T) {
 }
 
 func TestPostgresBindingRepeatedAttachReturnsPersistentIdentity(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createRuleIn(serviceTestTenant, paramRule(e, "30"))
 	req := &AttachBindingRequest{ScopeType: "device", ScopeID: e.dev1}
 	first, err := e.svc().AttachBinding(e.ctx(), rule.ID, req)
@@ -72,7 +72,7 @@ func TestPostgresBindingRepeatedAttachReturnsPersistentIdentity(t *testing.T) {
 }
 
 func TestPostgresBindingConcurrentAttachReturnsOneIdentity(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createRuleIn(serviceTestTenant, paramRule(e, "30"))
 	const n = 6
 	results := make(chan *BindingResponse, n)

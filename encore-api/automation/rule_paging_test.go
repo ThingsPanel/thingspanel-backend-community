@@ -45,7 +45,7 @@ func (e *testEnv) createListRule(name string, kind domain.RuleKind) *store.Rule 
 }
 
 func TestTheListTotalCountsEveryMatchNotThePage(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	// The service-layer tests share one tenant, so the assertion is a delta: a
 	// total that merely equals the page size is the defect, whatever the base is.
 	base, err := e.svc().ListRules(e.ctx(), &ListRulesRequest{Limit: 1})
@@ -73,7 +73,7 @@ func TestTheListTotalCountsEveryMatchNotThePage(t *testing.T) {
 }
 
 func TestTheCountFollowsTheSameFilterAsThePage(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	base, err := e.svc().ListRules(e.ctx(), &ListRulesRequest{Kind: "scene", Limit: 1})
 	if err != nil {
 		t.Fatalf("baseline: %v", err)

@@ -170,7 +170,7 @@ func hasField(details map[string]any, field string) bool {
 // whitelist, so an empty one means "no device", and the caller has to be told
 // which input produced that — not just that the registration failed.
 func TestARegistrationWithNoTargetScopeIsRefusedWithTheField(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	contract := executorContract(e.dev1)
 	contract.TargetScope = executor.Scope{}
 
@@ -196,7 +196,7 @@ func TestARegistrationWithNoTargetScopeIsRefusedWithTheField(t *testing.T) {
 // deployments apart in the list, so a second one with the same name is refused
 // instead of silently shadowing the first.
 func TestTwoExecutorsCannotShareAName(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	e.registerExecutor("同名", executorContract(e.dev1))
 
 	_, err := e.svc().RegisterExecutor(e.ctx(), &RegisterExecutorRequest{
@@ -216,7 +216,7 @@ func TestTwoExecutorsCannotShareAName(t *testing.T) {
 // TestTheExecutorListShowsTheContractAndItsLiveness: "registered" has to be
 // visible, otherwise the operator cannot answer "which version is out there".
 func TestTheExecutorListShowsTheContractAndItsLiveness(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("可见性", executorContract(e.dev1))
 	if reg.ContractHash == "" {
 		t.Fatal("a registration must be pinned to a contract hash")
@@ -256,7 +256,7 @@ func TestTheExecutorListShowsTheContractAndItsLiveness(t *testing.T) {
 // evidence. The operator has to see the refused message too, because that is the
 // one an engine will insist it never sent.
 func TestTheMessageLogShowsWhatTheEngineSentAndWhatWasDecided(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.visibleDevice(e.dev1)
 	rule := e.createNamedRuleIn(serviceTestTenant, "流水规则", e.baseDefinition())
 	reg := e.registerExecutor("nodered-log", executorContract(dev))
@@ -305,7 +305,7 @@ func TestTheMessageLogShowsWhatTheEngineSentAndWhatWasDecided(t *testing.T) {
 // existing run/dispatch machinery does the rest — including reaching the command
 // owner exactly once.
 func TestAnExternalIntentRunsThePublishedRuleOnce(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "外部意图规则", e.baseDefinition())
 	e.visibleDevice(e.dev1)
 	reg := e.registerExecutor("nodered-intent", executorContract(e.dev1))
@@ -336,7 +336,7 @@ func TestAnExternalIntentRunsThePublishedRuleOnce(t *testing.T) {
 // TestARetriedIntentIsTheSameRunAndNotASecondCommand: a transport retry keeps
 // its key, and the answer is the original run rather than a second one.
 func TestARetriedIntentIsTheSameRunAndNotASecondCommand(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "重投规则", e.baseDefinition())
 	e.visibleDevice(e.dev1)
 	reg := e.registerExecutor("nodered-retry", executorContract(e.dev1))
@@ -361,7 +361,7 @@ func TestARetriedIntentIsTheSameRunAndNotASecondCommand(t *testing.T) {
 // TestAReplayedSequenceDoesNotRunTheRuleAgain: the same message re-sent under a
 // new key is still a replay, because the sequence did not move forward.
 func TestAReplayedSequenceDoesNotRunTheRuleAgain(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "乱序规则", e.baseDefinition())
 	e.visibleDevice(e.dev1)
 	reg := e.registerExecutor("nodered-seq", executorContract(e.dev1))
@@ -389,7 +389,7 @@ func TestAReplayedSequenceDoesNotRunTheRuleAgain(t *testing.T) {
 // scope must take effect immediately, even though the old deployment is still
 // sending. That is the whole reason the epoch exists.
 func TestAnIntentFromASupersededEpochIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "旧代际规则", e.baseDefinition())
 	reg := e.registerExecutor("nodered-epoch", executorContract(e.dev1))
 
@@ -413,7 +413,7 @@ func TestAnIntentFromASupersededEpochIsRefused(t *testing.T) {
 // TestAnIntentOutsideTheRegisteredScopeIsRefused: the device is real, the rule
 // is real, but the contract does not cover that device.
 func TestAnIntentOutsideTheRegisteredScopeIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "越界规则", e.baseDefinition())
 	reg := e.registerExecutor("nodered-scope", executorContract(e.dev1))
 
@@ -432,7 +432,7 @@ func TestAnIntentOutsideTheRegisteredScopeIsRefused(t *testing.T) {
 // TestAnIntentAgainstADisabledRuleIsRefused: "停用" is the operator's stop
 // button, and an external engine must not be a way around it.
 func TestAnIntentAgainstADisabledRuleIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "停用规则", e.baseDefinition())
 	reg := e.registerExecutor("nodered-disabled", executorContract(e.dev1))
 
@@ -455,7 +455,7 @@ func TestAnIntentAgainstADisabledRuleIsRefused(t *testing.T) {
 // the operator published N+1. Running N would execute a rule that no longer
 // exists as written.
 func TestAnIntentAgainstAnOlderRuleRevisionIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	rule := e.createNamedRuleIn(serviceTestTenant, "旧版本规则", e.baseDefinition())
 	reg := e.registerExecutor("nodered-rev", executorContract(e.dev1))
 
@@ -475,7 +475,7 @@ func TestAnIntentAgainstAnOlderRuleRevisionIsRefused(t *testing.T) {
 // second one. The external path gets no private lane — that is what stops two
 // paths from owning the same device.
 func TestAnIntentCannotRunAlongsideANativeRun(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.visibleDevice(e.dev1)
 	rule := e.createNamedRuleIn(serviceTestTenant, "原生占用规则", e.waitingDefinition(domain.ModeSingle))
 	reg := e.registerExecutor("nodered-busy", executorContract(dev))
@@ -507,7 +507,7 @@ func TestAnIntentCannotRunAlongsideANativeRun(t *testing.T) {
 // same alarm owner the detector uses, opens exactly one alarm identity, and a
 // retry is the same judgement rather than a second alarm.
 func TestAnExternalVerdictReachesTheAlarmOwner(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-alarm", executorContract(e.dev1))
 	policy := e.externalPolicy(serviceTestTenant, reg.ID, 0)
 
@@ -538,7 +538,7 @@ func TestAnExternalVerdictReachesTheAlarmOwner(t *testing.T) {
 // stops an external job deployed against last week's threshold from raising an
 // alarm today.
 func TestAVerdictAgainstAnOlderPolicyRevisionIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-stale", executorContract(e.dev1))
 	policy := e.externalPolicy(serviceTestTenant, reg.ID, 0)
 
@@ -560,7 +560,7 @@ func TestAVerdictAgainstAnOlderPolicyRevisionIsRefused(t *testing.T) {
 // not "it has been above 30 for five minutes", and the platform's published
 // duration is the only thing allowed to decide the second one.
 func TestARawObservationCannotClaimThePublishedHold(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-raw", executorContract(e.dev1))
 	policy := e.externalPolicy(serviceTestTenant, reg.ID, 5*time.Minute)
 
@@ -582,7 +582,7 @@ func TestARawObservationCannotClaimThePublishedHold(t *testing.T) {
 // claim a duration has to show it, and the platform recomputes it instead of
 // trusting the label.
 func TestAQualifiedVerdictShorterThanThePublishedHoldIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-short", executorContract(e.dev1))
 	policy := e.externalPolicy(serviceTestTenant, reg.ID, 5*time.Minute)
 
@@ -606,7 +606,7 @@ func TestAQualifiedVerdictShorterThanThePublishedHoldIsRefused(t *testing.T) {
 // TestAVerdictFromADisabledExecutorIsRefused: disabling an executor is the
 // operator's kill switch, and it has to work without re-registering anything.
 func TestAVerdictFromADisabledExecutorIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-off", executorContract(e.dev1))
 	policy := e.externalPolicy(serviceTestTenant, reg.ID, 0)
 
@@ -627,7 +627,7 @@ func TestAVerdictFromADisabledExecutorIsRefused(t *testing.T) {
 // a caller mistake, and it must read as "no such alarm policy" rather than as an
 // internal failure the operator has to investigate.
 func TestAVerdictForANonAlarmRuleIsRefusedCleanly(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	reg := e.registerExecutor("nodered-wrongrule", executorContract(e.dev1))
 	scene := e.createNamedRuleIn(serviceTestTenant, "不是告警", e.baseDefinition())
 

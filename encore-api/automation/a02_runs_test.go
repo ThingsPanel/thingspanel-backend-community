@@ -39,7 +39,7 @@ func (e *testEnv) runTimes(rule *store.Rule, device string, n int) []time.Time {
 // TestTheRunLogReportsATotalNotJustAPage is the pager's only defence against
 // "next" that never ends.
 func TestTheRunLogReportsATotalNotJustAPage(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a02-1-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会跑很多次的规则", thresholdRule(dev, "30", 0))
 	e.runTimes(rule, dev, 5)
@@ -73,7 +73,7 @@ func TestTheRunLogReportsATotalNotJustAPage(t *testing.T) {
 // TestTheRunLogCanBeBoundedByTime: "what happened between these two moments" is
 // the question an incident review asks.
 func TestTheRunLogCanBeBoundedByTime(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a02-2-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "有时间窗的规则", thresholdRule(dev, "30", 0))
 	times := e.runTimes(rule, dev, 4)
@@ -98,7 +98,7 @@ func TestTheRunLogCanBeBoundedByTime(t *testing.T) {
 
 // TestTheRunLogFiltersByStatusSet: "what went wrong" is several statuses at once.
 func TestTheRunLogFiltersByStatusSet(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a02-3-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "有成功有失败的规则", thresholdRule(dev, "30", 0))
 	e.runTimes(rule, dev, 2)
@@ -133,7 +133,7 @@ func TestTheRunLogFiltersByStatusSet(t *testing.T) {
 // TestAMisspelledStatusIsRefused: filtering on "faild" returns nothing, and an
 // empty run log reads as "nothing failed".
 func TestAMisspelledStatusIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a02-4-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "状态拼错的规则", thresholdRule(dev, "30", 0))
 	e.runTimes(rule, dev, 1)
@@ -153,7 +153,7 @@ func TestAMisspelledStatusIsRefused(t *testing.T) {
 // TestTheOldCallWithoutFiltersStillWorks: the legacy page calls this endpoint
 // with no query string at all, and must keep getting its list.
 func TestTheOldCallWithoutFiltersStillWorks(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a02-5-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "旧页面调用的规则", thresholdRule(dev, "30", 0))
 	e.runTimes(rule, dev, 3)
