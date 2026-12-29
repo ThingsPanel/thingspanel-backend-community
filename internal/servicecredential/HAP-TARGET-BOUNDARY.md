@@ -48,3 +48,18 @@ HAP protocol fixture is separately validated; a secured, trusted bridge
 transport integration and actual accessory acceptance are still required.
 A revision fence controls the result release, not physical actions already
 sent by a trusted transport. This candidate exposes no write route.
+
+## Independent wire integration fixture
+
+The separate gated `TestHAPTrustedReadWirePG` builds a fresh local PostgreSQL
+schema, installs an isolated synthetic bridge with two independent lights and
+generates ephemeral test pairing keys. The real Go broker authorizes child
+AID 2 and uses an inherited anonymous private pipe to a fixed trusted Python
+fixture, never a public plugin API; no keys in args, env, logs, or vouchers.
+The actual HAP encrypted read returns power and brightness 42. Sibling and
+replayed requests cannot invoke transport. A fresh real encrypted read is
+followed by an actual committed owner revoke before returning to the broker;
+the late data cannot leave the broker. This job uses a dedicated RFC1918
+loopback alias on a disposable Actions runner. Production endpoint checks
+are unchanged; the fixture is not a packaged connector, runtime transport,
+or enrollment API. No physical device acceptance.

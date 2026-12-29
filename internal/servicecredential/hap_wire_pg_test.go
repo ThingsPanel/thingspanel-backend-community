@@ -1,0 +1,195 @@
+package servicecredential
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Separate explicit CI-only experiment with a real private PostgreSQL DB
+// and independent HAP-python accessory on a dedicated RFC1918 loopback alias.
+// No credentials in environment, argv or log; ephemeral private inherited pipes.
+func TestHAPTrustedReadWirePG(t *testing.T) {
+	dsn := os.Getenv("TP_HAP_WIRE_TEST_PG_DSN")
+	python := os.Getenv("TP_HAP_WIRE_PYTHON")
+	if dsn == "" || python == "" {
+		t.Skip("isolated HAP wire and database required")
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "true" || !strings.Contains(dsn, "host=127.0.0.1") || !strings.Contains(dsn, "dbname=hap_wire_fixture") || !filepath.IsAbs(python) {
+		t.Fatal("dedicated CI fixture only")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	db, e := sql.Open("pgx", dsn)
+	if e != nil {
+		t.Fatal("fixture database open")
+	}
+	defer db.Close()
+	var occupied bool
+	if e = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')").Scan(&occupied); e != nil || occupied {
+		t.Fatal("empty fixture only")
+	}
+	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql"} {
+		b, e := os.ReadFile(filepath.Join("testdata", f))
+		if e != nil {
+			t.Fatal("fixture schema")
+		}
+		if _, e = db.ExecContext(ctx, string(b)); e != nil {
+			t.Fatal("schema failed", e)
+		}
+	}
+	for _, q := range []string{
+		"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','hap-fixture','homekit-controller',2,now(),now())",
+		"INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','fixture','hp','non-secret-ref','tenant-a',now(),now())",
+		"INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','homekit-controller','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')",
+	} {
+		if _, e = db.ExecContext(ctx, q); e != nil {
+			t.Fatal("fixture seed", e)
+		}
+	}
+	seedOwnerFixture(t, db, "homekit-controller")
+	script, e := filepath.Abs("testdata/hap_wire/fixture.py")
+	if e != nil {
+		t.Fatal("fixture script")
+	}
+	cmd := exec.CommandContext(ctx, python, "-I", "-B", script)
+	// -I ignores PYTHONPATH; script explicitly prepends its own fixture directory.
+	cmd.Env = []string{"TP_HAP_WIRE_FIXTURE=1", "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "PYTHONUNBUFFERED=1"}
+	stdin, e := cmd.StdinPipe()
+	if e != nil {
+		t.Fatal("pipe")
+	}
+	stdout, e := cmd.StdoutPipe()
+	if e != nil {
+		t.Fatal("pipe")
+	}
+	cmd.Stderr = io.Discard
+	if e = cmd.Start(); e != nil {
+		t.Fatal("start local trusted fixture")
+	}
+	defer func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	reader := bufio.NewScanner(stdout)
+	reader.Buffer(make([]byte, 8192), 8192)
+	next := func(out any) bool {
+		if !reader.Scan() {
+			return false
+		}
+		return json.Unmarshal(reader.Bytes(), out) == nil
+	}
+	var registration struct {
+		Record      json.RawMessage `json:"record"`
+		AccessoryID string          `json:"accessory_id"`
+	}
+	if !next(&registration) || len(registration.Record) == 0 {
+		t.Fatal("private fixture registration failed")
+	}
+	defer clear(registration.Record)
+	ip := netip.MustParseAddr("192.168.250.250")
+	target := HAPTarget{ip, 51245, registration.AccessoryID, 2}
+	sibling := target
+	sibling.AID = 3
+	if ValidateHAPRecord(registration.Record, ip, target.Port, target.AccessoryID) != nil {
+		t.Fatal("invalid fixture key contract")
+	}
+	var keys fixtureKeys
+	if _, e = rand.Read(keys.key[:]); e != nil {
+		t.Fatal("test randomness")
+	}
+	s := Scope{"tenant-a", "ha", "hp", "homekit-controller", "hap_ip_v1"}
+	id := RuntimeIdentity{"pri_hap", "homekit-controller", "homekit-controller", "", 1}
+	owner := fixtureOwner(s.TenantID)
+	g := NewGrantStore(db)
+	if e = NewStore(db, keys).Provision(ctx, s, 0, registration.Record); e != nil {
+		t.Fatal("protected provision")
+	}
+	if rev, e := g.SetHAPTargetForOwner(ctx, keys, owner, s, 0, 1, target); e != nil || rev != 1 {
+		t.Fatal("approved scope", e)
+	}
+	issue := func() string {
+		t.Helper()
+		v, e := g.IssueHAPForOwner(ctx, owner, s.AccessID, target, 30*time.Second)
+		if e != nil {
+			t.Fatal("target grant", e)
+		}
+		return v.raw
+	}
+	calls := 0
+	wire := func(op context.Context, approved HAPTarget, key []byte) (hapLightReading, error) {
+		calls++
+		if approved != target || op.Err() != nil {
+			return hapLightReading{}, ErrDenied
+		}
+		req := struct {
+			Record      json.RawMessage `json:"record"`
+			IP          string          `json:"ip"`
+			Port        uint16          `json:"port"`
+			AccessoryID string          `json:"accessory_id"`
+			AID         uint16          `json:"aid"`
+		}{key, approved.IP.String(), approved.Port, approved.AccessoryID, approved.AID}
+		if e := json.NewEncoder(stdin).Encode(req); e != nil {
+			return hapLightReading{}, ErrUnavailable
+		}
+		var result struct {
+			On         *bool  `json:"on"`
+			Brightness *uint8 `json:"brightness"`
+			Encrypted  bool   `json:"encrypted"`
+		}
+		if !next(&result) || result.On == nil || result.Brightness == nil || !result.Encrypted {
+			return hapLightReading{}, ErrUnavailable
+		}
+		return hapLightReading{On: *result.On, Brightness: result.Brightness}, nil
+	}
+	grant := issue()
+	denied := func(raw string, tgt HAPTarget) {
+		t.Helper()
+		r, e := g.readHAPForAuthorizedTarget(ctx, keys, raw, id, s, tgt, wire)
+		if e == nil || r.On || r.Brightness != nil {
+			t.Fatal("foreign or stale result")
+		}
+	}
+	denied(grant, sibling)
+	if calls != 0 {
+		t.Fatal("foreign wire invocation")
+	}
+	got, e := g.readHAPForAuthorizedTarget(ctx, keys, grant, id, s, target, wire)
+	if e != nil || !got.On || got.Brightness == nil || *got.Brightness != 42 || calls != 1 {
+		t.Fatal("actual encrypted read failed", e)
+	}
+	denied(grant, target)
+	if calls != 1 {
+		t.Fatal("replay invoked wire")
+	}
+	revokeDuring := func(op context.Context, approved HAPTarget, key []byte) (hapLightReading, error) {
+		// Actual encrypted independent read completes before returning to broker.
+		r, e := wire(op, approved, key)
+		if e != nil {
+			return r, e
+		}
+		if !r.On || r.Brightness == nil || *r.Brightness != 42 {
+			t.Fatal("incorrect synthetic value")
+		}
+		if e = g.RevokeHAPTargetForOwner(ctx, owner, s, 1); e != nil {
+			t.Fatal("revoke during real wire read", e)
+		}
+		return r, nil
+	}
+	got, e = g.readHAPForAuthorizedTarget(ctx, keys, issue(), id, s, target, revokeDuring)
+	if e == nil || got.On || got.Brightness != nil || calls != 2 {
+		t.Fatal("late real wire response escaped")
+	}
+	if _, e = g.IssueHAPForOwner(ctx, owner, s.AccessID, target, time.Second); e == nil {
+		t.Fatal("revoked target grant")
+	}
+	_ = json.NewEncoder(stdin).Encode(map[string]bool{"stop": true})
+	t.Log("PASS actual PostgreSQL one-shot owner HAP grant to isolated independent encrypted HAP wire read; sibling and replay no wire, authorized data 42, revoked late actual read never returned")
+}
