@@ -128,8 +128,11 @@ func TestOperatorRegistrationAndDeliveryOnReleasedNorthbound(t *testing.T) {
 		t.Fatal("tenant supplied unregistered destination")
 	}
 	operatorPrincipal(t, tenantB, "TENANT_ADMIN")
-	if _, err := GetConnection(ctx, conn.ID); errs.Code(err) != errs.NotFound {
-		t.Fatalf("tenant B read A connection: %v", err)
+	if _, err := GetConnection(ctx, conn.ID); errs.Code(err) != errs.Unavailable {
+		t.Fatalf("released tenant B read denial: %v", err)
+	}
+	if _, err := GetConnection(ctx, uuid.NewString()); errs.Code(err) != errs.Unavailable {
+		t.Fatalf("released missing connection must be indistinguishable from foreign: %v", err)
 	}
 	if _, err := UpdateConnection(ctx, conn.ID, &ConnectionInput{Name: "forged", ExpectedRevision: 1, Config: json.RawMessage("{}")}); errs.Code(err) != errs.NotFound {
 		t.Fatalf("tenant B update A connection: %v", err)
@@ -147,8 +150,11 @@ func TestOperatorRegistrationAndDeliveryOnReleasedNorthbound(t *testing.T) {
 		t.Fatal(err)
 	}
 	operatorPrincipal(t, tenantB, "TENANT_ADMIN")
-	if _, err := GetPipeline(ctx, p.ID); errs.Code(err) != errs.NotFound {
-		t.Fatalf("tenant B read A pipeline: %v", err)
+	if _, err := GetPipeline(ctx, p.ID); errs.Code(err) != errs.Unavailable {
+		t.Fatalf("released tenant B read pipeline denial: %v", err)
+	}
+	if _, err := GetPipeline(ctx, uuid.NewString()); errs.Code(err) != errs.Unavailable {
+		t.Fatalf("released missing pipeline must be indistinguishable from foreign: %v", err)
 	}
 	operatorPrincipal(t, tenantA, "TENANT_ADMIN")
 	// Authenticated relay fixture uses the official internal ingress API;
@@ -223,7 +229,7 @@ func TestOperatorRegistrationAndDeliveryOnReleasedNorthbound(t *testing.T) {
 	if err != nil || res.Fanout != 0 {
 		t.Fatalf("disabled fanout %v %v", res, err)
 	}
-	if _, err := DeleteConnection(ctx, conn.ID); err == nil {
+	if _, err := DeleteConnection(ctx, conn.ID); errs.Code(err) != errs.Aborted {
 		t.Fatal("active-history connection deleted")
 	}
 	t.Log("PASS actual northbound operator registration, explicit role isolation, authenticated inbox, two delivery batches and retained ledger")
