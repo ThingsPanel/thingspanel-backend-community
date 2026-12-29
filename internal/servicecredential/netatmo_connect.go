@@ -226,16 +226,16 @@ func (g *GrantStore) netatmoStatus(ctx context.Context, owner OwnerPrincipal, ac
 // exchange is at most once, before any potentially observable external request.
 // Failures never replay a code, never create a second access, and never wipe old
 // binding/history. The UI should require a fresh Connect on any ambiguous result.
-func (g *GrantStore) finishNetatmoConnect(ctx context.Context, keys KeyProvider, owner OwnerPrincipal, session, access, station, state, code string, app netatmoApp) error {
-	return g.finishNetatmoConnectWith(ctx, keys, owner, session, access, station, state, code, app, netatmoClient(), netatmoTokenEndpoint, netatmoStationEndpoint, time.Now)
-}
-func (g *GrantStore) finishNetatmoConnectWith(ctx context.Context, keys KeyProvider, owner OwnerPrincipal, session, access, station, state, code string, app netatmoApp, h *http.Client, tokenEndpoint, stationEndpoint string, clock func() time.Time) error {
+func (g *GrantStore) finishNetatmoConnectChecked(ctx context.Context, keys KeyProvider, owner OwnerPrincipal, session, access, station, state, code string, app netatmoApp, h *http.Client, tokenEndpoint, stationEndpoint string, clock func() time.Time, recheck func(context.Context) error) error {
 	sh, e := sessionHash(session)
 	b, e2 := hex.DecodeString(state)
-	if g == nil || g.db == nil || keys == nil || e != nil || e2 != nil || len(b) != 32 || state != strings.ToLower(state) || !goodToken(code) || len(code) > 2048 || !stationIDPattern.MatchString(station) || !app.valid() {
+	if recheck == nil || g == nil || g.db == nil || keys == nil || e != nil || e2 != nil || len(b) != 32 || state != strings.ToLower(state) || !goodToken(code) || len(code) > 2048 || !stationIDPattern.MatchString(station) || !app.valid() {
 		return ErrDenied
 	}
 	hash := digestString(state)
+	if e = recheck(ctx); e != nil {
+		return ErrDenied
+	}
 	claim, e := g.db.BeginTx(ctx, nil)
 	if e != nil {
 		return ErrUnavailable
@@ -268,11 +268,17 @@ func (g *GrantStore) finishNetatmoConnectWith(ctx context.Context, keys KeyProvi
 			_, _ = g.db.ExecContext(cx, `UPDATE service_access_netatmo_connect SET phase='finished' WHERE access_id=$1 AND state_sha256=$2 AND phase='exchanging'`, access, hash)
 		}
 	}()
+	if e = recheck(ctx); e != nil {
+		return errConnectAgain
+	}
 	pair, e := exchangeNetatmoCode(ctx, h, tokenEndpoint, app, code, clock)
 	if e != nil {
 		return errConnectAgain
 	}
 	if e = confirmNetatmoStation(ctx, h, stationEndpoint, station, pair.Access); e != nil {
+		return errConnectAgain
+	}
+	if e = recheck(ctx); e != nil {
 		return errConnectAgain
 	}
 	final, e := g.db.BeginTx(ctx, nil)

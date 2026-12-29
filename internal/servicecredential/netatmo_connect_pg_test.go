@@ -72,6 +72,8 @@ func TestNetatmoConnectPG(t *testing.T) {
 	var tokenCalls, stationCalls atomic.Int32
 	var mode atomic.Int32
 	var wrong atomic.Bool
+	var sessionLive atomic.Bool
+	sessionLive.Store(true)
 	started, allow := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -141,7 +143,12 @@ func TestNetatmoConnectPG(t *testing.T) {
 		return state
 	}
 	finish := func(st string, o OwnerPrincipal, s, a, target string, ap netatmoApp) error {
-		return g.finishNetatmoConnectWith(ctx, keys, o, s, a, target, st, "fixture-code", ap, h, srv.URL+"/oauth2/token", srv.URL+"/api/getstationsdata", time.Now)
+		return g.finishNetatmoConnectChecked(ctx, keys, o, s, a, target, st, "fixture-code", ap, h, srv.URL+"/oauth2/token", srv.URL+"/api/getstationsdata", time.Now, func(context.Context) error {
+			if !sessionLive.Load() {
+				return ErrDenied
+			}
+			return nil
+		})
 	}
 	current := func(state string) error { return finish(state, owner, session, "a", station, app) }
 	assertStatus := func(want, action string, stale bool) {
@@ -170,6 +177,11 @@ func TestNetatmoConnectPG(t *testing.T) {
 			t.Fatal("foreign/stale callback permitted")
 		}
 	}
+	sessionLive.Store(false)
+	if e := current(st2); e == nil {
+		t.Fatal("logout before exchange permitted")
+	}
+	sessionLive.Store(true)
 	if tokenCalls.Load() != 0 {
 		t.Fatal("unauthorized callback reached provider")
 	}
@@ -246,15 +258,17 @@ func TestNetatmoConnectPG(t *testing.T) {
 		close(allow)
 		t.Fatal("parallel connect during exchange")
 	}
-	exec("UPDATE users SET auth_version=1 WHERE id='owner-a'")
+	sessionLive.Store(false)
 	close(allow)
 	if e = <-done; !errors.Is(e, errConnectAgain) {
-		t.Fatal("late revoked owner result accepted")
+		t.Fatal("late revoked session result accepted")
 	}
 	if _, _, e = n.ReadReady(ctx, scope); e == nil {
 		t.Fatal("late credential resurrected")
 	}
+	exec("UPDATE users SET auth_version=1 WHERE id='owner-a'")
 	owner.AuthVersion = 1
+	sessionLive.Store(true)
 	mode.Store(0)
 	st = begin()
 	if e = current(st); e != nil {
@@ -274,5 +288,5 @@ func TestNetatmoConnectPG(t *testing.T) {
 	if e = db.QueryRow("SELECT voucher FROM service_access WHERE id='a'").Scan(&voucher); e != nil || voucher != "stable-nonsecret-reference" {
 		t.Fatal("access recreated or secret stored in voucher")
 	}
-	t.Log("PASS PG+TLS browser-only code, current owner/session and exact station, 12 concurrent one exchange; no secret URL, no replay/redirect/guest/late revoked owner; Reconnect retains access/history")
+	t.Log("PASS PG+TLS browser-only code, current owner/session and exact station, 12 concurrent one exchange; no secret URL, no replay/redirect/guest/late revoked session; Reconnect retains access/history")
 }
