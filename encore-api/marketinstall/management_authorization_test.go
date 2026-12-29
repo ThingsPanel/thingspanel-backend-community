@@ -10,9 +10,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"encore.app/l1-access/authn"
 	"encore.app/marketinstall/app"
 	"encore.app/marketinstall/store"
+	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
+	"encore.dev/et"
+	"github.com/google/uuid"
 )
 
 // These probes exercise the actual public Service methods and coordinator.
@@ -44,6 +48,20 @@ func (p *managementProviderProbe) Prepare(_ context.Context, req app.PrepareRequ
 	return app.Plan{}, p.prepareError
 }
 
+// Only the unit test supplies its verified-principal fixture; production
+// identity still comes from Encore's auth handler, never request content.
+func overrideManagementTestIdentity(t *testing.T) app.Identity {
+	t.Helper()
+	data := &authn.Data{UserID: uuid.NewString(), TenantID: uuid.NewString(), Roles: []string{"TENANT_ADMIN"}}
+	et.OverrideAuthInfo(auth.UID(data.UserID), data)
+	t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+	identity, err := installationIdentity()
+	if err != nil || identity.TenantID != data.TenantID || identity.SubjectID != data.UserID {
+		t.Fatalf("authenticated management test fixture not established: %v", err)
+	}
+	return identity
+}
+
 func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testing.T) {
 	for _, decision := range []struct {
 		name   string
@@ -70,6 +88,7 @@ func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testi
 			t.Setenv("TP_MARKETINSTALL_PROVIDER_TOKEN", strings.Repeat("s", 40))
 			for _, entry := range []string{"install", "get-by-id", "get-by-key", "resume"} {
 				t.Run(entry, func(t *testing.T) {
+					overrideManagementTestIdentity(t)
 					ledger, provider := &managementLedgerProbe{}, &managementProviderProbe{}
 					// A nil database will panic if Get/Resume/GetByKey reaches the real
 					// ledger. It cannot make a missing authorization guard look safe.
@@ -101,10 +120,7 @@ func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testi
 }
 
 func TestMarketInstallationManagementDoesNotReplaceOriginalExecutionGrant(t *testing.T) {
-	identity, err := installationIdentity()
-	if err != nil {
-		t.Fatal(err)
-	}
+	identity := overrideManagementTestIdentity(t)
 	var checks atomic.Int64
 	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		checks.Add(1)
@@ -122,5 +138,20 @@ func TestMarketInstallationManagementDoesNotReplaceOriginalExecutionGrant(t *tes
 	result, err := service.Install(context.Background(), &InstallRequest{IdempotencyKey: "original-key", AuthorizationRef: "original-revoked-grant", Request: app.Request{BundleKey: "bundle", Version: "1"}})
 	if err == nil || result != nil || checks.Load() != 1 || ledger.reads != 1 || ledger.creates != 0 || provider.prepares != 1 || provider.identity.AuthorizationRef != "original-revoked-grant" || provider.identity.TenantID != identity.TenantID || provider.identity.SubjectID != identity.SubjectID {
 		t.Fatalf("current management permission replaced original execution constraints: result=%#v error=%v reads=%d creates=%d prepare=%d", result, err, ledger.reads, ledger.creates, provider.prepares)
+	}
+}
+
+func TestMarketInstallationManagementWithoutAuthenticationDenied(t *testing.T) {
+	et.OverrideAuthInfo("", nil)
+	var checks atomic.Int64
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { checks.Add(1); w.WriteHeader(http.StatusForbidden) }))
+	defer owner.Close()
+	t.Setenv("TP_MARKETINSTALL_PROVIDER_BASE_URL", owner.URL)
+	t.Setenv("TP_MARKETINSTALL_PROVIDER_TOKEN", strings.Repeat("s", 40))
+	ledger, provider := &managementLedgerProbe{}, &managementProviderProbe{}
+	s := &Service{ledger: store.New(nil), coordinator: &app.Coordinator{Store: ledger, Provider: provider}}
+	_, err := s.Install(context.Background(), &InstallRequest{IdempotencyKey: "original-key", AuthorizationRef: "original-grant", Request: app.Request{BundleKey: "bundle", Version: "1"}})
+	if errs.Code(err) != errs.Unauthenticated || checks.Load() != 0 || ledger.reads != 0 || ledger.creates != 0 || provider.prepares != 0 {
+		t.Fatalf("anonymous request reached authorization owner or ledger: %v", err)
 	}
 }

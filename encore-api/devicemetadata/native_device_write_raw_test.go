@@ -61,9 +61,7 @@ func TestWriteNativeDeviceMutationErrorMapsProblemStatusesAndRedacts(t *testing.
 }
 
 func TestNativeDeviceWriteKeyRejectsDuplicateAndEmptyOnCreate(t *testing.T) {
-	defer et.OverrideAuthInfo("", nil)
 	data := &authn.Data{UserID: "native-device-write-key-test", TenantID: uuid.NewString(), Roles: []string{"TENANT_ADMIN"}}
-	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	for _, tc := range []struct {
 		name   string
 		values []string
@@ -73,6 +71,12 @@ func TestNativeDeviceWriteKeyRejectsDuplicateAndEmptyOnCreate(t *testing.T) {
 		{name: "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Encore's test auth override is scoped to the current subtest.
+			et.OverrideAuthInfo(auth.UID(data.UserID), data)
+			defer et.OverrideAuthInfo("", nil)
+			if _, err := currentNativeDeviceWriteIdentity(true); err != nil {
+				t.Fatalf("invalid-key test requires authenticated tenant write identity: %v", err)
+			}
 			req := httptest.NewRequest(http.MethodPost, "/api/v2/devices", strings.NewReader(`{"name":"Pump","deviceNumber":"pump-1","deviceKind":"standalone"}`))
 			for _, value := range tc.values {
 				req.Header.Add("Idempotency-Key", value)
@@ -99,5 +103,17 @@ func TestNativeDevicePatchMissingIfMatchProblemIs428(t *testing.T) {
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil || recorder.Code != http.StatusPreconditionRequired || recorder.Header().Get("Content-Type") != "application/problem+json" || recorder.Header().Get("X-Request-Id") != "native-write-precondition" || problem.Status != http.StatusPreconditionRequired || problem.RequestID != "native-write-precondition" {
 		t.Fatalf("missing If-Match Problem status=%d headers=%v body=%#v err=%v", recorder.Code, recorder.Header(), problem, err)
+	}
+}
+
+func TestNativeDeviceWriteInvalidKeyWithoutAuthenticationDenied(t *testing.T) {
+	et.OverrideAuthInfo("", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/devices", strings.NewReader(`{"name":"Pump","deviceNumber":"pump-1","deviceKind":"standalone"}`))
+	req.Header.Add("Idempotency-Key", "native-key-first")
+	req.Header.Add("Idempotency-Key", "native-key-second")
+	recorder := httptest.NewRecorder()
+	(&Service{}).CreateNativeDevice(recorder, req)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated malformed write status=%d, want 401", recorder.Code)
 	}
 }
