@@ -2,7 +2,6 @@ package servicecredential
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -93,22 +92,9 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	if e != nil {
 		t.Fatal("trusted worker path")
 	}
-	invoke := func(op context.Context, req any, result any) error {
-		body, e := json.Marshal(req)
-		if e != nil || len(body) > 8192 {
-			return ErrInvalid
-		}
-		defer clear(body)
-		child := exec.CommandContext(op, python, "-I", "-B", worker)
-		child.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "PYTHONUNBUFFERED=1"}
-		child.Stdin = bytes.NewReader(body)
-		child.Stderr = io.Discard
-		output, e := child.Output()
-		defer clear(output)
-		if e != nil || len(output) > 8192 || json.Unmarshal(output, result) != nil {
-			return ErrUnavailable
-		}
-		return nil
+	transport, e := newHAPProcessTransport(python, worker)
+	if e != nil {
+		t.Fatal("trusted worker config")
 	}
 	var registration struct {
 		AccessoryID string `json:"accessory_id"`
@@ -183,15 +169,7 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 		if op.Err() != nil || approved != target {
 			return nil, ErrDenied
 		}
-		req := map[string]any{"operation": "enroll", "pin": registration.PIN, "ip": approved.IP.String(), "port": approved.Port, "accessory_id": approved.AccessoryID, "aid": approved.AID}
-		var result struct {
-			Record   json.RawMessage `json:"record"`
-			Verified bool            `json:"verified"`
-		}
-		if invoke(op, req, &result) != nil || !result.Verified || len(result.Record) == 0 {
-			return nil, ErrUnavailable
-		}
-		return result.Record, nil
+		return transport.enroll(op, approved, registration.PIN)
 	}
 	if e = g.enrollHAPForOwner(ctx, keys, fixtureOwner("tenant-b"), s, target, enroll); e == nil || enrollCalls != 0 {
 		t.Fatal("foreign initial pairing")
@@ -214,7 +192,7 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	if e = db.QueryRowContext(ctx, "SELECT t.active,e.state FROM service_access_hap_targets t JOIN service_access_hap_enroll_attempts e ON e.access_id=t.access_id WHERE t.access_id='ha'").Scan(&active, &state); e != nil || !active || state != "completed" {
 		t.Fatal("atomic enrollment policy and receipt")
 	}
-	t.Log("PASS separate one-shot direct HAP transport against independent simulated accessory using real SRP and encrypted Pair Verify; Go owner enrollment protected in PG atomically; foreign and repeated attempt denied before wire")
+	t.Log("PASS production-side private Go adapter and separate one-shot direct HAP transport against independent simulated accessory using real SRP and encrypted Pair Verify; Go owner enrollment protected in PG atomically; foreign and repeated attempt denied before wire")
 	issue := func() string {
 		t.Helper()
 		v, e := g.IssueHAPForOwner(ctx, owner, s.AccessID, target, 30*time.Second)
@@ -229,23 +207,7 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 		if approved != target || op.Err() != nil {
 			return hapLightReading{}, ErrDenied
 		}
-		req := struct {
-			Operation   string          `json:"operation"`
-			Record      json.RawMessage `json:"record"`
-			IP          string          `json:"ip"`
-			Port        uint16          `json:"port"`
-			AccessoryID string          `json:"accessory_id"`
-			AID         uint16          `json:"aid"`
-		}{"read", key, approved.IP.String(), approved.Port, approved.AccessoryID, approved.AID}
-		var result struct {
-			On         *bool  `json:"on"`
-			Brightness *uint8 `json:"brightness"`
-			Encrypted  bool   `json:"encrypted"`
-		}
-		if invoke(op, req, &result) != nil || result.On == nil || result.Brightness == nil || !result.Encrypted {
-			return hapLightReading{}, ErrUnavailable
-		}
-		return hapLightReading{On: *result.On, Brightness: result.Brightness}, nil
+		return transport.read(op, approved, key)
 	}
 	grant := issue()
 	denied := func(raw string, tgt HAPTarget) {

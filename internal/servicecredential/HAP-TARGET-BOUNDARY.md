@@ -103,3 +103,11 @@ No PIN or credential fields are accepted. This is a static deployment pilot
 for operators, not automated LAN discovery or an end-user form. One initial
 pairing per bridge/endpoint is intentionally enforced until safely shared
 pairing lifecycle is implemented. No route/migration/release or physical test.
+
+The independent one-shot native HAP worker is now invoked by a private Go
+transport adapter outside the test fixture, with fixed deployment paths,
+sanitized environment and errors, bounded I/O and deadline, strict reply shape
+and record validation, and a typed light result. The real independent synthetic
+accessory test uses this same adapter. Still no public routes or installed
+runtime; a formal immutable worker install and authorization/Agent wiring are
+required. No real device acceptance.
