@@ -226,3 +226,54 @@ func TestPostgresPluginExecutionECHONETExactScoped(t *testing.T) {
 		t.Fatal("authorized completion", e, r.State)
 	}
 }
+
+func TestPostgresPluginExecutionBroadlinkExactScoped(t *testing.T) {
+	s, db, id, req := pluginFixtureFor(t, "broadlink-local")
+	for _, mutate := range []func(pluginidentity.Identity) pluginidentity.Identity{
+		func(i pluginidentity.Identity) pluginidentity.Identity {
+			i.ServiceIdentifier = "http-poll"
+			i.PluginInstance = "http-poll"
+			return i
+		},
+		func(i pluginidentity.Identity) pluginidentity.Identity { i.PluginInstance = "http-poll"; return i },
+		func(i pluginidentity.Identity) pluginidentity.Identity {
+			i.ServiceIdentifier = "echonet-lite"
+			i.PluginInstance = "echonet-lite"
+			return i
+		},
+	} {
+		if _, e := s.PluginClaim(context.Background(), mutate(id), req); e == nil {
+			t.Fatal("foreign connector allowed")
+		}
+	}
+	var token string
+	for i := 0; i < 2; i++ {
+		r, e := s.PluginClaim(context.Background(), id, req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if i == 0 {
+			if r.State != "execute" || r.ClaimToken == "" {
+				t.Fatal(r.State)
+			}
+			token = r.ClaimToken
+		} else if r.State != "claimed" || r.ClaimToken != "" {
+			t.Fatal("duplicate execution")
+		}
+	}
+	req.ClaimToken = token
+	req.Result = "verified"
+	if e := db.Exec("UPDATE service_plugins SET service_config=?", `{"sub_topic_prefix":"plugin/http-poll/"}`).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.PluginComplete(context.Background(), id, req); e == nil {
+		t.Fatal("changed routing permitted")
+	}
+	if e := db.Exec("UPDATE service_plugins SET service_config=?", `{"sub_topic_prefix":"plugin/broadlink-local/"}`).Error; e != nil {
+		t.Fatal(e)
+	}
+	r, e := s.PluginComplete(context.Background(), id, req)
+	if e != nil || r.State != "verified" {
+		t.Fatal("authorized completion", e, r.State)
+	}
+}

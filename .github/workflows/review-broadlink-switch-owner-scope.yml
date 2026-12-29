@@ -1,0 +1,34 @@
+name: Broadlink explicit switch command owner scope regression
+on:
+  push:
+    branches: [review/broadlink-switch-owner-scope]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: echonet_owner_review
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Real PostgreSQL scope, old HTTP Poll concurrency ECHONET and Broadlink
+        env:
+          TP_BROKER_COMMANDS_TEST_DSN: postgres://postgres:isolated-fixture-only@127.0.0.1:5432/echonet_owner_review?sslmode=disable
+        run: go test -count=1 -v -run '^TestPostgresPluginExecution' ./internal/brokercommands
