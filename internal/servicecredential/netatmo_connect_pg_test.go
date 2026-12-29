@@ -66,7 +66,7 @@ func TestNetatmoConnectPG(t *testing.T) {
 	g := NewGrantStore(db)
 	owner := fixtureOwner("tenant-a")
 	scope := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
-	app := netatmoApp{"fixture-client", "fixture-private-secret", "https://thingspanel.test/secure/netatmo/callback"}
+	app := netatmoApp{"fixture-client", "fixture-private-secret", "https://thingspanel.test" + netatmoReturnPath}
 	const session = "fixture-native-session-11111111"
 	const station = "aa:bb:cc:dd:ee:ff"
 	var tokenCalls, stationCalls atomic.Int32
@@ -291,6 +291,44 @@ func TestNetatmoConnectPG(t *testing.T) {
 	}
 	clear(body)
 	assertStatus("authorized", "", false)
+	// Explicit local disconnect while the vendor code exchange is still in
+	// flight must fence it, even though the native session remains valid.
+	policy := &netatmoPolicy{origin: "https://thingspanel.test", entries: map[string]netatmoPolicyEntry{
+		policyKey(owner.TenantID, "a"): {TenantID: owner.TenantID, AccessID: "a", Station: station, ClientID: app.ClientID, ClientSecret: app.ClientSecret},
+	}}
+	if e = g.disconnectNetatmo(ctx, keys, owner, "a", policy, func(context.Context) bool { return true }); e != nil {
+		t.Fatal(e)
+	}
+	assertStatus("reauthorization_required", "reconnect", true)
+	started, allow = make(chan struct{}), make(chan struct{})
+	mode.Store(2)
+	newState := begin()
+	done = make(chan error, 1)
+	go func() { done <- current(newState) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("disconnect exchange did not start")
+	}
+	if e = g.disconnectNetatmo(ctx, keys, owner, "a", policy, func(context.Context) bool { return true }); e != nil {
+		close(allow)
+		t.Fatal(e)
+	}
+	close(allow)
+	if e = <-done; !errors.Is(e, errConnectAgain) {
+		t.Fatal("late disconnect exchange accepted")
+	}
+	if _, _, e = n.ReadReady(ctx, scope); e == nil {
+		t.Fatal("late tokens resurrected")
+	}
+	assertStatus("reauthorization_required", "reconnect", true)
+	mode.Store(0)
+	newState = begin()
+	if e = current(newState); e != nil {
+		t.Fatal("explicit reconnect after disconnect failed", e)
+	}
+	assertStatus("authorized", "", false)
+	t.Log("PASS explicit disconnect fences in-flight OAuth exchange and reconnect preserves access/history")
 	var count, val int
 	var voucher string
 	if e = db.QueryRow("SELECT count(*),max(value) FROM fixture_device_history WHERE access_id='a'").Scan(&count, &val); e != nil || count != 1 || val != 123 {
