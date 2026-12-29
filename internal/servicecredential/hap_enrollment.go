@@ -17,6 +17,9 @@ type hapTrustedEnroll func(context.Context, HAPTarget) ([]byte, error)
 // even on transport failure, recheck owner/current scope after the operation,
 // and atomically persist the encrypted record and exact target policy.
 func (g *GrantStore) enrollHAPForOwner(ctx context.Context, keys KeyProvider, owner OwnerPrincipal, s Scope, target HAPTarget, transport hapTrustedEnroll) error {
+	return g.enrollHAPForOwnerChecked(ctx, keys, owner, s, target, transport, nil)
+}
+func (g *GrantStore) enrollHAPForOwnerChecked(ctx context.Context, keys KeyProvider, owner OwnerPrincipal, s Scope, target HAPTarget, transport hapTrustedEnroll, check func(context.Context) error) error {
 	if g == nil || g.db == nil || ctx == nil || keys == nil || transport == nil || s.Kind != "hap_ip_v1" || !s.valid() || owner.TenantID != s.TenantID || !target.valid() {
 		return ErrDenied
 	}
@@ -53,12 +56,22 @@ func (g *GrantStore) enrollHAPForOwner(ctx context.Context, keys KeyProvider, ow
 	if op.Err() != nil {
 		return ErrDenied
 	}
+	if check != nil {
+		if e = check(op); e != nil {
+			return ErrDenied
+		}
+	}
 	body, e := transport(op, target)
 	if body != nil {
 		defer clear(body)
 	}
 	if e != nil || op.Err() != nil || ValidateHAPRecord(body, target.IP, target.Port, target.AccessoryID) != nil {
 		return ErrUnavailable
+	}
+	if check != nil {
+		if e = check(op); e != nil {
+			return ErrDenied
+		}
 	}
 	// Complete atomically, and never re-open a claimed attempt if completion fails.
 	tx, e = g.db.BeginTx(op, nil)

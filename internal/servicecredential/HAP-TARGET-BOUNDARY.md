@@ -79,3 +79,14 @@ its private fixture PIN over the inherited pipe, verifies the selected child
 over encrypted HAP, then exercises the same actual PG result-only read and
 revocation chain. The separate PG test exercises uncertain attempt fencing.
 No public enrollment API, migration, live device, or production transport.
+
+The private browser adapter uses the actual HS256 signed native session and
+Redis session liveness verifier plus an independently trusted deployment
+target resolver. Rechecks the exact session and target before and after
+initial SRP before database persistence; logout or policy mismatch fences
+late results. Only bounded state strings not_paired / pairing_pending /
+owner_check_required / paired are returned, with no key, PIN or host.
+The test uses current live native login-equivalent JWT/Redis and actual
+PG/independent encrypted HAP fixture; separate PG/Redis test logs out during
+a transport callback to ensure no late credential/target can persist.
+No external route or production enrollment flow is registered.

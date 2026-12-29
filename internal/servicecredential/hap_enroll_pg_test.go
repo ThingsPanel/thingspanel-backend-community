@@ -2,13 +2,19 @@ package servicecredential
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"github.com/golang-jwt/jwt"
+	"github.com/redis/go-redis/v9"
 	"net/netip"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHAPEnrollmentFencePG(t *testing.T) {
@@ -76,5 +82,79 @@ func TestHAPEnrollmentFencePG(t *testing.T) {
 			t.Fatal("uncertain attempt persisted successful binding")
 		}
 	}
+	if _, e = db.Exec("INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('hb','logout-case','hp','ref','tenant-a',now(),now())"); e != nil {
+		t.Fatal("fixture seed")
+	}
+	second := s
+	second.AccessID = "hb"
+	redisClient := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6379", DB: 13})
+	defer redisClient.Close()
+	if n, e := redisClient.DBSize(ctx).Result(); e != nil || n != 0 {
+		t.Fatal("fresh Redis fixture")
+	}
+	signKey := make([]byte, 32)
+	if _, e = rand.Read(signKey); e != nil {
+		t.Fatal("random sign key")
+	}
+	token, e := jwt.NewWithClaims(jwt.SigningMethodHS256, browserClaims{ID: owner.UserID, TenantID: owner.TenantID, Authority: owner.Authority, AuthVersion: owner.AuthVersion, StandardClaims: jwt.StandardClaims{Id: "hap-enroll-logout", ExpiresAt: time.Now().Add(time.Minute).Unix()}}).SignedString(signKey)
+	if e != nil {
+		t.Fatal("sign")
+	}
+	if e = redisClient.Set(ctx, token, "1", time.Minute).Err(); e != nil {
+		t.Fatal("session")
+	}
+	browser := hapBrowserOwner{NewBrowserSessionVerifier(db, redisClient, signKey), g, func(_ context.Context, p OwnerPrincipal, access string) (Scope, HAPTarget, error) {
+		if p.TenantID != second.TenantID || access != second.AccessID {
+			return Scope{}, HAPTarget{}, ErrDenied
+		}
+		return second, target, nil
+	}}
+	if st, e := browser.status(ctx, token, second.AccessID); e != nil || st != "not_paired" {
+		t.Fatal("initial status")
+	}
+	pub, priv, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal("fixture key")
+	}
+	ap, _, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal("fixture accessory")
+	}
+	rec, _ := json.Marshal(map[string]any{"AccessoryIP": target.IP.String(), "AccessoryPort": target.Port, "AccessoryPairingID": target.AccessoryID, "AccessoryLTPK": hex.EncodeToString(ap), "iOSPairingId": "e82fc6d5-50e0-4a84-b3e7-8a1470092f41", "iOSDeviceLTSK": hex.EncodeToString(priv.Seed()), "iOSDeviceLTPK": hex.EncodeToString(pub), "Connection": "IP"})
+	defer clear(rec)
+	invoked := 0
+	late := func(context.Context, HAPTarget) ([]byte, error) {
+		invoked++
+		if st, e := browser.status(ctx, token, second.AccessID); e != nil || st != "pairing_pending" {
+			t.Fatal("pending status")
+		}
+		if e = redisClient.Del(ctx, token).Err(); e != nil {
+			t.Fatal("logout during external operation")
+		}
+		return append([]byte(nil), rec...), nil
+	}
+	if e = browser.enroll(ctx, keys, token, second.AccessID, late); e == nil || invoked != 1 {
+		t.Fatal("logout allowed result")
+	}
+	if e = browser.enroll(ctx, keys, token, second.AccessID, late); e == nil || invoked != 1 {
+		t.Fatal("logged-out retried")
+	}
+	var total int
+	if e = db.QueryRow("SELECT count(*) FROM service_access_credentials").Scan(&total); e != nil || total != 0 {
+		t.Fatal("logout wrote credential")
+	}
+	if _, e = db.Exec("UPDATE service_access_hap_enroll_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE access_id='hb'"); e != nil {
+		t.Fatal("fixture expiry")
+	}
+	if e = redisClient.Set(ctx, token, "1", time.Minute).Err(); e != nil {
+		t.Fatal("fixture reauth")
+	}
+	if st, e := browser.status(ctx, token, second.AccessID); e != nil || st != "owner_check_required" {
+		t.Fatal("ambiguous status")
+	}
+	if e = browser.enroll(ctx, keys, token, second.AccessID, late); e == nil || invoked != 1 {
+		t.Fatal("ambiguous retry escaped")
+	}
+	t.Log("PASS real PG Redis exact native session logout during HAP enrollment denied before persistence, pending and owner-check status, no automatic retry")
 	t.Log("PASS real PG initial HAP enrollment uncertain attempt durable no retry and no credential/target provision")
 }

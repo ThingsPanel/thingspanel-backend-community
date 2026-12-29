@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"github.com/golang-jwt/jwt"
+	"github.com/redis/go-redis/v9"
 	"io"
 	"net/netip"
 	"os"
@@ -105,6 +107,39 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	id := RuntimeIdentity{"pri_hap", "homekit-controller", "homekit-controller", "", 1}
 	owner := fixtureOwner(s.TenantID)
 	g := NewGrantStore(db)
+	redisClient := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6379", DB: 14})
+	defer redisClient.Close()
+	if n, e := redisClient.DBSize(ctx).Result(); e != nil || n != 0 {
+		t.Fatal("fresh fixture Redis required")
+	}
+	key := make([]byte, 32)
+	if _, e = rand.Read(key); e != nil {
+		t.Fatal("session randomness")
+	}
+	token, e := jwt.NewWithClaims(jwt.SigningMethodHS256, browserClaims{ID: owner.UserID, TenantID: owner.TenantID, Authority: owner.Authority, AuthVersion: owner.AuthVersion, StandardClaims: jwt.StandardClaims{Id: "hap-wire-owner", ExpiresAt: time.Now().Add(time.Minute).Unix()}}).SignedString(key)
+	if e != nil {
+		t.Fatal("fixture sign")
+	}
+	if e = redisClient.Set(ctx, token, "1", time.Minute).Err(); e != nil {
+		t.Fatal("fixture session")
+	}
+	browser := hapBrowserOwner{NewBrowserSessionVerifier(db, redisClient, key), g, func(_ context.Context, p OwnerPrincipal, access string) (Scope, HAPTarget, error) {
+		if p.TenantID != s.TenantID || access != s.AccessID {
+			return Scope{}, HAPTarget{}, ErrDenied
+		}
+		return s, target, nil
+	}}
+	expectStatus := func(want string) {
+		t.Helper()
+		actual, e := browser.status(ctx, token, s.AccessID)
+		if e != nil || actual != want {
+			t.Fatal("owner status mismatch", e)
+		}
+	}
+	expectStatus("not_paired")
+	if _, e = browser.status(ctx, token, "foreign"); e == nil {
+		t.Fatal("foreign access status")
+	}
 	enrollCalls := 0
 	enroll := func(op context.Context, approved HAPTarget) ([]byte, error) {
 		enrollCalls++
@@ -127,10 +162,11 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	if e = g.enrollHAPForOwner(ctx, keys, fixtureOwner("tenant-b"), s, target, enroll); e == nil || enrollCalls != 0 {
 		t.Fatal("foreign initial pairing")
 	}
-	if e = g.enrollHAPForOwner(ctx, keys, owner, s, target, enroll); e != nil || enrollCalls != 1 {
+	if e = browser.enroll(ctx, keys, token, s.AccessID, enroll); e != nil || enrollCalls != 1 {
 		t.Fatal("actual initial SRP enrollment", e)
 	}
 	registration.PIN = ""
+	expectStatus("paired")
 	if e = g.enrollHAPForOwner(ctx, keys, owner, s, target, enroll); e == nil || enrollCalls != 1 {
 		t.Fatal("repeat initial SRP enrollment")
 	}
@@ -216,5 +252,13 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 		t.Fatal("revoked target grant")
 	}
 	_ = json.NewEncoder(stdin).Encode(map[string]bool{"stop": true})
+	expectStatus("owner_check_required")
+	if e = redisClient.Del(ctx, token).Err(); e != nil {
+		t.Fatal("logout")
+	}
+	if _, e = browser.status(ctx, token, s.AccessID); e == nil {
+		t.Fatal("logged-out status accepted")
+	}
+	t.Log("PASS actual PG Redis native signed owner first pairing and bounded status, foreign and logout denied")
 	t.Log("PASS actual PostgreSQL one-shot owner HAP grant to isolated independent encrypted HAP wire read; sibling and replay no wire, authorized data 42, revoked late actual read never returned")
 }
