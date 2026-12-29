@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.9'
@@ -32,6 +33,6 @@ jobs:
       - name: Confirm exact reviewed shipping source and test isolated raw operations
         working-directory: community-api
         run: |
-          test "$(git rev-parse HEAD^)" = 527d6944e11f1fbb09d2c7233b97e09d378aadf6
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/community-boundary-routes-review.yml
+          git merge-base --is-ancestor 527d6944e11f1fbb09d2c7233b97e09d378aadf6 HEAD
+          test "$(git diff --name-only 527d6944e11f1fbb09d2c7233b97e09d378aadf6 HEAD)" = .github/workflows/community-boundary-routes-review.yml
           encore test -p=1 -count=1 -run '^(TestGeneratedOperations|TestCommunityBoundaries)$' ./community
