@@ -9,6 +9,7 @@
 
 | 路径 | 分支 | 任务 | 负责人 | 状态 / 处置 |
 |---|---|---|---|---|
+| `.claude/worktrees/01-revoke` | `wp/01-revoke-native` | 01 设备凭据撤销与运行时确认 | 何卓 | 2026-12-30 登记，develop 缺少原生运行时注册与唤醒入口，改用 main 为基线。验收合并后评估清理，删除前须确认 |
 | .claude/worktrees/CE126-standalone | wp/CE126-standalone | CE126 正式后端镜像 | Codex | 2026-12-26 登记，合并当天经确认清理 |
 | .claude/worktrees/GINE20-runtime | wp/GINE20-runtime | GINE20 命令及期望消息 | Codex | 2026-12-24 登记，验收后确认清理 |
 | .claude/worktrees/GINE23-runtime（前后端） | wp/GINE23-runtime | GINE23 设备模拟器 | Codex | 2026-12-24 登记，验收后经确认删除 |

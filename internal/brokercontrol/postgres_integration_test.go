@@ -168,10 +168,48 @@ func TestPostgresVoucherJSONBSemanticsAndOwnerTransactions(t *testing.T) {
 	if err != nil || wrongTenant.Version != "standard-v1" {
 		t.Fatalf("cross-tenant rules leaked: %v %v", wrongTenant, err)
 	}
-	gateway, err := owner.Authenticate(ctx, bc.AuthRequest{RequestID: "r-gateway", Provider: CommunityProvider, BrokerCell: "community", BrokerInstance: "node-1", ConnectionNonce: "nonce-gw", WireClientID: "wire-gw", Username: "gateway", Password: "p", Protocol: 4})
+	if err := db.Exec(`INSERT INTO native_runtime_registrations
+		(device_id,native_tenant_id,tenant_id,deployment_id,credential_id,voucher_sha256)
+		SELECT id,gen_random_uuid(),tenant_id,'test',gen_random_uuid(),encode(sha256(convert_to(voucher,'UTF8')),'hex')
+		FROM devices WHERE id='d-gateway'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	gatewayReq := bc.AuthRequest{RequestID: "r-gateway", Provider: CommunityProvider, BrokerCell: "community", BrokerInstance: "node-1", ConnectionNonce: "nonce-gw", WireClientID: "wire-gw", Username: "gateway", Password: "p", Protocol: 4}
+	gateway, err := owner.Authenticate(ctx, gatewayReq)
 	if err != nil || !gateway.Allow || gateway.Principal.Kind != bc.PrincipalGateway {
 		t.Fatalf("empty gateway profile not granted: %#v %v", gateway, err)
 	}
+	t.Run("gateway revocation waits for the original session", func(t *testing.T) {
+		var lease CredentialLease
+		if err := db.Where("connection_id=? AND device_id='d-gateway'", gateway.ConnectionID).Take(&lease).Error; err != nil {
+			t.Fatalf("gateway grant missing lease: %v", err)
+		}
+		if err := db.Exec("UPDATE native_runtime_registrations SET active=false WHERE device_id='d-gateway'").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.RecordCredentialLease(ctx, gatewayReq, gateway); !errors.Is(err, ErrBindingConflict) {
+			t.Fatalf("stale gateway grant renewed after revoke: %v", err)
+		}
+		reconnect := gatewayReq
+		reconnect.ConnectionNonce, reconnect.WireClientID = "nonce-gw-next", "wire-gw-next"
+		if grant, err := owner.Authenticate(ctx, reconnect); err != nil || grant.Allow {
+			t.Fatalf("revoked gateway reconnect allow=%v err=%v", grant.Allow, err)
+		}
+		ack := bc.CredentialLeaseAck{ConnectionID: gateway.ConnectionID, BrokerCell: gatewayReq.BrokerCell, BrokerInstance: "other", ExpiresAt: gateway.ExpiresAt}
+		for _, wantAck := range []bool{false, true} {
+			if wantAck {
+				ack.BrokerInstance = gatewayReq.BrokerInstance
+			}
+			if err := repo.AcknowledgeCredentialLease(ctx, ack); err != nil {
+				t.Fatal(err)
+			}
+			var count int64
+			err := db.Model(&CredentialLease{}).Where("connection_id=? AND revoked_ack_at IS NOT NULL", ack.ConnectionID).Count(&count).Error
+			if err != nil || (count == 1) != wantAck {
+				t.Fatalf("wrong lease ACK status count=%d err=%v", count, err)
+			}
+		}
+	})
 	child, err := owner.Authenticate(ctx, bc.AuthRequest{RequestID: "r-child", Provider: CommunityProvider, BrokerCell: "community", BrokerInstance: "node-1", ConnectionNonce: "nonce-child", WireClientID: "wire-child", Username: "child", Password: "p", Protocol: 4})
 	if err != nil || child.Allow {
 		t.Fatalf("gateway child authenticated directly: %#v %v", child, err)

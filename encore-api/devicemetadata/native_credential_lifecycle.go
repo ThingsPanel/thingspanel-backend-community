@@ -218,6 +218,9 @@ func rotateNativeDeviceCredential(ctx context.Context, identity nativeCredential
 			"replacementCredentialId": input.ReplacementCredentialID, "overlapSeconds": input.OverlapSeconds})
 		return response, metadataWriteAudit{ResourceKind: "device_credential", ResourceID: credentialID, RedactedChanges: changes}, nil
 	})
+	if err == nil && !result.Replayed {
+		wakeRuntimeOutbox()
+	}
 	return result, mapNativeDeviceWriteError(err)
 }
 
@@ -238,6 +241,7 @@ func revokeNativeDeviceCredential(ctx context.Context, identity nativeCredential
 		TenantID: identity.tenantID, SubjectID: identity.subjectID, Operation: "revokeDeviceCredential",
 		Method: http.MethodPost, Path: path, Key: key, RequestID: requestID, CanonicalBody: canonical,
 	}
+	queued := false
 	result, err := runMetadataWriteTx(ctx, command, func(tx dbx.Tx) (metadataWriteResponse, metadataWriteAudit, error) {
 		version, err := lockDeviceForCredentialChangeTx(ctx, tx, identity.tenantID, deviceID, input.ExpectedDeviceVersion)
 		if err != nil {
@@ -283,6 +287,8 @@ func revokeNativeDeviceCredential(ctx context.Context, identity nativeCredential
 		} else if err := enqueueDeviceRuntimeTx(ctx, tx, identity.tenantID, deviceID, operationID, operationKindCredentialChange, version,
 			map[string]any{"deviceId": deviceID, "change": "revocation", "credentialId": credentialID}); err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
+		} else {
+			queued = true
 		}
 		response, err := nativeCredentialChangeAccepted(ctx, tx, identity.tenantID, operationID, requestID)
 		if err != nil {
@@ -292,6 +298,10 @@ func revokeNativeDeviceCredential(ctx context.Context, identity nativeCredential
 		changes, _ := json.Marshal(map[string]any{"change": "revocation", "credentialId": credentialID})
 		return response, metadataWriteAudit{ResourceKind: "device_credential", ResourceID: credentialID, RedactedChanges: changes}, nil
 	})
+	// A worker racing the commit could miss the new row until the next minute.
+	if err == nil && queued {
+		wakeRuntimeOutbox()
+	}
 	return result, mapNativeDeviceWriteError(err)
 }
 

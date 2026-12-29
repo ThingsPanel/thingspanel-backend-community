@@ -36,7 +36,9 @@ type credentialLeaseRepository interface {
 // Lock order matches RegisterNativeRuntime. Recheck the credential AFTER taking
 // the lock: authentication may have started before a concurrent rotation.
 func (r *GormRepository) RecordCredentialLease(ctx context.Context, req bc.AuthRequest, grant bc.Grant) error {
-	if grant.Principal.Kind != bc.PrincipalDevice {
+	// Gateways authenticate with their own device voucher. Revocation must
+	// wait for that transport's lease, regardless of how many children it has.
+	if grant.Principal.Kind != bc.PrincipalDevice && grant.Principal.Kind != bc.PrincipalGateway {
 		return nil
 	}
 	return r.quietDB(ctx).Transaction(func(tx *gorm.DB) error {

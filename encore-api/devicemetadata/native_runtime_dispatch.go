@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"encore.app/internal/communityclient"
 	"encore.dev/beta/errs"
@@ -55,6 +57,7 @@ type runtimeOutboxItem struct {
 	Kind       string
 	Generation int64
 	Desired    []byte
+	Attempts   int
 }
 
 type runtimeApplyOutcome struct {
@@ -71,6 +74,7 @@ type runtimeApplier interface {
 
 type runtimeDispatchSummary struct {
 	Applied, Failed, Skipped int
+	recheckRevocation        bool
 }
 
 // dispatchRuntimeOutbox applies up to limit supported rows, least recently attempted first. A row
@@ -78,7 +82,7 @@ type runtimeDispatchSummary struct {
 // pending (a retryable failure).
 func dispatchRuntimeOutbox(ctx context.Context, applier runtimeApplier, limit int) (runtimeDispatchSummary, error) {
 	var summary runtimeDispatchSummary
-	rows, err := db.Query(ctx, `SELECT o.id::text,o.tenant_id::text,o.device_id::text,o.kind,o.generation,o.desired
+	rows, err := db.Query(ctx, `SELECT o.id::text,o.tenant_id::text,o.device_id::text,o.kind,o.generation,o.desired,o.attempts
 		FROM device_runtime_outbox o
 		JOIN metadata_operations m ON m.tenant_id=o.tenant_id AND m.id=o.operation_id
 		WHERE o.state IN ('pending','failed') AND m.state='pending'
@@ -92,7 +96,7 @@ func dispatchRuntimeOutbox(ctx context.Context, applier runtimeApplier, limit in
 	var items []runtimeOutboxItem
 	for rows.Next() {
 		var item runtimeOutboxItem
-		if err := rows.Scan(&item.EventID, &item.TenantID, &item.DeviceID, &item.Kind, &item.Generation, &item.Desired); err != nil {
+		if err := rows.Scan(&item.EventID, &item.TenantID, &item.DeviceID, &item.Kind, &item.Generation, &item.Desired, &item.Attempts); err != nil {
 			rows.Close()
 			return summary, wrapDBErr(err, "list runtime outbox failed")
 		}
@@ -133,6 +137,27 @@ func dispatchRuntimeOutbox(ctx context.Context, applier runtimeApplier, limit in
 			summary.Applied++
 		} else {
 			summary.Failed++
+			// An old lease may be awaiting its broker ACK. Recheck the same
+			// durable event a few times, then fall back to periodic dispatch.
+			if outcome.Retryable && item.Kind == operationKindCredentialChange && item.Attempts < 5 {
+				var change credentialChangeDesired
+				if json.Unmarshal(item.Desired, &change) == nil && change.Change == "revocation" {
+					summary.recheckRevocation = true
+				}
+			}
+		}
+	}
+	// Keep the queue order: a rotation may have been submitted just before
+	// the revoke. One coalesced wake must not leave the latter a minute behind
+	// a full batch. A stalled batch still waits for the periodic scan.
+	if len(items) == limit && summary.Applied+summary.Failed > 0 && !summary.recheckRevocation {
+		err = db.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM device_runtime_outbox o
+			JOIN metadata_operations m ON m.tenant_id=o.tenant_id AND m.id=o.operation_id
+			WHERE o.state='pending' AND m.state='pending' AND o.kind=$1 AND o.desired->>'change'='revocation'
+		)`, operationKindCredentialChange).Scan(&summary.recheckRevocation)
+		if err != nil {
+			return summary, wrapDBErr(err, "check pending credential revocations failed")
 		}
 	}
 	return summary, nil
@@ -217,12 +242,21 @@ func (a communityRuntimeApplier) Apply(ctx context.Context, item runtimeOutboxIt
 		if json.Unmarshal(item.Desired, &change) != nil {
 			return runtimeApplyOutcome{FailureCode: "DESIRED_INVALID"}
 		}
+		if change.Change == "revocation" {
+			// The native owner fences the exact credential ID and creates its
+			// own disabled voucher. It never needs another credential's secret.
+			if result, handled := applyOwnerCredential(ctx, item, change, unusableVoucher()); handled {
+				return result
+			}
+		}
 		plan := planCredentialVoucher(ctx, item.TenantID, item.DeviceID, change)
 		if plan.FailureCode != "" {
 			return runtimeApplyOutcome{FailureCode: plan.FailureCode, Retryable: plan.Retryable}
 		}
-		if result, handled := applyOwnerCredential(ctx, item, change, plan.Voucher); handled {
-			return result
+		if change.Change != "revocation" {
+			if result, handled := applyOwnerCredential(ctx, item, change, plan.Voucher); handled {
+				return result
+			}
 		}
 		err = a.client.SetDeviceVoucher(ctx, legacyID, plan.Voucher)
 
@@ -258,6 +292,8 @@ var _ = cron.NewJob("dispatch-device-runtime-outbox", cron.JobConfig{
 	Endpoint: DispatchDeviceRuntimeOutbox,
 })
 
+var revocationRetryScheduled atomic.Bool
+
 // DispatchDeviceRuntimeOutbox is private operational work. It does nothing
 // unless TP_RUNTIME_OUTBOX_DISPATCH=on, so an environment without a reachable
 // Community runtime keeps its operations truthfully pending.
@@ -274,7 +310,20 @@ func DispatchDeviceRuntimeOutbox(ctx context.Context) error {
 	if summary.Applied+summary.Failed > 0 {
 		rlog.Info("device runtime outbox dispatched", "applied", summary.Applied, "failed", summary.Failed, "skipped", summary.Skipped)
 	}
+	if summary.recheckRevocation {
+		scheduleRevocationRetry()
+	}
 	return nil
+}
+
+func scheduleRevocationRetry() {
+	if strings.TrimSpace(os.Getenv(backgroundWorkersEnv)) != "on" || !revocationRetryScheduled.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(2*time.Second, func() {
+		revocationRetryScheduled.Store(false)
+		wakeRuntimeOutbox()
+	})
 }
 
 // An identity-mode lookup supplies a read ID, never proof of ownership.

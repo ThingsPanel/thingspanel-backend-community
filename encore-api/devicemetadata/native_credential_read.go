@@ -18,14 +18,44 @@ import (
 // NativeCredentialSummary intentionally exposes metadata only. The backing
 // query never reads verifier, ciphertext, nonce, or certificate material.
 type NativeCredentialSummary struct {
-	ID               string     `json:"id"`
-	DeviceID         string     `json:"deviceId"`
-	Kind             string     `json:"kind"`
-	Status           string     `json:"status"`
-	PublicIdentifier *string    `json:"publicIdentifier"`
-	Fingerprint      string     `json:"fingerprint"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	RevokedAt        *time.Time `json:"revokedAt"`
+	ID                  string     `json:"id"`
+	DeviceID            string     `json:"deviceId"`
+	Kind                string     `json:"kind"`
+	Status              string     `json:"status"`
+	PublicIdentifier    *string    `json:"publicIdentifier"`
+	Fingerprint         string     `json:"fingerprint"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	RevokedAt           *time.Time `json:"revokedAt"`
+	RuntimeConfirmation string     `json:"runtimeConfirmation,omitempty"`
+	RuntimeFailureCode  string     `json:"runtimeFailureCode,omitempty"`
+}
+
+// Revoked metadata alone cannot prove that the broker denied the old credential.
+// Only expose known dispatch codes, never free-form runtime errors.
+func (c *NativeCredentialSummary) revocationReceipt(outbox, operation, code string) {
+	if c.Status != "revoked" {
+		return
+	}
+	switch {
+	case outbox == "applied" && operation == "succeeded":
+		c.RuntimeConfirmation = "confirmed"
+	case (outbox == "pending" || outbox == "failed") && operation == "pending":
+		c.RuntimeConfirmation = "pending"
+	case outbox == "failed" && operation == "failed":
+		c.RuntimeConfirmation = "failed"
+	default:
+		c.RuntimeConfirmation = "unknown"
+	}
+	if outbox == "failed" {
+		switch code {
+		case "RUNTIME_UNAVAILABLE", "RUNTIME_REGISTRATION_UNCONFIRMED", "RUNTIME_OWNERSHIP_UNAVAILABLE",
+			"RUNTIME_IDENTITY_UNKNOWN", "RUNTIME_REJECTED", "RUNTIME_NOT_OWNED", "CREDENTIAL_PROTECTION_UNAVAILABLE",
+			"CREDENTIAL_UNSUPPORTED", "CREDENTIAL_NOT_FOUND", "DESIRED_INVALID":
+			c.RuntimeFailureCode = code
+		default:
+			c.RuntimeFailureCode = "RUNTIME_FAILED"
+		}
+	}
 }
 
 // NativeCredentialDetail is a summary plus the plaintext secret. Secret is null
@@ -85,7 +115,18 @@ func readNativeDeviceCredentialSummaries(ctx context.Context, identity nativeDev
 	if err := tx.QueryRowContext(ctx, `SELECT count(*)`+scope, identity.tenantID, deviceID).Scan(&total); err != nil {
 		return nil, wrapDBErr(err, "count device credentials failed")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,device_id,kind,status,public_identifier,fingerprint,created_at,revoked_at`+scope+` ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, identity.tenantID, deviceID, pageSize, (page-1)*pageSize)
+	rows, err := tx.QueryContext(ctx, `SELECT c.*,COALESCE(r.outbox_state,''),COALESCE(r.operation_state,''),COALESCE(r.last_error,'')
+		FROM (SELECT id,device_id,kind,status,public_identifier,fingerprint,created_at,revoked_at`+scope+`
+			ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4) c
+		LEFT JOIN LATERAL (
+			SELECT o.state AS outbox_state,m.state AS operation_state,o.last_error
+			FROM device_runtime_outbox o
+			JOIN metadata_operations m ON m.tenant_id=o.tenant_id AND m.id=o.operation_id AND m.resource_id=o.device_id
+			WHERE c.status='revoked' AND o.tenant_id=$1 AND o.device_id=c.device_id AND o.kind='credential_change'
+				AND o.desired->>'credentialId'=c.id::text
+				AND (o.desired->>'change'='revocation' OR (o.desired->>'change'='rotation' AND o.state='applied'))
+			ORDER BY o.created_at DESC,o.id DESC LIMIT 1
+		) r ON true ORDER BY c.created_at DESC,c.id DESC`, identity.tenantID, deviceID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, wrapDBErr(err, "list device credentials failed")
 	}
@@ -96,7 +137,8 @@ func readNativeDeviceCredentialSummaries(ctx context.Context, identity nativeDev
 		var fingerprint []byte
 		var createdAt sql.NullTime
 		var revokedAt sql.NullTime
-		if err := rows.Scan(&item.ID, &item.DeviceID, &item.Kind, &item.Status, &publicIdentifier, &fingerprint, &createdAt, &revokedAt); err != nil {
+		var outbox, operation, code string
+		if err := rows.Scan(&item.ID, &item.DeviceID, &item.Kind, &item.Status, &publicIdentifier, &fingerprint, &createdAt, &revokedAt, &outbox, &operation, &code); err != nil {
 			rows.Close()
 			return nil, wrapDBErr(err, "list device credentials failed")
 		}
@@ -104,6 +146,7 @@ func readNativeDeviceCredentialSummaries(ctx context.Context, identity nativeDev
 			rows.Close()
 			return nil, &errs.Error{Code: errs.Internal, Message: "credential summary is invalid"}
 		}
+		item.revocationReceipt(outbox, operation, code)
 		item.PublicIdentifier = nullableStringPointer(publicIdentifier)
 		item.Fingerprint = hex.EncodeToString(fingerprint)
 		item.CreatedAt = createdAt.Time.UTC()
