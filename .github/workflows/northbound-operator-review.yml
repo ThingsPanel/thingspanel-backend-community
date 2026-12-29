@@ -46,3 +46,15 @@ jobs:
         run: |
           encore build docker tp-northbound-operator-review:stock-1.4.9 --services=authn,northbound --skip-config
           docker image inspect tp-northbound-operator-review:stock-1.4.9 --format '{{.Id}} {{.Architecture}} {{.Os}}'
+      - name: Preserve exact official-only independent image for local private acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/official-northbound"
+          docker image inspect tp-northbound-operator-review:stock-1.4.9 > "$RUNNER_TEMP/official-northbound/image-inspect.json"
+          docker save tp-northbound-operator-review:stock-1.4.9 | gzip -1 > "$RUNNER_TEMP/official-northbound/official-image.tar.gz"
+          (cd "$RUNNER_TEMP/official-northbound" && sha256sum image-inspect.json official-image.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-northbound-v149-image
+          path: ${{ runner.temp }}/official-northbound/
+          retention-days: 3
