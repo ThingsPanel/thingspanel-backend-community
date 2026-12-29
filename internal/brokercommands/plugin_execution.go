@@ -61,7 +61,7 @@ func pluginUUID(s string) bool { u, e := uuid.Parse(s); return e == nil && u.Str
 // Caller must use authenticated runtime middleware, not arbitrary user claims.
 func pluginExecutionScope(tx *gorm.DB, id pluginidentity.Identity, req PluginExecutionRequest) (Row, error) {
 	var row Row
-	if (id.ServiceIdentifier != "http-poll" && id.ServiceIdentifier != "echonet-lite") || id.PluginInstance != id.ServiceIdentifier || id.Generation <= 0 || !pluginUUID(req.CommandID) || !pluginUUID(req.DeviceID) || !validPluginHash(req.WireSHA256) {
+	if (id.ServiceIdentifier != "http-poll" && id.ServiceIdentifier != "echonet-lite" && id.ServiceIdentifier != "broadlink-local") || id.PluginInstance != id.ServiceIdentifier || id.Generation <= 0 || !pluginUUID(req.CommandID) || !pluginUUID(req.DeviceID) || !validPluginHash(req.WireSHA256) {
 		return row, ErrRejected
 	}
 	if e := tx.Where("id=?", req.CommandID).Take(&row).Error; e != nil {
