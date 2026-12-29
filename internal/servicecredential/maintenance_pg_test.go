@@ -201,7 +201,7 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	}
 	deny := func(raw string, target HAPTarget) {
 		t.Helper()
-		if v, e := g.UseHAPForAuthorizedTarget(ctx, next, raw, hid, hs, "read", target); e == nil || v != nil {
+		if v, e := g.useHAPForAuthorizedTarget(ctx, next, raw, hid, hs, "read", target); e == nil || v != nil {
 			t.Fatal("invalid target released record")
 		}
 	}
@@ -213,7 +213,7 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	hg := issueHAP(target)
 	deny(hg, HAPTarget{netip.MustParseAddr("192.168.12.4"), 51239, aid, 2})
 	deny(hg, sibling)
-	got, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", target)
+	got, e := g.useHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", target)
 	if e != nil || string(got) != string(rec) {
 		t.Fatal("authorized HAP child grant failed", e)
 	}
@@ -266,7 +266,7 @@ func TestCredentialMaintenancePG(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			v, e := g.UseHAPForAuthorizedTarget(ctx, next, newGrant, hid, hs, "read", target)
+			v, e := g.useHAPForAuthorizedTarget(ctx, next, newGrant, hid, hs, "read", target)
 			if e == nil {
 				clear(v)
 				mu.Lock()
@@ -281,6 +281,74 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	if wins != 1 {
 		t.Fatalf("target grant wins=%d", wins)
 	}
+	// Exercise trusted operation result fencing, not another key-release test.
+	// Transport fixture runs outside the transaction; a concurrent owner
+	// revoke must be able to commit before any result leaves the broker.
+	reading := uint8(42)
+	invoked := 0
+	normal := func(ctx context.Context, approved HAPTarget, raw []byte) (hapLightReading, error) {
+		invoked++
+		if ctx.Err() != nil || approved != target || string(raw) != string(rec) {
+			t.Fatal("transport received unapproved target")
+		}
+		return hapLightReading{On: true, Brightness: &reading}, nil
+	}
+	good := issueHAP(target)
+	r, e := g.readHAPForAuthorizedTarget(ctx, next, good, hid, hs, target, normal)
+	if e != nil || !r.On || r.Brightness == nil || *r.Brightness != 42 || invoked != 1 {
+		t.Fatal("trusted read failed", e)
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, good, hid, hs, target, normal); e == nil || r.On || r.Brightness != nil || invoked != 1 {
+		t.Fatal("trusted replay accepted")
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, issueHAP(target), hid, hs, sibling, normal); e == nil || r.On || r.Brightness != nil || invoked != 1 {
+		t.Fatal("trusted sibling accepted")
+	}
+	pending := issueHAP(target)
+	revokedDuring := func(ctx context.Context, approved HAPTarget, raw []byte) (hapLightReading, error) {
+		r, e := normal(ctx, approved, raw)
+		if e != nil {
+			return r, e
+		}
+		// No database lock is held by the broker during the external read.
+		if e = g.RevokeHAPTargetForOwner(ctx, owner, hs, 6); e != nil {
+			t.Fatal("revoke during operation", e)
+		}
+		return r, nil
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, pending, hid, hs, target, revokedDuring); e == nil || r.On || r.Brightness != nil || invoked != 2 {
+		t.Fatal("post-revoke data escaped")
+	}
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 7, 2, target); e != nil || pr != 8 {
+		t.Fatal("new policy", e)
+	}
+	badReading := uint8(101)
+	invalid := func(context.Context, HAPTarget, []byte) (hapLightReading, error) {
+		return hapLightReading{On: true, Brightness: &badReading}, nil
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, issueHAP(target), hid, hs, target, invalid); e == nil || r.On || r.Brightness != nil {
+		t.Fatal("invalid read escaped")
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, issueHAP(target), hid, hs, target, func(context.Context, HAPTarget, []byte) (hapLightReading, error) {
+		return hapLightReading{}, errors.New("private synthetic transport detail")
+	}); e != ErrUnavailable || r.On || r.Brightness != nil {
+		t.Fatal("unsanitized transport failure")
+	}
+	// Credential replacement fences a late but otherwise valid transport result.
+	rotateDuring := func(ctx context.Context, approved HAPTarget, raw []byte) (hapLightReading, error) {
+		r, e := normal(ctx, approved, raw)
+		if e != nil {
+			return r, e
+		}
+		if e = NewStore(db, next).Provision(ctx, hs, 2, rec); e != nil {
+			t.Fatal("rotate during operation", e)
+		}
+		return r, nil
+	}
+	if r, e = g.readHAPForAuthorizedTarget(ctx, next, issueHAP(target), hid, hs, target, rotateDuring); e == nil || r.On || r.Brightness != nil {
+		t.Fatal("post-rotation data escaped")
+	}
+	t.Log("PASS actual PG trusted HAP result-only operation: replay/foreign child denied pre-transport, concurrent revoke/credential rotation fences result, invalid reading and private error denied")
 	t.Log("PASS actual PG owner authorized target AID, wrong sibling, stale revision, legacy grant, rebind ABA, revoke and reapprove, credential replacement and 16-way single release")
 	t.Log("PASS actual PG HAP current target validation before single-use grant commit; wrong target returns nothing and duplicate denies")
 

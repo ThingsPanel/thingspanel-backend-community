@@ -2,14 +2,14 @@ package servicecredential
 
 import "context"
 
-// UseHAPForAuthorizedTarget is the constrained internal broker entry point for
+// useHAPForAuthorizedTarget is the constrained internal broker entry point for
 // an independently authenticated and authorized owner callback. The approved
 // target must come from trusted, current server-side device policy, never
 // fields supplied by the plugin. Both current target policy and the target revision
 // pinned at issuance are required. It returns one validated pairing record from
 // a consumed single-use grant after the transaction commits. It does not
 // replace live owner policy enforcement, route registration or SDK security.
-func (g *GrantStore) UseHAPForAuthorizedTarget(ctx context.Context, keys KeyProvider, raw string, id RuntimeIdentity, s Scope, operation string, target HAPTarget) ([]byte, error) {
+func (g *GrantStore) useHAPForAuthorizedTarget(ctx context.Context, keys KeyProvider, raw string, id RuntimeIdentity, s Scope, operation string, target HAPTarget) ([]byte, error) {
 	if g == nil || g.db == nil || ctx == nil || keys == nil || s.Kind != "hap_ip_v1" || operation != "read" || !target.valid() {
 		return nil, ErrDenied
 	}

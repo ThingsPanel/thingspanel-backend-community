@@ -30,3 +30,21 @@ deployment, no public HTTP registration, no real device, no Apple claim.
 Potential real deployment also requires identity/generation and scope
 revalidation for each authorized operation, secure pairing and revocation
 lifecycle, and a provider/actual LAN acceptance. W37 northbound unaffected.
+
+
+## Result-only broker review
+
+The raw record release is now package-private. The new package-private
+`readHAPForAuthorizedTarget` consumes exactly one pinned grant and invokes an
+independently trusted transport inside the authority boundary. The output
+contains only power and optional brightness in 0..100; transport exceptions
+are sanitized. It revalidates the original grant, owner, runtime, credential
+and target revision before and after the bounded operation, without holding
+a database transaction during network work. Concurrent revoke/replacement
+fences a late read result; expiry also prevents returning the result. The
+transport is a test fixture in the PostgreSQL test, not a production HAP
+service or an arbitrary plugin callback. The existing independent Python
+HAP protocol fixture is separately validated; a secured, trusted bridge
+transport integration and actual accessory acceptance are still required.
+A revision fence controls the result release, not physical actions already
+sent by a trusted transport. This candidate exposes no write route.
