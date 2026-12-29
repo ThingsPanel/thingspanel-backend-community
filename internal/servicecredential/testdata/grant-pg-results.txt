@@ -1,0 +1,21 @@
+=== RUN   TestGrantPG
+    grant_pg_test.go:178: actual PG: one of 16 wins; owner, scope, operation, replay, expiry, rotation, revocation, generation and deletion all denied
+--- PASS: TestGrantPG (0.57s)
+=== RUN   TestNetatmoRefreshPG
+    netatmo_refresh_pg_test.go:196: PASS real PG durable atomic rotation + expiry and 16 contenders single HTTPS request; HTTP500, scope change, redirect, expiry, unrotated token, lost response denied, no retry; revoke mid-request preserved
+--- PASS: TestNetatmoRefreshPG (0.42s)
+=== RUN   TestPostgresMigrationCAS
+    postgres_test.go:31: PostgreSQL 17.12 (Debian 17.12-0+deb13u1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+    postgres_test.go:117: 16 concurrent PostgreSQL transactions: 1 claim winner
+    postgres_test.go:180: actual official source-derived access schema + migration; FK, CAS rotation, revocation, uncertain result, AAD, delete cascade PASS
+--- PASS: TestPostgresMigrationCAS (0.38s)
+=== RUN   TestCipherScopeAndKey
+--- PASS: TestCipherScopeAndKey (0.01s)
+=== RUN   TestConcurrentClaimAndRevocationFence
+--- PASS: TestConcurrentClaimAndRevocationFence (0.03s)
+=== RUN   TestLostProviderResponse
+--- PASS: TestLostProviderResponse (0.00s)
+=== RUN   TestGrantAndOwner
+--- PASS: TestGrantAndOwner (0.00s)
+PASS
+ok  	project/internal/servicecredential	2.451s
