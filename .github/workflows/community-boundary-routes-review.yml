@@ -1,0 +1,37 @@
+name: Isolated community route boundary review
+on:
+  push:
+    branches: [review/community-boundary-routes-20261229]
+    paths: ['.github/workflows/community-boundary-routes-review.yml']
+permissions:
+  contents: read
+jobs:
+  routes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache-dependency-path: community-api/go.sum
+      - name: Install official workflow pinned Encore CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$RUNNER_TEMP/encore"
+          echo "ENCORE_INSTALL=$RUNNER_TEMP/encore" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/encore/bin" >> "$GITHUB_PATH"
+      - name: Confirm exact reviewed shipping source and test isolated raw operations
+        working-directory: community-api
+        run: |
+          test "$(git rev-parse HEAD^)" = 527d6944e11f1fbb09d2c7233b97e09d378aadf6
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/community-boundary-routes-review.yml
+          encore test -p=1 -count=1 -run '^(TestGeneratedOperations|TestCommunityBoundaries)$' ./community
