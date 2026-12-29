@@ -13,6 +13,8 @@ CREATE TABLE public.service_access_credential_grants (
     operation varchar(16) NOT NULL CHECK(operation IN ('discover','read')),
     issued_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK(expires_at > issued_at AND expires_at <= issued_at + INTERVAL '30 seconds'),
+    issuer_user_id varchar(36) NOT NULL,
+    issuer_auth_version bigint NOT NULL CHECK(issuer_auth_version >= 0),
     used_at timestamptz,
     FOREIGN KEY (access_id,tenant_id,service_plugin_id) REFERENCES public.service_access(id,tenant_id,service_plugin_id) ON DELETE CASCADE
 );

@@ -34,7 +34,7 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')").Scan(&occupied); e != nil || occupied {
 		t.Fatal("fresh database required")
 	}
-	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql"} {
+	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql"} {
 		raw, e := os.ReadFile("testdata/" + f)
 		if e != nil {
 			t.Fatal(e)
@@ -43,15 +43,16 @@ func TestCredentialMaintenancePG(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','fixture','netatmo-weather',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','ref','tenant-a',now(),now()),('b','fixture2','p','ref','tenant-b',now(),now()),('c','fixture3','p','ref','tenant-b',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_fixture','instance','netatmo-weather','',1,repeat('a',64),now()+interval '10 minutes')"} {
+	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','fixture','netatmo-weather',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','ref','tenant-a',now(),now()),('b','fixture2','p','ref','tenant-b',now(),now()),('c','fixture3','p','ref','tenant-b',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_fixture','netatmo-weather','netatmo-weather','',1,repeat('a',64),now()+interval '10 minutes')"} {
 		if _, e = db.Exec(q); e != nil {
 			t.Fatal(e)
 		}
 	}
+	seedOwnerFixture(t, db, "netatmo-weather")
 	a := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
 	b := Scope{"tenant-b", "b", "p", "netatmo-weather", "netatmo_oauth_v1"}
 	c := Scope{"tenant-b", "c", "p", "netatmo-weather", "netatmo_oauth_v1"}
-	id := RuntimeIdentity{"pri_fixture", "instance", "netatmo-weather", "", 1}
+	id := RuntimeIdentity{"pri_fixture", "netatmo-weather", "netatmo-weather", "", 1}
 	old, _, keys := makeRing(t, 1, nil)
 	next, _, _ := makeRing(t, 2, keys)
 	raw, _ := json.Marshal(netatmoPair{"fixture-access-old", "fixture-refresh-old", time.Now().Add(time.Hour), []string{"read_station"}})
@@ -62,7 +63,8 @@ func TestCredentialMaintenancePG(t *testing.T) {
 		}
 	}
 	g := NewGrantStore(db)
-	grant, e := g.IssueForOwner(ctx, a.TenantID, "TENANT_ADMIN", false, id, a, "read", 30*time.Second)
+	issued, e := g.IssueForOwner(ctx, fixtureOwner(a.TenantID), a.AccessID, "read", 30*time.Second)
+	grant := issued.raw
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -145,13 +147,14 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	}
 	t.Log("PASS real PG bounded concurrent abandoned-claim fencing, no retry/late resurrection, keyring version migration and old grant rejection")
 	// Actual target-bound validated one-shot HomeKit result. Use only synthetic keys.
-	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','hap-fixture','homekit-controller',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','hap-fixture','hp','ref','tenant-a',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','hap-instance','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')"} {
+	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','hap-fixture','homekit-controller',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','hap-fixture','hp','ref','tenant-a',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','homekit-controller','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')"} {
 		if _, e = db.Exec(q); e != nil {
 			t.Fatal(e)
 		}
 	}
+	seedInstallFixture(t, db, "homekit-controller")
 	hs := Scope{"tenant-a", "ha", "hp", "homekit-controller", "hap_ip_v1"}
-	hid := RuntimeIdentity{"pri_hap", "hap-instance", "homekit-controller", "", 1}
+	hid := RuntimeIdentity{"pri_hap", "homekit-controller", "homekit-controller", "", 1}
 	ap, _, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
@@ -167,7 +170,8 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	if e = NewStore(db, next).Provision(ctx, hs, 0, rec); e != nil {
 		t.Fatal(e)
 	}
-	hg, e := g.IssueForOwner(ctx, "tenant-a", "TENANT_ADMIN", false, hid, hs, "read", 30*time.Second)
+	hissued, e := g.IssueForOwner(ctx, fixtureOwner("tenant-a"), hs.AccessID, "read", 30*time.Second)
+	hg := hissued.raw
 	if e != nil {
 		t.Fatal(e)
 	}
