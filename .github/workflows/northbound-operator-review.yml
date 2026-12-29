@@ -1,0 +1,48 @@
+name: Released northbound independent operator contract review
+on:
+  push:
+    branches: [review/northbound-operator-verify-v149-20261229]
+    paths: ['encore-api/northbound/operator_contract_review_test.go','.github/workflows/northbound-operator-review.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+      NB_CONNECTORS: '[{"id":"io.thingspanel.review.loopback","version":"0.0.1","endpoint":"http://127.0.0.1:58220","token":"review-fixture-only-plugin","digest":"review-only"}]'
+      NB_SERVICE_TOKEN: review-fixture-only-source
+      NB_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Confirm released source exact except review test and workflow
+        run: |
+          set -e
+          git merge-base --is-ancestor 333504939eac3723af937ed5e5171f3ecc3a0dc1 HEAD
+          test "$(git diff --name-only 333504939eac3723af937ed5e5171f3ecc3a0dc1 HEAD | sort)" = "$(printf '%s\n' .github/workflows/northbound-operator-review.yml encore-api/northbound/operator_contract_review_test.go)"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache-dependency-path: encore-api/go.sum
+      - name: Install official pinned Encore CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://d2f391esomvqpi.cloudfront.net/encore-1.58.6-linux_amd64.tar.gz -o "$RUNNER_TEMP/encore-cli.tar.gz"
+          echo "46add1a88eb02349e4ce51269fdade91c52e8fc044c972cc0ae40129a1eb91b2  $RUNNER_TEMP/encore-cli.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/encore-cli.tar.gz" -C "$RUNNER_TEMP/encore"
+          echo "ENCORE_INSTALL=$RUNNER_TEMP/encore" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/encore/bin" >> "$GITHUB_PATH"
+      - name: Real Encore isolated native northbound tests
+        working-directory: encore-api
+        run: encore test -p=1 -count=1 -v ./northbound
+      - name: Build private-test-only independent service image from official source
+        working-directory: encore-api
+        run: |
+          encore build docker tp-northbound-operator-review:stock-1.4.9 --services=authn,northbound --skip-config
+          docker image inspect tp-northbound-operator-review:stock-1.4.9 --format '{{.Id}} {{.Architecture}} {{.Os}}'
