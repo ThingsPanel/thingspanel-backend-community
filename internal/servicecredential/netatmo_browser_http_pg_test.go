@@ -296,6 +296,16 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if status, body = call("POST", netatmoStatusPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); status != 200 || !strings.Contains(body, "authorized") {
 		t.Fatal("no authorized status")
 	}
+	if code, body := call("POST", netatmoDiscoveryPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 || !strings.Contains(body, netatmoExternalNumber("aa:bb:cc:dd:ee:ff")) || strings.Contains(body, "fixture-secret") || strings.Contains(body, "aa:bb:cc:dd:ee:ff") {
+		t.Fatal("owner discovery missing or private data leaked")
+	}
+	if code, _ := call("POST", netatmoDiscoveryPath, `{"access_id":"a"}`, other, p.origin, "same-origin", false); code != 403 {
+		t.Fatal("foreign discovery")
+	}
+	if e := g.checkNetatmoBindingIntent(ctx, fixtureOwner("tenant-a"), "a", "forged-number", p); e == nil {
+		t.Fatal("forged binding intent")
+	}
+
 	// A user has already consented and bound the station. The platform must
 	// not require keeping a browser session alive for background telemetry.
 	ext := netatmoExternalNumber("aa:bb:cc:dd:ee:ff")
@@ -310,6 +320,10 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	add("device-a", "tenant-a", "a", number, ext)
 	add("device-b", "tenant-b", "b", "foreign-number", ext)
 	add("forged-a", "tenant-a", "a", "forged-number", ext)
+	if code, body := call("POST", netatmoDiscoveryPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 || !strings.Contains(body, `"is_bind":true`) {
+		t.Fatal("existing binding not detected")
+	}
+
 	id := RuntimeIdentity{"pri_0102030405060708", "netatmo-weather", "netatmo-weather", "", 1}
 	poll := func(d string, identity RuntimeIdentity) (netatmoReadings, error) {
 		return g.pollNetatmoWith(ctx, keys, identity, d, p, client, provider.URL+"/oauth2/token", provider.URL+"/api/getstationsdata", time.Now)

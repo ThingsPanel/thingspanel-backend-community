@@ -19,10 +19,11 @@ import (
 // it behind the exact trusted HTTPS origin and native owner session machinery,
 // outside access/body logging. It never accepts a vendor app/target from JSON.
 const (
-	netatmoStartPath  = "/api/v1/service/access/netatmo/connect"
-	netatmoStatusPath = "/api/v1/service/access/netatmo/status"
-	netatmoFinishPath = "/api/v1/service/access/netatmo/finish"
-	netatmoReturnPath = "/service-access/netatmo-return"
+	netatmoDiscoveryPath = "/api/v1/service/access/netatmo/discover"
+	netatmoStartPath     = "/api/v1/service/access/netatmo/connect"
+	netatmoStatusPath    = "/api/v1/service/access/netatmo/status"
+	netatmoFinishPath    = "/api/v1/service/access/netatmo/finish"
+	netatmoReturnPath    = "/service-access/netatmo-return"
 )
 
 type netatmoPolicyEntry struct {
@@ -247,7 +248,7 @@ func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer clear(raw)
 	switch r.URL.Path {
-	case netatmoStartPath, netatmoStatusPath:
+	case netatmoStartPath, netatmoStatusPath, netatmoDiscoveryPath:
 		var body struct {
 			AccessID string `json:"access_id"`
 		}
@@ -258,6 +259,15 @@ func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		entry, app, e := h.policy.resolve(owner, body.AccessID)
 		if e != nil {
 			deny()
+			return
+		}
+		if r.URL.Path == netatmoDiscoveryPath {
+			list, e := h.auth.grants.netatmoDiscovery(r.Context(), owner, body.AccessID, h.policy)
+			if e != nil {
+				deny()
+				return
+			}
+			send(200, map[string]any{"total": len(list), "list": list})
 			return
 		}
 		if r.URL.Path == netatmoStatusPath {
