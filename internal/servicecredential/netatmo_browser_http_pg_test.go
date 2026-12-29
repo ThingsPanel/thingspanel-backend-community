@@ -272,11 +272,24 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 		{"POST", netatmoStartPath, `{"access_id":"a","station":"forged"}`, owner, p.origin, "same-origin", false, 400},
 		{"POST", netatmoStartPath, `{"access_id":"a","access_id":"b"}`, owner, p.origin, "same-origin", false, 400},
 		{"POST", netatmoStartPath, `{"access_id":"a"}`, other, p.origin, "same-origin", false, 403},
-		{"GET", netatmoStartPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false, 403},
 	} {
 		if status, _ := call(test.method, test.path, test.raw, test.token, test.origin, test.site, test.extra); status != test.want {
 			t.Fatalf("status %d want %d", status, test.want)
 		}
+	}
+	// The real router exposes POST only. GET never reaches the credential
+	// handler; a 404 (not the handler's 403) is the expected boundary.
+	req, e := http.NewRequest("GET", server.URL+netatmoStartPath, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resp, e := hc.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatal("wrong method reached native route")
 	}
 	accessAllowed.Store(false)
 	if status, _ := call("POST", netatmoStartPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); status != 403 {
