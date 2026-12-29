@@ -145,7 +145,7 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	}
 	t.Log("PASS real PG bounded concurrent abandoned-claim fencing, no retry/late resurrection, keyring version migration and old grant rejection")
 	// Actual target-bound validated one-shot HomeKit result. Use only synthetic keys.
-	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','fixture','homekit-controller',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','fixture','hp','ref','tenant-a',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','hap-instance','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')"} {
+	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','hap-fixture','homekit-controller',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','hap-fixture','hp','ref','tenant-a',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','hap-instance','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')"} {
 		if _, e = db.Exec(q); e != nil {
 			t.Fatal(e)
 		}
