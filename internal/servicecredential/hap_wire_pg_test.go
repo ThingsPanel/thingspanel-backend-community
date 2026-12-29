@@ -91,7 +91,7 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	// CI must exercise the separately installed, root-owned worker rather
 	// than execute the writable fixture checkout as the transport.
 	installed := os.Getenv("TP_HAP_INSTALLED_REVIEW_WORKER")
-	if installed != "/opt/thingspanel-hap-review-ci" {
+	if installed != "/var/lib/thingspanel-hap-review-ci" {
 		t.Fatal("trusted installed review worker required")
 	}
 	worker := filepath.Join(installed, "transport.py")

@@ -45,7 +45,7 @@ chacha20poly1305 0.0.3 的构建依赖。LGPL 等第三方许可需独立审查�
 控制的目录，安装需要系统 Python 3.12 的 venv 支持：
 
 ```sh
-sudo bash tools/homekit-review/install-review-worker.sh /opt/thingspanel-hap-review-test /trusted/wheelhouse
+sudo bash tools/homekit-review/install-review-worker.sh /var/lib/thingspanel-hap-review-test /trusted/wheelhouse
 ```
 
 脚本不覆盖已有路径，离线校验每项依赖；组件和隔离 venv 最终 root 所有，
