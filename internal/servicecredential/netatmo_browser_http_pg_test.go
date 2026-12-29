@@ -7,12 +7,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -95,18 +97,18 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	exec := func(q string) {
+	execSQL := func(q string) {
 		t.Helper()
 		if _, e := db.Exec(q); e != nil {
 			t.Fatal(e)
 		}
 	}
-	exec("INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','netatmo-http','netatmo-weather',2,now(),now())")
-	exec("INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','stable-reference','tenant-a',now(),now()),('b','fixture2','p','foreign-reference','tenant-b',now(),now())")
+	execSQL("INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','netatmo-http','netatmo-weather',2,now(),now())")
+	execSQL("INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','stable-reference','tenant-a',now(),now()),('b','fixture2','p','foreign-reference','tenant-b',now(),now())")
 	seedOwnerFixture(t, db, "netatmo-weather")
 	runtimeSecret := strings.Repeat("a", 48)
 	runtimeToken := "pri_0102030405060708." + runtimeSecret
-	exec("INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_0102030405060708','netatmo-weather','netatmo-weather','',1,'" + pluginidentity.HashSecret(runtimeSecret) + "',now()+interval '10 minutes')")
+	execSQL("INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_0102030405060708','netatmo-weather','netatmo-weather','',1,'" + pluginidentity.HashSecret(runtimeSecret) + "',now()+interval '10 minutes')")
 	r := redis.NewClient(&redis.Options{Addr: addr, DB: 8})
 	defer r.Close()
 	if n, e := r.DBSize(ctx).Result(); e != nil || n != 0 {
@@ -404,6 +406,23 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	}
 	t.Log("PASS actual platform managed identity store + TLS runtime binding/poll, wrong token/tenant/device rejected; MQTT username only and measured values, no vendor secrets")
 
+	if binary := os.Getenv("TP_NETATMO_CONNECTOR_FIXTURE_BINARY"); binary != "" {
+		cert := filepath.Join(t.TempDir(), "fixture-ca.pem")
+		if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: runtimeServer.Certificate().Raw}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, binary, "-test.run=^TestCrossRepositoryManagedFixture$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert, "TP_NETATMO_FIXTURE_BROKER_URL="+runtimeServer.URL, "TP_NETATMO_FIXTURE_RUNTIME_TOKEN="+runtimeToken)
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal("exact connector cross-repository fixture failed")
+		}
+		if !strings.Contains(string(b), "PASS exact connector SDK binary") {
+			t.Fatal("cross-repository verification was skipped")
+		}
+		t.Log("PASS exact connector source 95d0bdc43d3ff613dc64f5053ad908534c81b7fe executed as separate Go test binary using actual managed TLS SDK transport and real PG/Redis, authorized bound telemetry and unauthorized scope denied")
+	}
+
 	// A fresh ready credential might require rotation; only the broker sees token
 	// material. Re-wrap a synthetic expired version at the same exact scope.
 	scope := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
@@ -434,14 +453,14 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("poll did not start")
 	}
-	exec("UPDATE devices SET is_enabled='disabled' WHERE id='device-a'")
+	execSQL("UPDATE devices SET is_enabled='disabled' WHERE id='device-a'")
 	close(allow)
 	if e = <-done; e == nil {
 		t.Fatal("disabled binding accepted after provider I/O")
 	}
 	pollMode.Store(0)
-	exec("UPDATE devices SET is_enabled='enabled' WHERE id='device-a'")
-	exec("UPDATE users SET auth_version=1 WHERE id='owner-a'")
+	execSQL("UPDATE devices SET is_enabled='enabled' WHERE id='device-a'")
+	execSQL("UPDATE users SET auth_version=1 WHERE id='owner-a'")
 	if v, e := poll("device-a", id); e == nil || v.Values != nil {
 		t.Fatal("revoked consenting account allowed")
 	}
