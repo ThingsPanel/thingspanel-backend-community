@@ -170,22 +170,118 @@ func TestCredentialMaintenancePG(t *testing.T) {
 	if e = NewStore(db, next).Provision(ctx, hs, 0, rec); e != nil {
 		t.Fatal(e)
 	}
-	hissued, e := g.IssueForOwner(ctx, fixtureOwner("tenant-a"), hs.AccessID, "read", 30*time.Second)
-	hg := hissued.raw
+	target := HAPTarget{ip, 51239, aid, 2}
+	sibling := HAPTarget{ip, 51239, aid, 3}
+	owner := fixtureOwner("tenant-a")
+	if _, e = g.IssueHAPForOwner(ctx, owner, hs.AccessID, target, time.Second); e == nil {
+		t.Fatal("unapproved target issued")
+	}
+	if _, e = g.SetHAPTargetForOwner(ctx, next, fixtureOwner("tenant-b"), hs, 0, 1, target); e == nil {
+		t.Fatal("foreign tenant approved target")
+	}
+	if _, e = g.SetHAPTargetForOwner(ctx, next, owner, hs, 0, 1, HAPTarget{netip.MustParseAddr("192.168.12.4"), 51239, aid, 2}); e == nil {
+		t.Fatal("foreign endpoint approved")
+	}
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 0, 1, target); e != nil || pr != 1 {
+		t.Fatal("approved owner target", e)
+	}
+	if _, e = g.SetHAPTargetForOwner(ctx, next, owner, hs, 0, 1, sibling); e == nil {
+		t.Fatal("stale target revision")
+	}
+	if _, e = g.IssueHAPForOwner(ctx, owner, hs.AccessID, sibling, time.Second); e == nil {
+		t.Fatal("foreign child grant")
+	}
+	issueHAP := func(target HAPTarget) string {
+		t.Helper()
+		issued, e := g.IssueHAPForOwner(ctx, owner, hs.AccessID, target, 30*time.Second)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return issued.raw
+	}
+	deny := func(raw string, target HAPTarget) {
+		t.Helper()
+		if v, e := g.UseHAPForAuthorizedTarget(ctx, next, raw, hid, hs, "read", target); e == nil || v != nil {
+			t.Fatal("invalid target released record")
+		}
+	}
+	legacy, e := g.IssueForOwner(ctx, owner, hs.AccessID, "read", 30*time.Second)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if v, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", netip.MustParseAddr("192.168.12.4"), 51239, aid); e == nil || v != nil {
-		t.Fatal("foreign HAP target returned credential")
-	}
-	got, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", ip, 51239, aid)
+	deny(legacy.raw, target)
+	hg := issueHAP(target)
+	deny(hg, HAPTarget{netip.MustParseAddr("192.168.12.4"), 51239, aid, 2})
+	deny(hg, sibling)
+	got, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", target)
 	if e != nil || string(got) != string(rec) {
-		t.Fatal("authorized HAP grant failed")
+		t.Fatal("authorized HAP child grant failed", e)
 	}
 	clear(got)
-	if v, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", ip, 51239, aid); e == nil || v != nil {
-		t.Fatal("duplicate HAP key release")
+	deny(hg, target)
+	// Target changes and changes back still invalidate pre-change handles.
+	stale := issueHAP(target)
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 1, 1, sibling); e != nil || pr != 2 {
+		t.Fatal("rebind sibling", e)
 	}
+	deny(stale, target)
+	deny(stale, sibling)
+	siblingGrant := issueHAP(sibling)
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 2, 1, target); e != nil || pr != 3 {
+		t.Fatal("rebind original", e)
+	}
+	deny(stale, target)
+	deny(siblingGrant, target)
+	revoked := issueHAP(target)
+	if e = g.RevokeHAPTargetForOwner(ctx, fixtureOwner("tenant-b"), hs, 3); e == nil {
+		t.Fatal("foreign revoke")
+	}
+	if e = g.RevokeHAPTargetForOwner(ctx, owner, hs, 3); e != nil {
+		t.Fatal("revoke", e)
+	}
+	deny(revoked, target)
+	if _, e = g.IssueHAPForOwner(ctx, owner, hs.AccessID, target, time.Second); e == nil {
+		t.Fatal("revoked child issued")
+	}
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 4, 1, target); e != nil || pr != 5 {
+		t.Fatal("reapprove", e)
+	}
+	deny(revoked, target)
+	oldRecord := issueHAP(target)
+	if e = NewStore(db, next).Provision(ctx, hs, 1, rec); e != nil {
+		t.Fatal("credential rotation", e)
+	}
+	deny(oldRecord, target)
+	if _, e = g.IssueHAPForOwner(ctx, owner, hs.AccessID, target, time.Second); e == nil {
+		t.Fatal("stale credential policy issued")
+	}
+	if pr, e := g.SetHAPTargetForOwner(ctx, next, owner, hs, 5, 2, target); e != nil || pr != 6 {
+		t.Fatal("reapprove credential", e)
+	}
+	newGrant := issueHAP(target)
+	var wins int
+	var mu sync.Mutex
+	var wait sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			v, e := g.UseHAPForAuthorizedTarget(ctx, next, newGrant, hid, hs, "read", target)
+			if e == nil {
+				clear(v)
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			} else if v != nil {
+				t.Error("denied returned plaintext")
+			}
+		}()
+	}
+	wait.Wait()
+	if wins != 1 {
+		t.Fatalf("target grant wins=%d", wins)
+	}
+	t.Log("PASS actual PG owner authorized target AID, wrong sibling, stale revision, legacy grant, rebind ABA, revoke and reapprove, credential replacement and 16-way single release")
 	t.Log("PASS actual PG HAP current target validation before single-use grant commit; wrong target returns nothing and duplicate denies")
 
 }

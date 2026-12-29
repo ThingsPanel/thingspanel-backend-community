@@ -109,6 +109,10 @@ func lockOwner(ctx context.Context, tx *sql.Tx, owner OwnerPrincipal) error {
 // The platform installer currently owns one shared instance per plugin, so
 // tenant-specific installations are deliberately not inferred or substituted.
 func (g *GrantStore) IssueForOwner(ctx context.Context, owner OwnerPrincipal, accessID, operation string, ttl time.Duration) (IssuedGrant, error) {
+	return g.issueForOwner(ctx, owner, accessID, operation, ttl, nil)
+}
+
+func (g *GrantStore) issueForOwner(ctx context.Context, owner OwnerPrincipal, accessID, operation string, ttl time.Duration, target *HAPTarget) (IssuedGrant, error) {
 	var out IssuedGrant
 	if g == nil || g.db == nil || !grantOperation(operation) || accessID == "" || ttl <= 0 || ttl > 30*time.Second {
 		return out, ErrDenied
@@ -137,6 +141,13 @@ func (g *GrantStore) IssueForOwner(ctx context.Context, owner OwnerPrincipal, ac
 	if e != nil {
 		return out, e
 	}
+	var targetRevision int64
+	if target != nil {
+		targetRevision, e = lockHAPTarget(ctx, tx, s, rev, *target)
+		if e != nil {
+			return out, e
+		}
+	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); e != nil {
 		return out, ErrUnavailable
@@ -162,6 +173,11 @@ func (g *GrantStore) IssueForOwner(ctx context.Context, owner OwnerPrincipal, ac
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, args(s, id.InstanceID, id.PluginInstance, id.Generation, rev, operation, now, expiry, hash, owner.UserID, owner.AuthVersion)...)
 	if e != nil {
 		return out, ErrUnavailable
+	}
+	if target != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO service_access_hap_grant_targets(grant_sha256,target_revision) VALUES($1,$2)", hash, targetRevision); e != nil {
+			return out, ErrUnavailable
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return out, ErrUnavailable
