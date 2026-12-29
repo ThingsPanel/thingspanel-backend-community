@@ -15,7 +15,7 @@ import (
 const netatmoRuntimeListPath = "/api/v1/plugin/netatmo/bindings"
 const netatmoRuntimePollPath = "/api/v1/plugin/netatmo/poll"
 
-// Dedicated internal-only runtime API, intentionally NOT mounted by this PR.
+// Dedicated internal-only runtime API, mounted only by the opt-in review profile.
 // The normal managed plugin identity implementation authenticates the bearer;
 // tenant, service, runtime generation, access and station are never from JSON.
 type runtimeAuthenticator interface {
@@ -51,10 +51,20 @@ func (g *GrantStore) listNetatmoBindings(ctx context.Context, id RuntimeIdentity
 	}
 	// Explicitly re-check runtime even for empty list; an expired identity may not
 	// use even the listing endpoint, independent of normal middleware.
-	var ok bool
-	e := g.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM plugin_runtime_identities r JOIN plugin_installations i ON i.plugin_id=r.plugin_instance AND i.tenant_id=r.tenant_id WHERE r.instance_id=$1 AND r.plugin_instance=$2 AND r.service_identifier=$2 AND r.tenant_id='' AND r.generation=$3 AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() AND i.generation=r.generation AND i.state='enabled' AND i.desired='enabled' AND i.health='ok' AND NOT EXISTS(SELECT 1 FROM plugin_runtime_identities newer WHERE newer.plugin_instance=r.plugin_instance AND newer.tenant_id=r.tenant_id AND newer.generation>r.generation))`, id.InstanceID, id.ServiceIdentifier, id.Generation).Scan(&ok)
-	if e != nil || !ok {
+	var active, ready bool
+	e := g.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM plugin_runtime_identities r JOIN plugin_installations i ON i.plugin_id=r.plugin_instance AND i.tenant_id=r.tenant_id WHERE r.instance_id=$1 AND r.plugin_instance=$2 AND r.service_identifier=$2 AND r.tenant_id='' AND r.generation=$3 AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() AND i.generation=r.generation AND i.desired='enabled' AND i.state IN ('installing','enabled') AND NOT EXISTS(SELECT 1 FROM plugin_runtime_identities newer WHERE newer.plugin_instance=r.plugin_instance AND newer.tenant_id=r.tenant_id AND newer.generation>r.generation)), EXISTS(SELECT 1 FROM plugin_installations i WHERE i.plugin_id=$2 AND i.tenant_id='' AND i.generation=$3 AND i.desired='enabled' AND i.state='enabled' AND i.health='ok')`, id.InstanceID, id.ServiceIdentifier, id.Generation).Scan(&active, &ready)
+	if e != nil {
+		return nil, ErrUnavailable
+	}
+	if !active {
 		return nil, ErrDenied
+	}
+	// The Agent can start the process before marking installation healthy.
+	// This is not an authorization grant: return no binding until health and
+	// installation state pass. A 503 allows the SDK to recover; a 403 (actual
+	// revoked/stale/disabled identity) still permanently stops reconciliation.
+	if !ready {
+		return nil, ErrUnavailable
 	}
 	rows, e := g.db.QueryContext(ctx, `SELECT d.id FROM devices d JOIN service_access_netatmo_binding b ON b.device_id=d.id AND b.access_id=d.service_access_id AND b.tenant_id=d.tenant_id JOIN service_access a ON a.id=d.service_access_id AND a.tenant_id=d.tenant_id JOIN service_plugins p ON p.id=a.service_plugin_id AND p.service_identifier='netatmo-weather' AND p.service_type=2 WHERE d.access_way='B' AND d.is_enabled='enabled' AND d.activate_flag='active' ORDER BY d.id LIMIT 257`)
 	if e != nil {
@@ -140,6 +150,10 @@ func (h *netatmoRuntimeHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows, e := h.grants.listNetatmoBindings(r.Context(), id, h.policy)
+		if errors.Is(e, ErrUnavailable) {
+			send(503, map[string]string{"error": "managed runtime temporarily unavailable"})
+			return
+		}
 		if e != nil {
 			deny()
 			return

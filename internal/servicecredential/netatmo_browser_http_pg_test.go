@@ -534,6 +534,25 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 200 || !strings.Contains(body, username) || strings.Contains(body, "device-b") || strings.Contains(body, "forged-a") {
 		t.Fatal("scope listing not exact")
 	}
+	// Installation startup and transient health trouble must be fail-closed but
+	// recoverable by the same current runtime. Legitimate identity is not revoked.
+	execSQL("UPDATE plugin_installations SET state='installing', health='' WHERE plugin_id='netatmo-weather'")
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 503 || strings.Contains(body, username) {
+		t.Fatal("startup inventory was permitted or permanently rejected")
+	}
+	execSQL("UPDATE plugin_installations SET state='enabled', health='degraded' WHERE plugin_id='netatmo-weather'")
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 503 || strings.Contains(body, username) {
+		t.Fatal("degraded inventory was permitted or permanently rejected")
+	}
+	execSQL("UPDATE plugin_installations SET desired='disabled' WHERE plugin_id='netatmo-weather'")
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 403 || strings.Contains(body, username) {
+		t.Fatal("disabled inventory retry was admitted")
+	}
+	execSQL("UPDATE plugin_installations SET desired='enabled', health='ok' WHERE plugin_id='netatmo-weather'")
+	if code, body := runtimeCall(netatmoRuntimeListPath, "{}", runtimeToken); code != 200 || !strings.Contains(body, username) {
+		t.Fatal("current identity did not recover after installation health")
+	}
+	t.Log("PASS startup/degraded runtime is fail-closed 503, disabled 403, same current identity recovers when healthy")
 	for _, body := range []string{`{"device_id":"device-b"}`, `{"device_id":"forged-a"}`, fmt.Sprintf(`{"device_id":%q,"tenant_id":"tenant-b"}`, deviceA)} {
 		if code, _ := runtimeCall(netatmoRuntimePollPath, body, runtimeToken); code == 200 {
 			t.Fatal("poll scope bypass")
