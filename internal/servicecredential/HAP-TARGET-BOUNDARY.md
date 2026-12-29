@@ -90,3 +90,16 @@ The test uses current live native login-equivalent JWT/Redis and actual
 PG/independent encrypted HAP fixture; separate PG/Redis test logs out during
 a transport callback to ensure no late credential/target can persist.
 No external route or production enrollment flow is registered.
+
+## Deployment policy review (static pilot)
+The owner adapter now has a concrete file-backed resolver (not a request-derived
+target). It requires native operation permission plus authoritative PG service
+access/plugin lookup, and accepts only an absolute owner-only regular file
+under a trusted operator directory; unknown/duplicate keys, public/loopback
+addresses, hostnames, duplicate access, bridge ID or endpoint fail closed.
+It rereads the policy on each resolve; a changed authorized child will no
+longer report paired, and enrollment detects changed policy before/after SRP.
+No PIN or credential fields are accepted. This is a static deployment pilot
+for operators, not automated LAN discovery or an end-user form. One initial
+pairing per bridge/endpoint is intentionally enforced until safely shared
+pairing lifecycle is implemented. No route/migration/release or physical test.

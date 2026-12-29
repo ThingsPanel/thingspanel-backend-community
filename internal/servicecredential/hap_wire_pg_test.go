@@ -123,12 +123,27 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	if e = redisClient.Set(ctx, token, "1", time.Minute).Err(); e != nil {
 		t.Fatal("fixture session")
 	}
-	browser := hapBrowserOwner{NewBrowserSessionVerifier(db, redisClient, key), g, func(_ context.Context, p OwnerPrincipal, access string) (Scope, HAPTarget, error) {
-		if p.TenantID != s.TenantID || access != s.AccessID {
-			return Scope{}, HAPTarget{}, ErrDenied
-		}
-		return s, target, nil
-	}}
+	policyPath := filepath.Join(t.TempDir(), "owner-policy.json")
+	writeHAPFixturePolicy(t, policyPath, s, target)
+	permit := true
+	resolver := newHAPFileOwnerResolver(db, policyPath, func(p OwnerPrincipal, operation string) bool {
+		return permit && p.TenantID == s.TenantID && operation == "api/v1/service/access"
+	})
+	browser := hapBrowserOwner{NewBrowserSessionVerifier(db, redisClient, key), g, resolver}
+	permit = false
+	if _, e = browser.status(ctx, token, s.AccessID); e == nil {
+		t.Fatal("owner without operation permission")
+	}
+	permit = true
+	if e = os.Chmod(policyPath, 0644); e != nil {
+		t.Fatal("fixture mode")
+	}
+	if _, e = browser.status(ctx, token, s.AccessID); e == nil {
+		t.Fatal("unprotected deployment policy accepted")
+	}
+	if e = os.Chmod(policyPath, 0600); e != nil {
+		t.Fatal("restore fixture mode")
+	}
 	expectStatus := func(want string) {
 		t.Helper()
 		actual, e := browser.status(ctx, token, s.AccessID)
@@ -167,6 +182,11 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	}
 	registration.PIN = ""
 	expectStatus("paired")
+	writeHAPFixturePolicy(t, policyPath, s, sibling)
+	expectStatus("owner_check_required")
+	writeHAPFixturePolicy(t, policyPath, s, target)
+	expectStatus("paired")
+	t.Log("PASS actual native owner and PG scope from private deployment policy, denied missing operation and insecure file, changed child cannot report paired")
 	if e = g.enrollHAPForOwner(ctx, keys, owner, s, target, enroll); e == nil || enrollCalls != 1 {
 		t.Fatal("repeat initial SRP enrollment")
 	}
