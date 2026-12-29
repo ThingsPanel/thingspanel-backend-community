@@ -512,10 +512,13 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 		if err != nil {
 			t.Fatal("exact connector cross-repository fixture failed")
 		}
-		if !strings.Contains(string(b), "PASS exact connector SDK binary") {
+		if !strings.Contains(string(b), "PASS exact connector SDK binary") || (os.Getenv("TP_NETATMO_FIXTURE_MQTT") != "" && !strings.Contains(string(b), "PASS real MQTT broker receives bound station first readings immediately")) {
 			t.Fatal("cross-repository verification was skipped")
 		}
-		t.Log("PASS exact connector source 140a89382c59f9d78970d10e2d9a9ea468accb57 executed as separate Go test binary using actual managed TLS SDK transport and real PG/Redis, authorized bound telemetry and unauthorized scope denied")
+		if os.Getenv("TP_NETATMO_FIXTURE_MQTT") != "" {
+			t.Log("PASS exact connector published native-import telemetry immediately over isolated real Mosquitto wire; not official owner MQTT/storage")
+		}
+		t.Log("PASS exact connector source 55159465d10ef1e0a083cf1cc0ab55aa184a3ecb executed as separate Go test binary using actual managed TLS SDK transport and real PG/Redis, authorized bound telemetry and unauthorized scope denied")
 	}
 
 	// A fresh ready credential might require rotation; only the broker sees token
