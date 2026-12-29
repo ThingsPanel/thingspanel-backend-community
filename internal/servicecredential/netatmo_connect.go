@@ -155,7 +155,7 @@ func (g *GrantStore) beginNetatmoConnect(ctx context.Context, owner OwnerPrincip
 	res, e := tx.ExecContext(ctx, `INSERT INTO service_access_netatmo_connect(access_id,tenant_id,service_plugin_id,issuer_user_id,issuer_auth_version,session_sha256,state_sha256,app_sha256,target_station,instance_id,generation,credential_revision,phase,expires_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending',$13)
  ON CONFLICT(access_id) DO UPDATE SET issuer_user_id=excluded.issuer_user_id,issuer_auth_version=excluded.issuer_auth_version,session_sha256=excluded.session_sha256,state_sha256=excluded.state_sha256,app_sha256=excluded.app_sha256,target_station=excluded.target_station,instance_id=excluded.instance_id,generation=excluded.generation,credential_revision=excluded.credential_revision,phase='pending',expires_at=excluded.expires_at
- WHERE service_access_netatmo_connect.tenant_id=excluded.tenant_id AND service_access_netatmo_connect.service_plugin_id=excluded.service_plugin_id AND (service_access_netatmo_connect.phase<>'exchanging' OR service_access_netatmo_connect.expires_at<=clock_timestamp())`, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID, owner.UserID, owner.AuthVersion, sh, hash, app.fingerprint(), station, n.id.InstanceID, n.id.Generation, n.revision, exp)
+ WHERE service_access_netatmo_connect.tenant_id=excluded.tenant_id AND service_access_netatmo_connect.service_plugin_id=excluded.service_plugin_id AND service_access_netatmo_connect.target_station=excluded.target_station AND (service_access_netatmo_connect.phase<>'exchanging' OR service_access_netatmo_connect.expires_at<=clock_timestamp())`, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID, owner.UserID, owner.AuthVersion, sh, hash, app.fingerprint(), station, n.id.InstanceID, n.id.Generation, n.revision, exp)
 	if e != nil {
 		return out, ErrUnavailable
 	}
@@ -167,6 +167,58 @@ func (g *GrantStore) beginNetatmoConnect(ctx context.Context, owner OwnerPrincip
 	}
 	q := url.Values{"response_type": {"code"}, "client_id": {app.ClientID}, "redirect_uri": {app.RedirectURI}, "scope": {"read_station"}, "state": {state}}
 	out.location = netatmoAuthorizeEndpoint + "?" + q.Encode()
+	return out, nil
+}
+
+// netatmoConnectionStatus projects one owner-authorized access for the UI.
+// The indicator is credential status only: it never declares a physical device
+// online or changes historical telemetry. It returns no provider token, state,
+// code, station identity, callback URL, raw provider error or owner session.
+type netatmoConnectionStatus struct {
+	Status              string `json:"status"`
+	Action              string `json:"action,omitempty"`
+	TelemetryMayBeStale bool   `json:"telemetry_may_be_stale"`
+}
+
+func (g *GrantStore) netatmoStatus(ctx context.Context, owner OwnerPrincipal, access, station string) (netatmoConnectionStatus, error) {
+	var out netatmoConnectionStatus
+	if g == nil || g.db == nil || !stationIDPattern.MatchString(station) {
+		return out, ErrDenied
+	}
+	tx, e := g.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, ErrUnavailable
+	}
+	defer tx.Rollback()
+	n, e := lockNetatmoConnect(ctx, tx, owner, access)
+	if e != nil {
+		return out, e
+	}
+	var phase, target string
+	var expiry time.Time
+	var now time.Time
+	e = tx.QueryRowContext(ctx, `SELECT phase,target_station,expires_at,clock_timestamp() FROM service_access_netatmo_connect WHERE access_id=$1 AND tenant_id=$2 AND service_plugin_id=$3`, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID).Scan(&phase, &target, &expiry, &now)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return out, ErrUnavailable
+	}
+	if e == nil && target != station {
+		return out, ErrDenied
+	}
+	switch {
+	case n.status == "ready":
+		out = netatmoConnectionStatus{Status: "authorized"}
+	case n.status == "refreshing":
+		out = netatmoConnectionStatus{Status: "refreshing", TelemetryMayBeStale: true}
+	case e == nil && (phase == "pending" || phase == "exchanging") && expiry.After(now):
+		out = netatmoConnectionStatus{Status: "connecting", TelemetryMayBeStale: true}
+	case n.status == "missing" && errors.Is(e, sql.ErrNoRows):
+		out = netatmoConnectionStatus{Status: "not_connected", Action: "connect", TelemetryMayBeStale: true}
+	default:
+		out = netatmoConnectionStatus{Status: "reauthorization_required", Action: "reconnect", TelemetryMayBeStale: true}
+	}
+	if e = tx.Commit(); e != nil {
+		return netatmoConnectionStatus{}, ErrUnavailable
+	}
 	return out, nil
 }
 

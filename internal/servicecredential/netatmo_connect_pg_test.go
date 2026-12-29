@@ -144,7 +144,19 @@ func TestNetatmoConnectPG(t *testing.T) {
 		return g.finishNetatmoConnectWith(ctx, keys, o, s, a, target, st, "fixture-code", ap, h, srv.URL+"/oauth2/token", srv.URL+"/api/getstationsdata", time.Now)
 	}
 	current := func(state string) error { return finish(state, owner, session, "a", station, app) }
+	assertStatus := func(want, action string, stale bool) {
+		t.Helper()
+		got, e := g.netatmoStatus(ctx, owner, "a", station)
+		if e != nil || got.Status != want || got.Action != action || got.TelemetryMayBeStale != stale {
+			t.Fatalf("status=%v error=%v", got, e)
+		}
+	}
+	assertStatus("not_connected", "connect", true)
+	if _, e := g.netatmoStatus(ctx, fixtureOwner("tenant-b"), "a", station); e == nil {
+		t.Fatal("foreign status")
+	}
 	st1 := begin()
+	assertStatus("connecting", "", true)
 	st2 := begin()
 	badApp := app
 	badApp.ClientID = "other"
@@ -182,6 +194,7 @@ func TestNetatmoConnectPG(t *testing.T) {
 		t.Fatal("durable token pair missing")
 	}
 	clear(body)
+	assertStatus("authorized", "", false)
 	if _, e = g.beginNetatmoConnect(ctx, owner, session, "a", station, app); e == nil {
 		t.Fatal("healthy credential reconnect permitted")
 	}
@@ -193,11 +206,16 @@ func TestNetatmoConnectPG(t *testing.T) {
 	if e = n.MarkUncertain(ctx, scope, 1, op); e != nil {
 		t.Fatal(e)
 	}
+	assertStatus("reauthorization_required", "reconnect", true)
+	if _, e = g.beginNetatmoConnect(ctx, owner, session, "a", "aa:bb:cc:dd:ee:01", app); e == nil {
+		t.Fatal("Reconnect cannot change station")
+	}
 	mode.Store(1)
 	st := begin()
 	if e = current(st); !errors.Is(e, errConnectAgain) {
 		t.Fatal("lost/failed provider result must reconnect")
 	}
+	assertStatus("reauthorization_required", "reconnect", true)
 	before := tokenCalls.Load()
 	if e = current(st); e == nil || tokenCalls.Load() != before {
 		t.Fatal("code retried")
@@ -247,6 +265,7 @@ func TestNetatmoConnectPG(t *testing.T) {
 		t.Fatal("Reconnect pair not durably saved")
 	}
 	clear(body)
+	assertStatus("authorized", "", false)
 	var count, val int
 	var voucher string
 	if e = db.QueryRow("SELECT count(*),max(value) FROM fixture_device_history WHERE access_id='a'").Scan(&count, &val); e != nil || count != 1 || val != 123 {
