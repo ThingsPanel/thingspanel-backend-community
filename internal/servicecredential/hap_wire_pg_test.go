@@ -88,11 +88,14 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 		}
 		return json.Unmarshal(reader.Bytes(), out) == nil
 	}
-	worker, e := filepath.Abs("../../tools/homekit-review/transport.py")
-	if e != nil {
-		t.Fatal("trusted worker path")
+	// CI must exercise the separately installed, root-owned worker rather
+	// than execute the writable fixture checkout as the transport.
+	installed := os.Getenv("TP_HAP_INSTALLED_REVIEW_WORKER")
+	if installed != "/opt/thingspanel-hap-review-ci" {
+		t.Fatal("trusted installed review worker required")
 	}
-	transport, e := newHAPProcessTransport(python, worker)
+	worker := filepath.Join(installed, "transport.py")
+	transport, e := newHAPProcessTransport(filepath.Join(installed, "venv/bin/python"), worker)
 	if e != nil {
 		t.Fatal("trusted worker config")
 	}
