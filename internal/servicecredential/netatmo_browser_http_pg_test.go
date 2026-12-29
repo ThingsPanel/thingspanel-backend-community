@@ -3,8 +3,11 @@ package servicecredential
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -79,7 +82,7 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')").Scan(&occupied); e != nil || occupied {
 		t.Fatal("fresh DB required")
 	}
-	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql", "private_netatmo_connect.candidate.sql"} {
+	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql", "private_netatmo_connect.candidate.sql", "official_netatmo_devices.sql"} {
 		b, e := os.ReadFile("testdata/" + f)
 		if e != nil {
 			t.Fatal(e)
@@ -134,11 +137,28 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 		t.Fatal("missing HTTP adapter")
 	}
 	var tokenCalls atomic.Int32
+	var readCalls atomic.Int32
+	var pollMode atomic.Int32
+	started, allow := make(chan struct{}), make(chan struct{})
 	var bad atomic.Bool
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/oauth2/token" {
 			tokenCalls.Add(1)
-			if req.Method != "POST" || req.ParseForm() != nil || req.Form.Get("client_secret") != "fixture-secret" || req.Form.Get("client_id") != "fixture-app" || req.Form.Get("code") != "fixture-code" || req.Form.Get("scope") != "read_station" {
+			if req.Method != "POST" || req.ParseForm() != nil || req.Form.Get("client_secret") != "fixture-secret" || req.Form.Get("client_id") != "fixture-app" {
+				bad.Store(true)
+				w.WriteHeader(400)
+				return
+			}
+			if req.Form.Get("grant_type") == "refresh_token" {
+				if req.Form.Get("refresh_token") != "fixture-a-refresh" {
+					bad.Store(true)
+					w.WriteHeader(400)
+					return
+				}
+				fmt.Fprint(w, `{"access_token":"fixture-new-token","refresh_token":"fixture-new-refresh","expires_in":10800,"scope":["read_station"]}`)
+				return
+			}
+			if req.Form.Get("grant_type") != "authorization_code" || req.Form.Get("code") != "fixture-code" || req.Form.Get("scope") != "read_station" {
 				bad.Store(true)
 				w.WriteHeader(400)
 				return
@@ -147,12 +167,17 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 			return
 		}
 		if req.URL.Path == "/api/getstationsdata" {
-			if req.URL.Query().Get("device_id") != "aa:bb:cc:dd:ee:ff" || req.Header.Get("Authorization") != "Bearer fixture-a-token" {
+			if req.URL.Query().Get("device_id") != "aa:bb:cc:dd:ee:ff" || (req.Header.Get("Authorization") != "Bearer fixture-a-token" && req.Header.Get("Authorization") != "Bearer fixture-new-token") {
 				bad.Store(true)
 				w.WriteHeader(400)
 				return
 			}
-			fmt.Fprint(w, `{"status":"ok","body":{"devices":[{"_id":"aa:bb:cc:dd:ee:ff","type":"NAMain","read_only":false}]}}`)
+			readCalls.Add(1)
+			if pollMode.Load() == 1 {
+				close(started)
+				<-allow
+			}
+			fmt.Fprintf(w, `{"status":"ok","body":{"devices":[{"_id":"aa:bb:cc:dd:ee:ff","type":"NAMain","read_only":false,"reachable":true,"dashboard_data":{"time_utc":%d,"Temperature":21.5,"Humidity":47},"place":{"location":[99,99]},"station_name":"private-name"}]}}`, time.Now().Unix())
 			return
 		}
 		bad.Store(true)
@@ -265,5 +290,91 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 	if status, body = call("POST", netatmoStatusPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); status != 200 || !strings.Contains(body, "authorized") {
 		t.Fatal("no authorized status")
 	}
+	// A user has already consented and bound the station. The platform must
+	// not require keeping a browser session alive for background telemetry.
+	ext := netatmoExternalNumber("aa:bb:cc:dd:ee:ff")
+	sum := sha256.Sum256([]byte("tenant-a:a:" + ext))
+	number := "svc-" + hex.EncodeToString(sum[:])[:32]
+	add := func(id, tenant, access, number, external string) {
+		t.Helper()
+		if _, e := db.Exec("INSERT INTO devices(id,voucher,tenant_id,service_access_id,device_number,access_way,is_enabled,activate_flag,protocol_config) VALUES($1,$2,$3,$4,$5,'B','enabled','active',$6::json)", id, id+"-voucher", tenant, access, number, fmt.Sprintf(`{"device_number":%q}`, external)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	add("device-a", "tenant-a", "a", number, ext)
+	add("device-b", "tenant-b", "b", "foreign-number", ext)
+	add("forged-a", "tenant-a", "a", "forged-number", ext)
+	id := RuntimeIdentity{"pri_fixture", "netatmo-weather", "netatmo-weather", "", 1}
+	poll := func(d string, identity RuntimeIdentity) (netatmoReadings, error) {
+		return g.pollNetatmoWith(ctx, keys, identity, d, p, client, provider.URL+"/oauth2/token", provider.URL+"/api/getstationsdata", time.Now)
+	}
+	if e = r.Del(ctx, owner).Err(); e != nil {
+		t.Fatal(e)
+	}
+	before := readCalls.Load()
+	for _, d := range []string{"device-b", "forged-a", "missing"} {
+		if result, e := poll(d, id); e == nil || result.Values != nil {
+			t.Fatal("unbound/foreign device polled")
+		}
+	}
+	otherID := id
+	otherID.Generation = 2
+	if _, e = poll("device-a", otherID); e == nil || readCalls.Load() != before {
+		t.Fatal("unapproved runtime issued provider request")
+	}
+	readings, e := poll("device-a", id)
+	if e != nil || readings.Values["temperature_c"] != 21.5 || readings.Values["humidity_pct"] != 47 || len(readings.Values) != 2 {
+		t.Fatal("authorized bound poll failed", e)
+	}
+	data, _ := json.Marshal(readings)
+	if strings.Contains(string(data), "private-name") || strings.Contains(string(data), "location") || strings.Contains(string(data), "token") {
+		t.Fatal("provider private metadata exposed")
+	}
+	// A fresh ready credential might require rotation; only the broker sees token
+	// material. Re-wrap a synthetic expired version at the same exact scope.
+	scope := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
+	store := NewStore(db, keys)
+	expired, _ := json.Marshal(netatmoPair{"fixture-a-token", "fixture-a-refresh", time.Now().Add(-time.Minute), []string{"read_station"}})
+	if e = store.Provision(ctx, scope, 1, expired); e != nil {
+		t.Fatal(e)
+	}
+	if result, e := poll("device-a", id); !errors.Is(e, errNewGrantRequired) || result.Values != nil {
+		t.Fatal("expected safe autonomous rotation", e)
+	}
+	if result, e := poll("device-a", id); e != nil || result.Values["temperature_c"] != 21.5 || tokenCalls.Load() != 2 {
+		t.Fatal("rotation did not resume", e)
+	}
+	// Unbind or disable during vendor I/O: reject late measurements instead of publishing stale data.
+	pollMode.Store(1)
+	done := make(chan error, 1)
+	go func() {
+		v, e := poll("device-a", id)
+		if v.Values != nil {
+			done <- fmt.Errorf("late data leaked")
+			return
+		}
+		done <- e
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not start")
+	}
+	exec("UPDATE devices SET is_enabled='disabled' WHERE id='device-a'")
+	close(allow)
+	if e = <-done; e == nil {
+		t.Fatal("disabled binding accepted after provider I/O")
+	}
+	pollMode.Store(0)
+	exec("UPDATE devices SET is_enabled='enabled' WHERE id='device-a'")
+	exec("UPDATE users SET auth_version=1 WHERE id='owner-a'")
+	if v, e := poll("device-a", id); e == nil || v.Values != nil {
+		t.Fatal("revoked consenting account allowed")
+	}
+	t.Log("PASS durable browser consent to actual source-derived bound device polling, logout does not stop consenting background reads, no tokens or metadata returned; tenant/device/runtime fencing, autonomous rotate, late disabled binding rejected")
+
 	t.Log("PASS actual TLS HTTP adapter + real PG/Redis + synthetic provider TLS; exact origin/token/policy, no client target/secret, callback state-derived and single use; no production routing")
 }
+
+// A separate fixture will exercise real native device schema and the durable
+// authorization row produced by the same browser flow.

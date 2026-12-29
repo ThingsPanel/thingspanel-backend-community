@@ -154,7 +154,7 @@ func (g *GrantStore) beginNetatmoConnect(ctx context.Context, owner OwnerPrincip
 	// response can never mutate new credentials because its hash is no longer live.
 	res, e := tx.ExecContext(ctx, `INSERT INTO service_access_netatmo_connect(access_id,tenant_id,service_plugin_id,issuer_user_id,issuer_auth_version,session_sha256,state_sha256,app_sha256,target_station,instance_id,generation,credential_revision,phase,expires_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending',$13)
- ON CONFLICT(access_id) DO UPDATE SET issuer_user_id=excluded.issuer_user_id,issuer_auth_version=excluded.issuer_auth_version,session_sha256=excluded.session_sha256,state_sha256=excluded.state_sha256,app_sha256=excluded.app_sha256,target_station=excluded.target_station,instance_id=excluded.instance_id,generation=excluded.generation,credential_revision=excluded.credential_revision,phase='pending',expires_at=excluded.expires_at
+ ON CONFLICT(access_id) DO UPDATE SET issuer_user_id=excluded.issuer_user_id,issuer_auth_version=excluded.issuer_auth_version,session_sha256=excluded.session_sha256,state_sha256=excluded.state_sha256,app_sha256=excluded.app_sha256,target_station=excluded.target_station,instance_id=excluded.instance_id,generation=excluded.generation,credential_revision=excluded.credential_revision,phase='pending',authorized_revision=NULL,expires_at=excluded.expires_at
  WHERE service_access_netatmo_connect.tenant_id=excluded.tenant_id AND service_access_netatmo_connect.service_plugin_id=excluded.service_plugin_id AND service_access_netatmo_connect.target_station=excluded.target_station AND (service_access_netatmo_connect.phase<>'exchanging' OR service_access_netatmo_connect.expires_at<=clock_timestamp())`, n.s.AccessID, n.s.TenantID, n.s.ServicePluginID, owner.UserID, owner.AuthVersion, sh, hash, app.fingerprint(), station, n.id.InstanceID, n.id.Generation, n.revision, exp)
 	if e != nil {
 		return out, ErrUnavailable
@@ -302,7 +302,7 @@ func (g *GrantStore) finishNetatmoConnectChecked(ctx context.Context, keys KeyPr
 	if e = NewStore(final, keys).Provision(ctx, n.s, n.revision, body); e != nil {
 		return errConnectAgain
 	}
-	r, e = final.ExecContext(ctx, `UPDATE service_access_netatmo_connect SET phase='finished' WHERE `+match+` AND phase='exchanging'`, params...)
+	r, e = final.ExecContext(ctx, `UPDATE service_access_netatmo_connect SET phase='authorized',authorized_revision=credential_revision+1 WHERE `+match+` AND phase='exchanging'`, params...)
 	if e != nil {
 		return errConnectAgain
 	}
