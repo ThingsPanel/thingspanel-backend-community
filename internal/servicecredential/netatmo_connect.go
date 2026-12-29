@@ -204,6 +204,22 @@ func (g *GrantStore) netatmoStatus(ctx context.Context, owner OwnerPrincipal, ac
 	if e == nil && target != station {
 		return out, ErrDenied
 	}
+	// A process crash can leave a committed provider refresh claim ambiguous.
+	// The exact native owner status operation may fence ONLY an old claim; do
+	// not steal or retry it, and never delete the device or its history.
+	if n.status == "refreshing" {
+		res, err := tx.ExecContext(ctx, `UPDATE service_access_credentials SET revision=revision+1,ciphertext=NULL,state='reauthorize',operation_id=NULL,claimed_at=NULL,updated_at=clock_timestamp() WHERE `+scopeWhere+` AND state='refreshing' AND revision=$6 AND revision<9223372036854775807 AND claimed_at<clock_timestamp()-interval '2 minutes'`, args(n.s, n.revision)...)
+		if err != nil {
+			return out, ErrUnavailable
+		}
+		count, err := res.RowsAffected()
+		if err != nil || count > 1 {
+			return out, ErrUnavailable
+		}
+		if count == 1 {
+			n.status = "reauthorize"
+		}
+	}
 	switch {
 	case n.status == "ready":
 		out = netatmoConnectionStatus{Status: "authorized"}

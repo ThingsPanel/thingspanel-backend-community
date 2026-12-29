@@ -215,10 +215,21 @@ func TestNetatmoConnectPG(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = n.MarkUncertain(ctx, scope, 1, op); e != nil {
+	// A fresh claim remains refreshing. An abandoned claim on this exact
+	// authorized owner's status read is fenced without provider access/retry.
+	assertStatus("refreshing", "", true)
+	if _, e = db.Exec("UPDATE service_access_credentials SET claimed_at=clock_timestamp()-interval '3 minutes' WHERE access_id='a'"); e != nil {
 		t.Fatal(e)
 	}
+	callsBefore := tokenCalls.Load()
 	assertStatus("reauthorization_required", "reconnect", true)
+	if tokenCalls.Load() != callsBefore {
+		t.Fatal("status contacted vendor")
+	}
+	if e = n.MarkUncertain(ctx, scope, 1, op); e == nil {
+		t.Fatal("old claim still mutable after owner status fenced")
+	}
+
 	if _, e = g.beginNetatmoConnect(ctx, owner, session, "a", "aa:bb:cc:dd:ee:01", app); e == nil {
 		t.Fatal("Reconnect cannot change station")
 	}
