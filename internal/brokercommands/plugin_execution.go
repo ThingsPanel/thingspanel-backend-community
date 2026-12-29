@@ -51,12 +51,12 @@ func pluginDigest(s string)string{h:=sha256.Sum256([]byte(s));return hex.EncodeT
 func validPluginHash(s string)bool{b,e:=hex.DecodeString(s);return e==nil&&len(b)==32&&hex.EncodeToString(b)==s}
 func pluginUUID(s string)bool{u,e:=uuid.Parse(s);return e==nil&&u.String()==s}
 
-// Only exact standard wire bytes for an enabled direct http-poll service device
+// Only exact standard wire bytes for an enabled direct reviewed service device
 // are eligible; no native MQTT, gateway, custom mapping or legacy fallback.
 // Caller must use authenticated runtime middleware, not arbitrary user claims.
 func pluginExecutionScope(tx *gorm.DB,id pluginidentity.Identity,req PluginExecutionRequest)(Row,error){
  var row Row
- if id.ServiceIdentifier!="http-poll"||id.PluginInstance!="http-poll"||id.Generation<=0||!pluginUUID(req.CommandID)||!pluginUUID(req.DeviceID)||!validPluginHash(req.WireSHA256){return row,ErrRejected}
+ if (id.ServiceIdentifier!="http-poll"&&id.ServiceIdentifier!="echonet-lite")||id.PluginInstance!=id.ServiceIdentifier||id.Generation<=0||!pluginUUID(req.CommandID)||!pluginUUID(req.DeviceID)||!validPluginHash(req.WireSHA256){return row,ErrRejected}
  if e:=tx.Where("id=?",req.CommandID).Take(&row).Error;e!=nil{return row,ErrRejected}
  if row.DeviceID!=req.DeviceID||row.TargetDeviceID!=req.DeviceID||row.TenantID==""||(id.TenantID!=""&&id.TenantID!=row.TenantID){return row,ErrRejected}
  candidate:=row
@@ -74,7 +74,7 @@ func pluginExecutionScope(tx *gorm.DB,id pluginidentity.Identity,req PluginExecu
  var d model.Device
  if e:=tx.Clauses(clause.Locking{Strength:"SHARE"}).Where("id=? AND tenant_id=? AND is_enabled='enabled' AND activate_flag='active'",row.DeviceID,row.TenantID).Take(&d).Error;e!=nil{return row,ErrRejected}
  if d.ParentID!=nil&&*d.ParentID!=""{return row,ErrRejected}
- route,e:=brokerplugin.Resolve(tx,&d);if e!=nil||route==nil||route.AccessID==""||route.ServiceType!=2||route.Identifier!=id.ServiceIdentifier||route.TopicPrefix!="plugin/http-poll/"{return row,ErrRejected}
+ route,e:=brokerplugin.Resolve(tx,&d);if e!=nil||route==nil||route.AccessID==""||route.ServiceType!=2||route.Identifier!=id.ServiceIdentifier||route.TopicPrefix!="plugin/"+id.ServiceIdentifier+"/"{return row,ErrRejected}
  var p PreparedCommand
  if json.Unmarshal(row.Payload,&p)!=nil||p.Message.DeviceID!=d.ID||p.Message.DeviceNumber!=d.DeviceNumber||p.Message.DeviceType!="1"||p.Message.TopicPrefix!=route.TopicPrefix||p.Message.Type!="command"||p.LegacyTelemetryID||(p.MappingVersion!=""&&p.MappingVersion!="standard-v1")||len(p.Encoded)==0||pluginDigest(string(p.Encoded))!=req.WireSHA256{return row,ErrRejected}
  return row,nil
