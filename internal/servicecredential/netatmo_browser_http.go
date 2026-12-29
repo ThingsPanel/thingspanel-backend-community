@@ -20,12 +20,13 @@ import (
 // it behind the exact trusted HTTPS origin and native owner session machinery,
 // outside access/body logging. It never accepts a vendor app/target from JSON.
 const (
-	netatmoImportPath    = "/api/v1/service/access/netatmo/import"
-	netatmoDiscoveryPath = "/api/v1/service/access/netatmo/discover"
-	netatmoStartPath     = "/api/v1/service/access/netatmo/connect"
-	netatmoStatusPath    = "/api/v1/service/access/netatmo/status"
-	netatmoFinishPath    = "/api/v1/service/access/netatmo/finish"
-	netatmoReturnPath    = "/service-access/netatmo-return"
+	netatmoDisconnectPath = "/api/v1/service/access/netatmo/disconnect"
+	netatmoImportPath     = "/api/v1/service/access/netatmo/import"
+	netatmoDiscoveryPath  = "/api/v1/service/access/netatmo/discover"
+	netatmoStartPath      = "/api/v1/service/access/netatmo/connect"
+	netatmoStatusPath     = "/api/v1/service/access/netatmo/status"
+	netatmoFinishPath     = "/api/v1/service/access/netatmo/finish"
+	netatmoReturnPath     = "/service-access/netatmo-return"
 )
 
 type netatmoPolicyEntry struct {
@@ -313,6 +314,24 @@ func (h *netatmoBrowserHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only an explicit browser navigation URL is returned. No secret or raw
 		// provider error. Client must navigate without referrer and not log it.
 		send(200, map[string]string{"authorize_url": start.location})
+		return
+	case netatmoDisconnectPath:
+		var body struct {
+			AccessID string `json:"access_id"`
+		}
+		if strictJSON(raw, &body) != nil || !validPolicyID(body.AccessID) {
+			invalid()
+			return
+		}
+		e := h.auth.grants.disconnectNetatmo(r.Context(), h.keys, owner, body.AccessID, h.policy, func(ctx context.Context) bool {
+			v, err := h.auth.verifier.redis.Get(ctx, token).Result()
+			return err == nil && v == "1" && owner.ExpiresAt.After(time.Now()) && (h.policy.permit == nil || h.policy.permit(owner, "api/v1/service/access"))
+		})
+		if e != nil {
+			deny()
+			return
+		}
+		send(200, netatmoConnectionStatus{Status: "reauthorization_required", Action: "reconnect", TelemetryMayBeStale: true})
 		return
 	case netatmoImportPath:
 		var body struct {

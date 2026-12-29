@@ -616,6 +616,42 @@ func TestNetatmoBrowserHTTPPG(t *testing.T) {
 		t.Fatal("revoked native access permission allowed")
 	}
 	accessAllowed.Store(true)
+	// Fresh native login is required for explicit local disconnect. It also works
+	// when plugin health becomes unavailable; no vendor call or ledger deletion.
+	owner = sign("owner-a", "tenant-a", "native-disconnect")
+	if code, _ := call("POST", netatmoDisconnectPath, `{"access_id":"a"}`, other, p.origin, "same-origin", false); code != 403 {
+		t.Fatal("foreign disconnect")
+	}
+	execSQL("UPDATE plugin_installations SET health='unavailable' WHERE plugin_id='netatmo-weather'")
+	callsBefore := tokenCalls.Load()
+	readsBefore := readCalls.Load()
+	if code, body := call("POST", netatmoDisconnectPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 || !strings.Contains(body, "reauthorization_required") {
+		t.Fatal("offline owner disconnect")
+	}
+	var disconnectedRevision int64
+	if e = db.QueryRow("SELECT revision FROM service_access_credentials WHERE access_id='a' AND state='revoked' AND ciphertext IS NULL").Scan(&disconnectedRevision); e != nil {
+		t.Fatal(e)
+	}
+	if code, _ := call("POST", netatmoDisconnectPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 {
+		t.Fatal("idempotent disconnect")
+	}
+	var checkRev int64
+	if e = db.QueryRow("SELECT revision FROM service_access_credentials WHERE access_id='a'").Scan(&checkRev); e != nil || checkRev != disconnectedRevision {
+		t.Fatal("repeat disconnect changed revision")
+	}
+	execSQL("UPDATE plugin_installations SET health='ok' WHERE plugin_id='netatmo-weather'")
+	if v, e := poll(deviceA, id); e == nil || v.Values != nil {
+		t.Fatal("disconnected device polled")
+	}
+	if tokenCalls.Load() != callsBefore || readCalls.Load() != readsBefore {
+		t.Fatal("disconnect contacted provider")
+	}
+	counts("SELECT count(*) FROM service_access_netatmo_binding WHERE tenant_id='tenant-a'", 1)
+	counts("SELECT count(*) FROM r_group_device WHERE tenant_id='tenant-a' AND group_id='root-a'", 1)
+	if code, body := call("POST", netatmoStatusPath, `{"access_id":"a"}`, owner, p.origin, "same-origin", false); code != 200 || !strings.Contains(body, "reauthorization_required") {
+		t.Fatal("disconnect status not reconnectable")
+	}
+	t.Log("PASS actual native owner disconnect while runtime unhealthy: revoked ciphertext, no provider call, same device/group binding preserved, duplicate idempotent, foreign denied")
 	t.Log("PASS durable browser consent to actual source-derived bound device polling, logout does not stop consenting background reads, no tokens or metadata returned; tenant/device/runtime fencing, autonomous rotate, late disabled binding rejected")
 
 	t.Log("PASS actual TLS HTTP adapter + real PG/Redis + synthetic provider TLS; exact origin/token/policy, no client target/secret, callback state-derived and single use; no production routing")

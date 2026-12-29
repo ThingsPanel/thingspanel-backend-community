@@ -62,7 +62,7 @@ func RegisterNetatmoReviewRoutes(router *endpoint.Scope, routes *NetatmoReviewRo
 	if routes != nil && routes.browser != nil && routes.runtime != nil {
 		browser, runtime = routes.browser, routes.runtime
 	}
-	for _, path := range []string{netatmoStartPath, netatmoStatusPath, netatmoFinishPath, netatmoDiscoveryPath, netatmoImportPath} {
+	for _, path := range []string{netatmoStartPath, netatmoStatusPath, netatmoFinishPath, netatmoDiscoveryPath, netatmoImportPath, netatmoDisconnectPath} {
 		router.POST(path, endpoint.HTTP(browser))
 	}
 	for _, path := range []string{netatmoRuntimeListPath, netatmoRuntimePollPath} {

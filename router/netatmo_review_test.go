@@ -63,7 +63,7 @@ func TestNetatmoNativePermissionAndDisabledRoutes(t *testing.T) {
 			t.Fatal("disabled route admitted", op.Path, w.Code)
 		}
 	}
-	if len(scope.Operations()) != 7 {
+	if len(scope.Operations()) != 8 {
 		t.Fatal("review operation contract")
 	}
 	t.Setenv(servicecredential.NetatmoReviewEnv, "true")
