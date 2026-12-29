@@ -74,6 +74,13 @@ func refreshNetatmoWith(ctx context.Context, db *sql.DB, keys KeyProvider, s Sco
 	if err = tx.Commit(); err != nil {
 		return ErrUnavailable
 	}
+	return finishNetatmoClaim(ctx, db, keys, s, clientID, clientSecret, httpClient, endpoint, now, old, rev, op)
+}
+
+// Called only after a durable claim commits. Must never be called twice for
+// one operation, including after indeterminate network/commit outcomes.
+func finishNetatmoClaim(ctx context.Context, db *sql.DB, keys KeyProvider, s Scope, clientID, clientSecret string, httpClient *http.Client, endpoint string, now func() time.Time, old netatmoPair, rev int64, op string) error {
+	store := NewStore(db, keys)
 	// A possibly sent request whose result is not durably stored must not be retried.
 	// If independent cleanup fails, refreshing is intentionally left blocked.
 	completed := false
@@ -117,7 +124,7 @@ func refreshNetatmoWith(ctx context.Context, db *sql.DB, keys KeyProvider, s Sco
 	if err != nil {
 		return errGrantReauthorization
 	}
-	tx, err = db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return errGrantReauthorization
 	}
