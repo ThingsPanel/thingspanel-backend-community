@@ -63,3 +63,19 @@ the late data cannot leave the broker. This job uses a dedicated RFC1918
 loopback alias on a disposable Actions runner. Production endpoint checks
 are unchanged; the fixture is not a packaged connector, runtime transport,
 or enrollment API. No physical device acceptance.
+
+## Initial owner enrollment review
+
+The new private initial enrollment coordinator reserves exactly one attempt for
+an unprovisioned access and revalidates current owner and access when the
+external operation returns. Initial SRP is performed by trusted transport
+without holding PG locks. Complete pairing and target policy are persisted
+atomically; the raw record is encrypted, the PIN is never in the database.
+Any failed or ambiguous attempt remains claimed and cannot retry automatically;
+it is not treated as a successful enrollment and requires owner investigation
+at the accessory. No automatic accessory reset or unpair. The test-only
+independent fixture now starts unpaired, performs real SRP Pair Setup using
+its private fixture PIN over the inherited pipe, verifies the selected child
+over encrypted HAP, then exercises the same actual PG result-only read and
+revocation chain. The separate PG test exercises uncertain attempt fencing.
+No public enrollment API, migration, live device, or production transport.

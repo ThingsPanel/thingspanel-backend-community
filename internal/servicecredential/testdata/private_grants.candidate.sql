@@ -42,3 +42,20 @@ CREATE TABLE public.service_access_hap_grant_targets (
     grant_sha256 char(64) PRIMARY KEY REFERENCES public.service_access_credential_grants(grant_sha256) ON DELETE CASCADE,
     target_revision bigint NOT NULL CHECK (target_revision > 0)
 );
+
+-- Review-only first pairing attempt fence. A failed/ambiguous claim remains
+-- terminal; no automated retry or unpair. Approval must be independent.
+CREATE TABLE public.service_access_hap_enroll_attempts (
+    access_id varchar(36) PRIMARY KEY,
+    tenant_id varchar(36) NOT NULL,
+    service_plugin_id varchar(36) NOT NULL,
+    issuer_user_id varchar(36) NOT NULL,
+    issuer_auth_version bigint NOT NULL CHECK (issuer_auth_version >= 0),
+    approved_ip varchar(15) NOT NULL,
+    approved_port integer NOT NULL CHECK (approved_port BETWEEN 1024 AND 65535),
+    approved_accessory_id varchar(17) NOT NULL,
+    approved_aid integer NOT NULL CHECK (approved_aid BETWEEN 1 AND 65535),
+    expires_at timestamptz NOT NULL,
+    state varchar(16) NOT NULL CHECK (state IN ('claimed','completed')),
+    FOREIGN KEY (access_id,tenant_id,service_plugin_id) REFERENCES public.service_access(id,tenant_id,service_plugin_id) ON DELETE CASCADE
+);

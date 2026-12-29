@@ -87,20 +87,16 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 		return json.Unmarshal(reader.Bytes(), out) == nil
 	}
 	var registration struct {
-		Record      json.RawMessage `json:"record"`
-		AccessoryID string          `json:"accessory_id"`
+		AccessoryID string `json:"accessory_id"`
+		PIN         string `json:"pin"`
 	}
-	if !next(&registration) || len(registration.Record) == 0 {
+	if !next(&registration) || registration.PIN == "" {
 		t.Fatal("private fixture registration failed")
 	}
-	defer clear(registration.Record)
 	ip := netip.MustParseAddr("192.168.250.250")
 	target := HAPTarget{ip, 51245, registration.AccessoryID, 2}
 	sibling := target
 	sibling.AID = 3
-	if ValidateHAPRecord(registration.Record, ip, target.Port, target.AccessoryID) != nil {
-		t.Fatal("invalid fixture key contract")
-	}
 	var keys fixtureKeys
 	if _, e = rand.Read(keys.key[:]); e != nil {
 		t.Fatal("test randomness")
@@ -109,12 +105,41 @@ func TestHAPTrustedReadWirePG(t *testing.T) {
 	id := RuntimeIdentity{"pri_hap", "homekit-controller", "homekit-controller", "", 1}
 	owner := fixtureOwner(s.TenantID)
 	g := NewGrantStore(db)
-	if e = NewStore(db, keys).Provision(ctx, s, 0, registration.Record); e != nil {
-		t.Fatal("protected provision")
+	enrollCalls := 0
+	enroll := func(op context.Context, approved HAPTarget) ([]byte, error) {
+		enrollCalls++
+		if op.Err() != nil || approved != target {
+			return nil, ErrDenied
+		}
+		req := map[string]any{"enroll": true, "pin": registration.PIN, "ip": approved.IP.String(), "port": approved.Port, "accessory_id": approved.AccessoryID, "aid": approved.AID}
+		if e := json.NewEncoder(stdin).Encode(req); e != nil {
+			return nil, ErrUnavailable
+		}
+		var result struct {
+			Record   json.RawMessage `json:"record"`
+			Verified bool            `json:"verified"`
+		}
+		if !next(&result) || !result.Verified || len(result.Record) == 0 {
+			return nil, ErrUnavailable
+		}
+		return result.Record, nil
 	}
-	if rev, e := g.SetHAPTargetForOwner(ctx, keys, owner, s, 0, 1, target); e != nil || rev != 1 {
-		t.Fatal("approved scope", e)
+	if e = g.enrollHAPForOwner(ctx, keys, fixtureOwner("tenant-b"), s, target, enroll); e == nil || enrollCalls != 0 {
+		t.Fatal("foreign initial pairing")
 	}
+	if e = g.enrollHAPForOwner(ctx, keys, owner, s, target, enroll); e != nil || enrollCalls != 1 {
+		t.Fatal("actual initial SRP enrollment", e)
+	}
+	registration.PIN = ""
+	if e = g.enrollHAPForOwner(ctx, keys, owner, s, target, enroll); e == nil || enrollCalls != 1 {
+		t.Fatal("repeat initial SRP enrollment")
+	}
+	var active bool
+	var state string
+	if e = db.QueryRowContext(ctx, "SELECT t.active,e.state FROM service_access_hap_targets t JOIN service_access_hap_enroll_attempts e ON e.access_id=t.access_id WHERE t.access_id='ha'").Scan(&active, &state); e != nil || !active || state != "completed" {
+		t.Fatal("atomic enrollment policy and receipt")
+	}
+	t.Log("PASS initial real SRP Pair Setup then independent encrypted Pair Verify read; Go owner enrollment protected in PG atomically; foreign and repeated attempt denied before wire")
 	issue := func() string {
 		t.Helper()
 		v, e := g.IssueHAPForOwner(ctx, owner, s.AccessID, target, 30*time.Second)
