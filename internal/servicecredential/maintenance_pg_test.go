@@ -2,9 +2,13 @@ package servicecredential
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -140,4 +144,44 @@ func TestCredentialMaintenancePG(t *testing.T) {
 		t.Fatal("stale rewrap unexpectedly permitted")
 	}
 	t.Log("PASS real PG bounded concurrent abandoned-claim fencing, no retry/late resurrection, keyring version migration and old grant rejection")
+	// Actual target-bound validated one-shot HomeKit result. Use only synthetic keys.
+	for _, q := range []string{"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('hp','fixture','homekit-controller',2,now(),now())", "INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('ha','fixture','hp','ref','tenant-a',now(),now())", "INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_hap','hap-instance','homekit-controller','',1,repeat('b',64),now()+interval '10 minutes')"} {
+		if _, e = db.Exec(q); e != nil {
+			t.Fatal(e)
+		}
+	}
+	hs := Scope{"tenant-a", "ha", "hp", "homekit-controller", "hap_ip_v1"}
+	hid := RuntimeIdentity{"pri_hap", "hap-instance", "homekit-controller", "", 1}
+	ap, _, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	pub, priv, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ip := netip.MustParseAddr("192.168.12.3")
+	const aid = "AA:BB:CC:DD:EE:FF"
+	rec, _ := json.Marshal(map[string]any{"AccessoryIP": ip.String(), "AccessoryPort": 51239, "AccessoryPairingID": aid, "AccessoryLTPK": hex.EncodeToString(ap), "iOSPairingId": "e82fc6d5-50e0-4a84-b3e7-8a1470092f41", "iOSDeviceLTSK": hex.EncodeToString(priv.Seed()), "iOSDeviceLTPK": hex.EncodeToString(pub), "Connection": "IP"})
+	defer clear(rec)
+	if e = NewStore(db, next).Provision(ctx, hs, 0, rec); e != nil {
+		t.Fatal(e)
+	}
+	hg, e := g.IssueForOwner(ctx, "tenant-a", "TENANT_ADMIN", false, hid, hs, "read", 30*time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if v, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", netip.MustParseAddr("192.168.12.4"), 51239, aid); e == nil || v != nil {
+		t.Fatal("foreign HAP target returned credential")
+	}
+	got, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", ip, 51239, aid)
+	if e != nil || string(got) != string(rec) {
+		t.Fatal("authorized HAP grant failed")
+	}
+	clear(got)
+	if v, e := g.UseHAPForAuthorizedTarget(ctx, next, hg, hid, hs, "read", ip, 51239, aid); e == nil || v != nil {
+		t.Fatal("duplicate HAP key release")
+	}
+	t.Log("PASS actual PG HAP current target validation before single-use grant commit; wrong target returns nothing and duplicate denies")
+
 }
