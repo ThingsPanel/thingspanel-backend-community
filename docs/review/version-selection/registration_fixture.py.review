@@ -1,0 +1,53 @@
+import ast, hashlib, pathlib, re, subprocess, sys, tempfile
+root=pathlib.Path(sys.argv[1]); src=pathlib.Path(sys.argv[2]); cid=sys.argv[3]; db=sys.argv[4]
+if not re.fullmatch(r"[0-9a-f]{64}",cid) or not re.fullmatch(r"tp_sel_[0-9a-f]{12}",db): raise SystemExit("unsafe fixture")
+def sql(database, statement):
+    if database!="ThingsPanel": raise RuntimeError("fixture permits only synthetic platform database")
+    p=subprocess.run(["docker","exec","-i",cid,"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","postgres","-d",db],input=statement+"\n",text=True,capture_output=True)
+    if p.returncode: raise RuntimeError("fixture SQL refused: " + p.stderr.splitlines()[-1])
+    return p.stdout.strip()
+assert sql("ThingsPanel","SELECT current_database()")==db
+assert sql("ThingsPanel","SELECT current_user")=="postgres"
+assert sql("ThingsPanel","SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")=="0"
+assert sql("ThingsPanel","SHOW server_version").startswith("14.")
+print("official Timescale server "+sql("ThingsPanel","SHOW server_version")+" / extension "+sql("ThingsPanel","SELECT extversion FROM pg_extension WHERE extname='timescaledb'"),flush=True)
+tree=ast.parse(src.read_text())
+names={"EXTRA_SQL_REQUIREMENTS","EXTRA_COMMUNITY_COMPONENT"}
+nodes=[n for n in tree.body if (isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in names for t in n.targets)) or (isinstance(n,ast.FunctionDef) and n.name in {"required_extra_sql","apply_migrations"})]
+ns={"sql":sql,"hashlib":hashlib,"re":re}
+exec(compile(ast.Module(body=nodes,type_ignores=[]),str(src),"exec"),ns)
+required=ns["required_extra_sql"]; apply=ns["apply_migrations"]; req=ns["EXTRA_SQL_REQUIREMENTS"]; component=ns["EXTRA_COMMUNITY_COMPONENT"]
+# Exact platform legacy baseline SQL and stock bootstrap sequence; no backend itself launched.
+sql("ThingsPanel","CREATE TABLE IF NOT EXISTS casbin_rule(id bigserial PRIMARY KEY,ptype varchar(100),v0 varchar(100),v1 varchar(100),v2 varchar(100),v3 varchar(100),v4 varchar(100),v5 varchar(100));")
+sql("ThingsPanel","CREATE TABLE IF NOT EXISTS sys_version(version_number INT NOT NULL DEFAULT 0 PRIMARY KEY,version varchar(255) NOT NULL); INSERT INTO sys_version SELECT 0,'0.0.0' WHERE NOT EXISTS(SELECT 1 FROM sys_version);")
+target=int(re.search(r"VERSION_NUMBER\s*=\s*(\d+)",(root/"pkg/global/global.go").read_text()).group(1))
+for n in range(1,target+1):
+    sql("ThingsPanel","BEGIN; SET LOCAL lock_timeout='30s';\n"+(root/"sql"/f"{n}.sql").read_text()+f"\nUPDATE sys_version SET version_number={n},version='fixture'; COMMIT;")
+print("PASS legacy SQL through actual VERSION_NUMBER="+str(target),flush=True)
+markers={x[0] for x in req}
+paths=required(root/"sql",markers,"isolated-current-CE-source")
+assert [p.name for p in paths]==["33.sql","34.sql","35.sql"]
+apply("ThingsPanel",component,paths)
+print("PASS stock required_extra_sql + apply_migrations actual 33..35",flush=True)
+assert sql("ThingsPanel","SELECT string_agg(version::text,',' ORDER BY version) FROM installer_migrations WHERE component='community-ext'")=="33,34,35"
+sql("ThingsPanel","INSERT INTO plugin_installations(id,tenant_id,plugin_id,state,desired,generation,catalog_version,created_at,updated_at) VALUES('00000000-0000-4000-8000-000000000001','','sunspec','enabled','enabled',4,'1.0.0',now(),now());")
+before=sql("ThingsPanel","SELECT md5(row_to_json(i)::text) FROM plugin_installations i")
+with tempfile.TemporaryDirectory() as temp:
+    stage=pathlib.Path(temp)
+    for p in paths: (stage/p.name).write_bytes(p.read_bytes())
+    candidate=stage/"36.sql"; candidate.write_bytes((root/"internal/plugininstall/testdata/selection_dialects/postgres.sql").read_bytes())
+    reviewed=tuple((m,n+("36.sql",) if m=="internal/plugininstall" else n) for m,n in req)
+    candidate_paths=required(stage,markers,"fixture-candidate",reviewed)
+    apply("ThingsPanel",component,candidate_paths)
+    apply("ThingsPanel",component,candidate_paths)
+    assert sql("ThingsPanel","SELECT string_agg(version::text,',' ORDER BY version) FROM installer_migrations WHERE component='community-ext'")=="33,34,35,36"
+    assert sql("ThingsPanel","SELECT checksum FROM installer_migrations WHERE component='community-ext' AND version=36")==hashlib.sha256(candidate.read_bytes()).hexdigest()
+    assert sql("ThingsPanel","SELECT md5(row_to_json(i)::text) FROM plugin_installations i")==before
+    assert sql("ThingsPanel","SELECT count(*) FROM plugin_install_selections")=="0"
+    assert sql("ThingsPanel","SELECT count(*) FROM plugin_install_selection_heads")=="0"
+    candidate.write_text(candidate.read_text()+"\n-- mismatch fixture\n")
+    try: apply("ThingsPanel",component,candidate_paths)
+    except RuntimeError as e: assert "Migration checksum mismatch" in str(e)
+    else: raise AssertionError("mutated recorded migration accepted")
+    print("PASS proposed migration 36 through actual checksum ledger twice, old row preserved, selection empty, altered checksum denied",flush=True)
+print("PASS registration fixture; no deployment, no runtime schema wiring",flush=True)

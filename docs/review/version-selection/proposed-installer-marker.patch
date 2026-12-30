@@ -1,0 +1,11 @@
+diff --git a/config/native/prepare.py b/config/native/prepare.py
+--- a/config/native/prepare.py
++++ b/config/native/prepare.py
+@@ -33,6 +33,7 @@
+ EXTRA_SQL_REQUIREMENTS = (
+     ('internal/pluginidentity', ('33.sql',)),
+     ('internal/plugininstall', ('34.sql', '35.sql')),
++    ('sql/selection_version_marker', ('36.sql',)),
+ )
+ EXTRA_COMMUNITY_SQL = tuple(name for _, names in EXTRA_SQL_REQUIREMENTS for name in names)
+ EXTRA_COMMUNITY_COMPONENT = 'community-ext'
