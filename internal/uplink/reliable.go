@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"project/internal/brokercommands"
+	"project/internal/brokercontract"
 	"project/internal/brokerledger"
 	"project/internal/model"
 	"project/internal/processor"
@@ -201,9 +202,29 @@ func (p *ReliableProcessor) response(ctx context.Context, tx *gorm.DB, device *m
 		return errors.New("response missing message_id")
 	}
 	var ack struct {
-		Result  *int   `json:"result"`
-		Message string `json:"message"`
-		Errcode string `json:"errcode"`
+		Result    *int   `json:"result"`
+		Message   string `json:"message"`
+		Errcode   string `json:"errcode"`
+		MessageID string `json:"message_id"`
+		DeviceID  string `json:"device_id"`
+		Method    string `json:"method"`
+	}
+	// The inner device payload is independent of the broker envelope. Go's
+	// struct decoder would otherwise merge duplicate or case-variant fields.
+	if err := brokercontract.ValidateUniqueJSON(msg.Payload); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(msg.Payload, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		switch strings.ToLower(key) {
+		case "result", "message_id", "device_id", "method":
+			if key != strings.ToLower(key) {
+				return errors.New("ambiguous response field")
+			}
+		}
 	}
 	if e := json.Unmarshal(msg.Payload, &ack); e != nil {
 		return e
@@ -220,50 +241,68 @@ func (p *ReliableProcessor) response(ctx context.Context, tx *gorm.DB, device *m
 			failure = ack.Message
 		}
 	}
-	table := "command_set_logs"
-	if strings.Contains(msg.Stream, "attribute_set_response") {
+	var table string
+	switch msg.Stream {
+	case MessageTypeAttributeSetResponse, MessageTypeGatewayAttributeSetResponse:
 		table = "attribute_set_logs"
+	case MessageTypeCommandResponse, MessageTypeGatewayCommandResponse:
+		table = "command_set_logs"
+	default:
+		return errors.New("unsupported response stream")
+	}
+	if ack.MessageID != "" && ack.MessageID != id {
+		return errors.New("response references another message")
 	}
 	logicalDevice := device.ID
-	if table == "command_set_logs" || table == "attribute_set_logs" {
-		row, err := brokercommands.New(tx).GetScoped(ctx, msg.TenantID, id)
-		if err == nil {
-			if (table == "attribute_set_logs" && row.Intent != "expected.attribute" && row.Intent != "control.attribute") ||
-				(table == "command_set_logs" && ((strings.HasPrefix(row.Intent, "expected.") && row.Intent != "expected.command") || strings.HasPrefix(row.Intent, "control."))) {
-				return errors.New("response family does not match durable downlink")
+	store := brokercommands.New(tx)
+	row, err := store.GetScoped(ctx, msg.TenantID, id)
+	if err == nil {
+		if (table == "attribute_set_logs" && !row.ExpectsAttributeResponse()) ||
+			(table == "command_set_logs" && !row.ExpectsCommandResponse()) {
+			return errors.New("response family does not match durable downlink")
+		}
+		if row.TargetDeviceID != device.ID || row.RouteCell != msg.BrokerCell || row.RouteEpoch <= 0 || uint64(row.RouteEpoch) != msg.RouteEpoch {
+			return errors.New("response command route scope mismatch")
+		}
+		logicalDevice = row.DeviceID
+		if ack.DeviceID != "" && ack.DeviceID != device.ID && ack.DeviceID != logicalDevice {
+			return errors.New("response references another device")
+		}
+		if row.Intent == "native_automation.command" && ack.Method != "" {
+			var accepted struct{ Identifier string }
+			if json.Unmarshal(row.CanonicalRequest, &accepted) != nil || accepted.Identifier != ack.Method {
+				return errors.New("response method does not match command")
 			}
-			if row.TargetDeviceID != device.ID || row.RouteEpoch <= 0 || uint64(row.RouteEpoch) != msg.RouteEpoch {
-				return errors.New("response command route scope mismatch")
+		}
+		err = store.Acknowledge(ctx, tx, msg.TenantID, device.ID, id, *ack.Result == 0)
+		if errors.Is(err, brokercommands.ErrState) {
+			// The timeout sweeper can win after this transaction read the row
+			// but before Acknowledge updates it. Reload inside this transaction
+			// so a delayed receipt is consumed when timeout became terminal.
+			current, readErr := store.GetScoped(ctx, msg.TenantID, id)
+			if readErr != nil {
+				return readErr
 			}
-			logicalDevice = row.DeviceID
-			err = brokercommands.New(tx).Acknowledge(ctx, tx, msg.TenantID, device.ID, id, *ack.Result == 0)
-			if errors.Is(err, brokercommands.ErrState) {
-				// The timeout sweeper can win after this transaction read the row
-				// but before Acknowledge updates it. Reload inside this transaction
-				// so a delayed receipt is consumed when timeout became terminal.
-				current, readErr := brokercommands.New(tx).GetScoped(ctx, msg.TenantID, id)
-				if readErr != nil {
-					return readErr
-				}
-				if current.State == brokercommands.StateFailed && current.LastError == "device acknowledgement timed out" {
-					return nil // Consume delayed delivery; timeout is already terminal.
-				}
-				want := brokercommands.StateDeviceReportedSuccess
-				if *ack.Result != 0 {
-					want = brokercommands.StateDeviceReportedFailure
-				}
-				if current.State == want {
-					return nil
-				}
+			if current.State == brokercommands.StateFailed && current.LastError == "device acknowledgement timed out" {
+				return nil // Consume delayed delivery; timeout is already terminal.
 			}
-			if err != nil {
-				return err
+			want := brokercommands.StateDeviceReportedSuccess
+			if *ack.Result != 0 {
+				want = brokercommands.StateDeviceReportedFailure
 			}
-		} else if !errors.Is(err, brokercommands.ErrNotFound) {
+			if current.State == want {
+				return nil
+			}
+		}
+		if err != nil {
 			return err
 		}
+	} else if !errors.Is(err, brokercommands.ErrNotFound) || uuid.Validate(id) == nil {
+		return err
+	} else if ack.DeviceID != "" && ack.DeviceID != device.ID {
+		return errors.New("response references another device")
 	}
-	// The authenticated device remains the scope even if payload IDs disagree.
+	// Only a verified durable row can select a child of the authenticated gateway.
 	result := tx.WithContext(ctx).Table(table).Where("device_id=? AND message_id=? AND status IN ?", logicalDevice, id, []string{"0", "1", "2"}).Updates(map[string]interface{}{"status": status, "error_message": failure, "rsp_data": string(msg.Payload)})
 	if result.Error != nil {
 		return result.Error

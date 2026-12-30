@@ -116,13 +116,13 @@ func seedDevices(t *testing.T, db *gorm.DB, tenant, root, target string) {
 }
 
 func newRequest(tenant, caller, root, target, key string) Request {
-	return Request{TenantID: tenant, CallerID: caller, Intent: "control", IdempotencyKey: key, DeviceID: target, TargetDeviceID: root,
+	return Request{TenantID: tenant, CallerID: caller, Intent: "device.command", IdempotencyKey: key, DeviceID: target, TargetDeviceID: root,
 		CanonicalRequest: []byte(`{"device_id":"` + target + `","identify":"switch","params":{"on":true}}`),
 		Payload:          []byte(`{"message_id":"placeholder"}`), ExpiresAt: time.Now().Add(time.Hour)}
 }
 
 func persistLog(tx *gorm.DB, row Row) error {
-	return tx.Exec("INSERT INTO command_set_logs(id,device_id,message_id,status) VALUES (?,?,?,?)", row.ID, row.TargetDeviceID, row.ID, "1").Error
+	return tx.Exec("INSERT INTO command_set_logs(id,device_id,message_id,status) VALUES (?,?,?,?)", row.ID, row.DeviceID, row.ID, "1").Error
 }
 
 func TestPostgresConcurrentSubmitIdempotencyAndConflict(t *testing.T) {

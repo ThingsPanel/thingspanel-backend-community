@@ -18,8 +18,8 @@ func TestBrokerCommandWorkerUsesConfiguredDeviceAcknowledgementTimeout(t *testin
 
 	old := viper.Get("mqtt.command_ack_timeout")
 	viper.Set("mqtt.command_ack_timeout", 0)
-	if got := deviceAcknowledgementTimeout(); got != defaultDeviceAcknowledgementTimeout {
-		t.Fatalf("default command acknowledgement timeout=%s, want %s", got, defaultDeviceAcknowledgementTimeout)
+	if got := brokercommands.DeviceAcknowledgementTimeout(); got != 30*time.Second {
+		t.Fatalf("default command acknowledgement timeout=%s, want 30s", got)
 	}
 	viper.Set("mqtt.command_ack_timeout", "10s")
 	t.Cleanup(func() { viper.Set("mqtt.command_ack_timeout", old) })
@@ -74,23 +74,28 @@ func TestBrokerCommandWorkerSweepsTimeoutWhileRuntimeSyncFails(t *testing.T) {
 
 func seedAcknowledgedTimeoutCommand(t *testing.T) (*gorm.DB, string) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/worker.db"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 	if err := db.AutoMigrate(&brokercommands.Row{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`CREATE TABLE command_set_logs (id text PRIMARY KEY, message_id text, status text, error_message text)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE command_set_logs (id text PRIMARY KEY, device_id text, message_id text, status text, error_message text)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	id := uuid.NewString()
 	now := time.Now().UTC()
-	row := brokercommands.Row{ID: id, TenantID: "tenant", CallerID: "caller", Intent: "control", IdempotencyKey: "key", DeviceID: "device", TargetDeviceID: "device", RouteCell: "cell", RouteEpoch: 1, ExpiresAt: now.Add(time.Hour), State: brokercommands.StateBrokerAccepted, CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-20 * time.Second)}
+	row := brokercommands.Row{ID: id, TenantID: "tenant", CallerID: "caller", Intent: "device.command", IdempotencyKey: "key", DeviceID: "device", TargetDeviceID: "device", RouteCell: "cell", RouteEpoch: 1, ExpiresAt: now.Add(time.Hour), State: brokercommands.StateBrokerAccepted, CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-20 * time.Second)}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO command_set_logs (id,message_id,status) VALUES (?,?,?)`, id, id, "1").Error; err != nil {
+	if err := db.Exec(`INSERT INTO command_set_logs (id,device_id,message_id,status) VALUES (?,?,?,?)`, id, row.DeviceID, id, "1").Error; err != nil {
 		t.Fatal(err)
 	}
 	return db, id

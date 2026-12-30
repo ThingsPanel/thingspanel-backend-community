@@ -35,17 +35,8 @@ func commandGuard(ctx context.Context, tx *gorm.DB, row brokercommands.Row) erro
 	return service.ValidateDurableCommandSnapshot(ctx, tx, row)
 }
 
-const defaultDeviceAcknowledgementTimeout = 30 * time.Second
-
-func deviceAcknowledgementTimeout() time.Duration {
-	if timeout := viper.GetDuration("mqtt.command_ack_timeout"); timeout > 0 {
-		return timeout
-	}
-	return defaultDeviceAcknowledgementTimeout
-}
-
 func (w *brokerCommandWorker) sweepStaleDispatches(ctx context.Context) error {
-	_, err := w.store.MarkStaleDispatches(ctx, 30*time.Second, deviceAcknowledgementTimeout())
+	_, err := w.store.MarkStaleDispatches(ctx, 30*time.Second)
 	return err
 }
 

@@ -350,6 +350,11 @@ func (s *Store) Acknowledge(ctx context.Context, tx *gorm.DB, tenant, transportD
 	if err := lockPreparedRoute(tx, tenant, transportDevice, command.Payload); err != nil {
 		return err
 	}
+	if command.Intent == "native_automation.command" || command.Intent == "native_automation.attribute" {
+		if err := validateNativeReceipt(tx.WithContext(ctx), command); err != nil {
+			return err
+		}
+	}
 	targetState := StateDeviceReportedFailure
 	if success {
 		targetState = StateDeviceReportedSuccess
@@ -380,7 +385,7 @@ func (s *Store) MarkStaleDispatches(ctx context.Context, age time.Duration, ackn
 	if s == nil || s.db == nil || ctx == nil || age <= 0 || len(acknowledgementTimeout) > 1 {
 		return 0, ErrInvalid
 	}
-	timeout := 30 * time.Second
+	timeout := DeviceAcknowledgementTimeout()
 	if len(acknowledgementTimeout) == 1 {
 		timeout = acknowledgementTimeout[0]
 	}
@@ -416,7 +421,7 @@ func (s *Store) MarkStaleDispatches(ctx context.Context, age time.Duration, ackn
 				return unreported.Error
 			}
 			unreportedCount = unreported.RowsAffected
-			if err := markCommandLogsFailed(tx, ids); err != nil {
+			if err := markCommandLogsFailed(tx, ids, timedOut); err != nil {
 				return err
 			}
 		}
@@ -431,11 +436,38 @@ func (s *Store) MarkStaleDispatches(ctx context.Context, age time.Duration, ackn
 // Command logs are a compatibility projection used by the device command UI.
 // Their absence must not prevent the authoritative broker state from becoming
 // terminal; single-command status remains available from broker state.
-func markCommandLogsFailed(tx *gorm.DB, ids []string) error {
-	return tx.Table("command_set_logs").
-		Where("message_id IN ?", ids).
-		Where("status IN ?", []string{"0", "1"}).
-		Updates(map[string]any{"status": "2", "error_message": "device acknowledgement timed out; no device response received"}).Error
+func markCommandLogsFailed(tx *gorm.DB, ids []string, candidates []Row) error {
+	// Only the rows past their own deadline belong to this sweep. Logs are
+	// keyed by the logical device, not the gateway that received the publish.
+	expired := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		expired[id] = true
+	}
+	var commands, attributes [][]any
+	for _, row := range candidates {
+		if !expired[row.ID] {
+			continue
+		}
+		key := []any{row.DeviceID, row.ID}
+		if row.ExpectsAttributeResponse() {
+			attributes = append(attributes, key)
+		} else if row.ExpectsCommandResponse() {
+			commands = append(commands, key)
+		}
+	}
+	mark := func(table string, keys [][]any) error {
+		if len(keys) == 0 {
+			return nil
+		}
+		return tx.Table(table).
+			Where("(device_id, message_id) IN ?", keys).
+			Where("status IN ?", []string{"0", "1"}).
+			Updates(map[string]any{"status": "2", "error_message": "device acknowledgement timed out; no device response received"}).Error
+	}
+	if err := mark("command_set_logs", commands); err != nil {
+		return err
+	}
+	return mark("attribute_set_logs", attributes)
 }
 
 func (s *Store) GetScoped(ctx context.Context, tenant, id string) (Row, error) {

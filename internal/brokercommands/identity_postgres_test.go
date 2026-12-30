@@ -68,10 +68,16 @@ func TestPostgresCommandIdentityLocksThroughSubmitAndDispatch(t *testing.T) {
 	installAuthoritativeIdentityFence(t, db)
 	assertLocked := func(id string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-		defer cancel()
-		err := db.WithContext(ctx).Exec("UPDATE device_id_reservations SET state='tombstoned',deleted_at=now() WHERE id=?", id).Error
-		if err == nil || ctx.Err() == nil {
+		// Wait for PostgreSQL to abort the competing write before releasing
+		// the owner lock. Client cancellation alone can leave the write queued.
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '150ms'").Error; err != nil {
+				return err
+			}
+			return tx.Exec("UPDATE device_id_reservations SET state='tombstoned',deleted_at=now() WHERE id=?", id).Error
+		})
+		var pgErr interface{ SQLState() string }
+		if !errors.As(err, &pgErr) || pgErr.SQLState() != "55P03" {
 			t.Fatalf("reservation mutation escaped owner transaction: %v", err)
 		}
 	}

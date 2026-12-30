@@ -72,7 +72,7 @@ func plansPostgresStore(t *testing.T) (*Store, *gorm.DB) {
 	)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`CREATE TABLE command_set_logs (id uuid PRIMARY KEY, device_id varchar(36) NOT NULL)`).Error; err != nil {
+	if err := db.Exec(`CREATE TABLE command_set_logs (id uuid PRIMARY KEY, device_id varchar(36) NOT NULL, message_id varchar(64), status varchar(10), error_message text)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"006_commands.sql", "013_command_plans.sql"} {
