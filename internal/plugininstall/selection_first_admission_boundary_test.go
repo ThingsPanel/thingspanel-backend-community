@@ -32,7 +32,7 @@ func firstAdmissionBoundaryFixture(t *testing.T, state string) (*env, *Installat
 			return err
 		}
 		var e error
-		rec, e = NewSelectionRepo(func() *gorm.DB { return tx }).Begin(context.Background(), PlatformTenantID, BeginSelection{InstallationID: row.ID, OperationID: row.OpID, ExpectedRevision: 0, PriorGeneration: 0, Generation: 1, Proof: p})
+		rec, e = NewSelectionRepo(func() *gorm.DB { return tx }).beginUnadmitted(context.Background(), PlatformTenantID, BeginSelection{InstallationID: row.ID, OperationID: row.OpID, ExpectedRevision: 0, PriorGeneration: 0, Generation: 1, Proof: p})
 		return e
 	})
 	if err != nil {

@@ -299,7 +299,9 @@ func headCAS(tx *gorm.DB, h selectionHead, active, pending string) error {
 	}
 	return nil
 }
-func (r *SelectionRepo) Begin(ctx context.Context, tenant string, in BeginSelection) (*DurableSelection, error) {
+// beginUnadmitted is a repository primitive, not an admission interface.
+// Only the checked effect-gate store may invoke it outside isolated tests.
+func (r *SelectionRepo) beginUnadmitted(ctx context.Context, tenant string, in BeginSelection) (*DurableSelection, error) {
 	if !canonicalUUID(in.InstallationID) || !canonicalUUID(in.OperationID) || in.ExpectedRevision < 0 || in.PriorGeneration < 0 || in.Generation <= in.PriorGeneration {
 		return nil, ErrSelectionConflict
 	}

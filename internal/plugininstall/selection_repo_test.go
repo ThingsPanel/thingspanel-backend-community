@@ -96,7 +96,7 @@ func TestDurableSelectionLegacyReadAndRestartExactProof(t *testing.T) {
 	p := proofFixture()
 	p.Version = "2.0.0"
 	in := makeBegin(f, 0, 4, 5, p)
-	rec, err := f.store.Begin(ctx, f.row.TenantID, in)
+	rec, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestDurableSelectionLegacyReadAndRestartExactProof(t *testing.T) {
 	if s.Pending.Proof != p || s.Pending.ProofSHA256 != rec.ProofSHA256 || s.Pending.OperationID != in.OperationID || s.Revision != 1 {
 		t.Fatal("restart lost exact selection")
 	}
-	replay, err := f.store.Begin(ctx, f.row.TenantID, in)
+	replay, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 	if err != nil || replay.ID != rec.ID || replay.State != SelectionPending || countRows(t, f.db, &selectionRecord{}) != 1 || mustSnapshot(t, f).Revision != 1 {
 		t.Fatalf("exact replay changed durable record %+v %v", replay, err)
 	}
@@ -137,7 +137,7 @@ func TestDurableSelectionCASConflictAndTenantIsolation(t *testing.T) {
 	f := newSelectionDB(t, 1)
 	p := proofFixture()
 	in := makeBegin(f, 0, 1, 2, p)
-	rec, err := f.store.Begin(ctx, f.row.TenantID, in)
+	rec, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestDurableSelectionCASConflictAndTenantIsolation(t *testing.T) {
 		makeBegin(f, 1, 1, 3, p),
 		makeBegin(f, 1, 0, 3, p),
 	} {
-		if _, err = f.store.Begin(ctx, f.row.TenantID, v); !errors.Is(err, ErrSelectionConflict) {
+		if _, err = f.store.beginUnadmitted(ctx, f.row.TenantID, v); !errors.Is(err, ErrSelectionConflict) {
 			t.Fatalf("conflict accepted: %v", err)
 		}
 	}
@@ -158,7 +158,7 @@ func TestDurableSelectionCASConflictAndTenantIsolation(t *testing.T) {
 	if _, err = f.store.ReadOperation(ctx, "foreign", f.row.ID, rec.OperationID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("foreign operation read %v", err)
 	}
-	if _, err = f.store.Begin(ctx, "foreign", in); !errors.Is(err, ErrNotFound) {
+	if _, err = f.store.beginUnadmitted(ctx, "foreign", in); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("foreign begin %v", err)
 	}
 	if _, err = f.store.CancelPending(ctx, "foreign", cas(rec, 1)); !errors.Is(err, ErrNotFound) {
@@ -188,7 +188,7 @@ func TestDurableSelectionCommitCancelAndOldProofRetention(t *testing.T) {
 	ctx := context.Background()
 	f := newSelectionDB(t, 0)
 	receipt := strings.Repeat("e", 64)
-	first, err := f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 0, 1, proofFixture()))
+	first, err := f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 0, 0, 1, proofFixture()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestDurableSelectionCommitCancelAndOldProofRetention(t *testing.T) {
 	p := proofFixture()
 	p.Version = "2.0.0"
 	p.CatalogSHA256 = strings.Repeat("f", 64)
-	cancel, err := f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 2, 1, 2, p))
+	cancel, err := f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 2, 1, 2, p))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,10 +237,10 @@ func TestDurableSelectionCommitCancelAndOldProofRetention(t *testing.T) {
 	if err != nil || out.State != SelectionCancelled || mustSnapshot(t, f).Active.ID != first.ID || mustSnapshot(t, f).Revision != 4 {
 		t.Fatal("cancel affected active", err)
 	}
-	if _, err = f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 4, 1, 2, p)); !errors.Is(err, ErrSelectionConflict) {
+	if _, err = f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 4, 1, 2, p)); !errors.Is(err, ErrSelectionConflict) {
 		t.Fatal("consumed candidate generation reused", err)
 	}
-	next, err := f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 4, 1, 3, p))
+	next, err := f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 4, 1, 3, p))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestDurableSelectionCommitCancelAndOldProofRetention(t *testing.T) {
 func TestDurableSelectionRejectsStoredProofCorruption(t *testing.T) {
 	ctx := context.Background()
 	f := newSelectionDB(t, 1)
-	rec, err := f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, 2, proofFixture()))
+	rec, err := f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 0, 1, 2, proofFixture()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestDurableSelectionConcurrentCASOneWinner(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, int64(i+2), proofFixture()))
+			_, err := f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 0, 1, int64(i+2), proofFixture()))
 			out <- err
 		}(i)
 	}
@@ -351,7 +351,7 @@ func TestDurableSelectionHeadCASRollbackNoOrphan(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.store.Begin(context.Background(), f.row.TenantID, makeBegin(f, 0, 1, 2, proofFixture()))
+	_, err := f.store.beginUnadmitted(context.Background(), f.row.TenantID, makeBegin(f, 0, 1, 2, proofFixture()))
 	if !errors.Is(err, forced) || countRows(t, f.db, &selectionHead{}) != 0 || countRows(t, f.db, &selectionRecord{}) != 0 {
 		t.Fatalf("failed transaction left orphan: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 	start := make(chan struct{})
 	for i := range stores {
 		wg.Add(1)
-		go func(i int) { defer wg.Done(); <-start; _, results[i] = stores[i].Begin(ctx, f.row.TenantID, inputs[i]) }(i)
+		go func(i int) { defer wg.Done(); <-start; _, results[i] = stores[i].beginUnadmitted(ctx, f.row.TenantID, inputs[i]) }(i)
 	}
 	close(start)
 	wg.Wait()
@@ -420,7 +420,7 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 		}
 		switch {
 		case heads == 0 && records == 0:
-			if _, err := stores[0].Begin(ctx, f.row.TenantID, inputs[0]); err != nil {
+			if _, err := stores[0].beginUnadmitted(ctx, f.row.TenantID, inputs[0]); err != nil {
 				t.Fatalf("exact operation retry after SQLite lock: %v", err)
 			}
 			winner = 0
@@ -441,7 +441,7 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 			if winner < 0 {
 				t.Fatal("uncertain commit did not match either submitted operation")
 			}
-			rec, err := stores[winner].Begin(ctx, f.row.TenantID, inputs[winner])
+			rec, err := stores[winner].beginUnadmitted(ctx, f.row.TenantID, inputs[winner])
 			if err != nil || rec.ID != s.Pending.ID || mustSnapshot(t, f).Revision != 1 {
 				t.Fatalf("uncertain commit exact replay failed %v", err)
 			}
@@ -458,7 +458,7 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 	// Retry the exact losing operation after winner settles and require the
 	// revision CAS conflict. This does not allow an alternate operation.
 	loser := 1 - winner
-	if _, err := stores[loser].Begin(ctx, f.row.TenantID, inputs[loser]); !errors.Is(err, ErrSelectionConflict) {
+	if _, err := stores[loser].beginUnadmitted(ctx, f.row.TenantID, inputs[loser]); !errors.Is(err, ErrSelectionConflict) {
 		t.Fatalf("stale independent handle replay %v (initial %v)", err, results[loser])
 	}
 	if countRows(t, f.db, &selectionRecord{}) != 1 || countRows(t, f.db, &selectionHead{}) != 1 {
@@ -510,7 +510,7 @@ func TestDurableSelectionSQLiteExactRetryAfterRealWriterLock(t *testing.T) {
 		}
 	}()
 	in := makeBegin(f, 0, 1, 2, proofFixture())
-	if _, err = f.store.Begin(ctx, f.row.TenantID, in); !transientSQLiteLock(err) {
+	if _, err = f.store.beginUnadmitted(ctx, f.row.TenantID, in); !transientSQLiteLock(err) {
 		t.Fatalf("expected actual SQLITE_BUSY/LOCKED, got %v", err)
 	}
 	if _, err = conn.ExecContext(ctx, "ROLLBACK"); err != nil {
@@ -520,11 +520,11 @@ func TestDurableSelectionSQLiteExactRetryAfterRealWriterLock(t *testing.T) {
 	if countRows(t, f.db, &selectionRecord{}) != 0 || countRows(t, f.db, &selectionHead{}) != 0 {
 		t.Fatal("blocked operation left partial state")
 	}
-	rec, err := f.store.Begin(ctx, f.row.TenantID, in)
+	rec, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 	if err != nil || rec.OperationID != in.OperationID || rec.Generation != in.Generation || rec.Proof != in.Proof {
 		t.Fatalf("exact same-request retry failed: %v", err)
 	}
-	if _, err = f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
+	if _, err = f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
 		t.Fatal("stale competing revision accepted", err)
 	}
 	if countRows(t, f.db, &selectionRecord{}) != 1 || mustSnapshot(t, f).Revision != 1 {
@@ -540,7 +540,7 @@ func TestDurableSelectionSQLiteLostReplyReconcilesCommittedOneOne(t *testing.T) 
 	// Real SQLite commit, simulate caller losing the successful reply.
 	// This is not a claim that a real BUSY persisted after reconnect.
 	id := func() string {
-		r, err := f.store.Begin(ctx, f.row.TenantID, in)
+		r, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -560,11 +560,11 @@ func TestDurableSelectionSQLiteLostReplyReconcilesCommittedOneOne(t *testing.T) 
 		s.Pending.PriorGeneration != in.PriorGeneration || s.Pending.Generation != in.Generation || s.Pending.Proof != in.Proof {
 		t.Fatal("lost reply did not reconcile exact committed operation")
 	}
-	out, err := f.store.Begin(ctx, f.row.TenantID, in)
+	out, err := f.store.beginUnadmitted(ctx, f.row.TenantID, in)
 	if err != nil || out.ID != id || out.ProofSHA256 != s.Pending.ProofSHA256 || mustSnapshot(t, f).Revision != 1 {
 		t.Fatalf("exact committed replay failed: %v", err)
 	}
-	if _, err = f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
+	if _, err = f.store.beginUnadmitted(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
 		t.Fatal("stale competing operation accepted", err)
 	}
 	if countRows(t, f.db, &selectionRecord{}) != 1 {

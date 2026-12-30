@@ -19,7 +19,7 @@ func reservationFixture(t *testing.T) (*selectionDBFixture, SelectionCAS, Select
 	f := newSelectionDB(t, 4)
 	p := proofFixture()
 	p.Version = "2.0.0"
-	rec, err := f.store.Begin(context.Background(), f.row.TenantID, makeBegin(f, 0, 4, 5, p))
+	rec, err := f.store.beginUnadmitted(context.Background(), f.row.TenantID, makeBegin(f, 0, 4, 5, p))
 	if err != nil {
 		t.Fatal(err)
 	}

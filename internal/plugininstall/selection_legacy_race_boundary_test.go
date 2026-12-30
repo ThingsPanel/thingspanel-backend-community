@@ -52,7 +52,7 @@ func TestNonAtomicNoHeadCheckCanPrecedeSelectedBeginEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The selected writer can take the row lock and commit before old effect.
-	rec, err := sr.Begin(ctx, PlatformTenantID, in)
+	rec, err := sr.beginUnadmitted(ctx, PlatformTenantID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestLegacyClaimDoesNotFenceSelectedBeginEvidence(t *testing.T) {
 	}
 	// A selected Begin takes a short transaction lock, but does not examine
 	// the already-committed legacy reconcile lease or effect ownership.
-	rec, err := sr.Begin(ctx, PlatformTenantID, in)
+	rec, err := sr.beginUnadmitted(ctx, PlatformTenantID, in)
 	if err != nil || rec.State != SelectionPending {
 		t.Fatal("expected conflicting selected begin accepted", err)
 	}

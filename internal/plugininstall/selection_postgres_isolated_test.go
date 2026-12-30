@@ -128,7 +128,7 @@ func TestSelectionPostgresIsolatedSchemaAndLifecycle(t *testing.T) {
 			defer wg.Done()
 			<-start
 			in := BeginSelection{InstallationID: legacy.ID, OperationID: uuid.NewString(), ExpectedRevision: 0, PriorGeneration: 4, Generation: int64(5 + i), Proof: p}
-			r, e := stores[i%len(stores)].Begin(ctx, legacy.TenantID, in)
+			r, e := stores[i%len(stores)].beginUnadmitted(ctx, legacy.TenantID, in)
 			res[i] = result{r, e, in}
 		}(i)
 	}
@@ -167,7 +167,7 @@ func TestSelectionPostgresIsolatedSchemaAndLifecycle(t *testing.T) {
 	if err != nil || s.Pending == nil || s.Pending.ProofSHA256 != rec.ProofSHA256 || s.Pending.OperationID != rec.OperationID {
 		t.Fatal("reopen lost persisted proof")
 	}
-	again, err := store.Begin(ctx, legacy.TenantID, res[winner].input)
+	again, err := store.beginUnadmitted(ctx, legacy.TenantID, res[winner].input)
 	if err != nil || again.ID != rec.ID || again.State != SelectionPending {
 		t.Fatal("exact replay failed", err)
 	}
@@ -214,7 +214,7 @@ func TestSelectionPostgresIsolatedSchemaAndLifecycle(t *testing.T) {
 		t.Fatalf("actual PG promote %v", err)
 	}
 	next := BeginSelection{InstallationID: legacy.ID, OperationID: uuid.NewString(), ExpectedRevision: 2, PriorGeneration: rec.Generation, Generation: rec.Generation + 30, Proof: p}
-	pending, err := store.Begin(ctx, legacy.TenantID, next)
+	pending, err := store.beginUnadmitted(ctx, legacy.TenantID, next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestSelectionPostgresIsolatedSchemaAndLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.Begin(ctx, other.TenantID, BeginSelection{InstallationID: other.ID, OperationID: uuid.NewString(), PriorGeneration: 4, Generation: 5, Proof: p})
+	_, err = store.beginUnadmitted(ctx, other.TenantID, BeginSelection{InstallationID: other.ID, OperationID: uuid.NewString(), PriorGeneration: 4, Generation: 5, Proof: p})
 	if !errors.Is(err, forced) {
 		t.Fatalf("forced rollback %v", err)
 	}

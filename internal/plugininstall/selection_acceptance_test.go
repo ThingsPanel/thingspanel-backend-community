@@ -42,7 +42,7 @@ func stageSelectedFixture(t *testing.T, f *selectionDBFixture, rev, old, target 
 	t.Helper()
 	p := proofFixture()
 	p.Version = "2.0.0"
-	rec, err := f.store.Begin(context.Background(), PlatformTenantID, makeBegin(f, rev, old, target, p))
+	rec, err := f.store.beginUnadmitted(context.Background(), PlatformTenantID, makeBegin(f, rev, old, target, p))
 	if err != nil {
 		t.Fatal(err)
 	}
