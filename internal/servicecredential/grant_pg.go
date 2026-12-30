@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+
 	"time"
 )
 
@@ -35,7 +36,7 @@ func grantHash(raw string) (string, error) {
 // authorization. Credential revision is pinned to prevent stale grants after
 // revoke/reprovision or token rotation.
 func lockGrantScope(ctx context.Context, tx *sql.Tx, id RuntimeIdentity, s Scope) (int64, time.Time, error) {
-	if !s.valid() || id.InstanceID == "" || id.PluginInstance == "" || id.Generation <= 0 || id.ServiceIdentifier != s.ServiceIdentifier || (id.TenantID != "" && id.TenantID != s.TenantID) {
+	if !s.valid() || id.InstanceID == "" || id.PluginInstance != s.ServiceIdentifier || id.Generation <= 0 || id.ServiceIdentifier != s.ServiceIdentifier || (id.TenantID != "" && id.TenantID != s.TenantID) {
 		return 0, time.Time{}, ErrDenied
 	}
 	var rev int64
@@ -46,10 +47,12 @@ func lockGrantScope(ctx context.Context, tx *sql.Tx, id RuntimeIdentity, s Scope
  FROM service_access a JOIN service_plugins p ON p.id=a.service_plugin_id
  JOIN service_access_credentials c ON c.access_id=a.id
  JOIN plugin_runtime_identities r ON r.instance_id=$6
+ JOIN plugin_installations i ON i.plugin_id=r.plugin_instance AND i.tenant_id=r.tenant_id
  WHERE a.id=$1 AND a.tenant_id=$2 AND a.service_plugin_id=$3 AND p.service_identifier=$4
  AND c.tenant_id=$2 AND c.service_plugin_id=$3 AND c.service_identifier=$4 AND c.kind=$5
- AND r.plugin_instance=$7 AND r.tenant_id=$8 AND r.service_identifier=$4 AND r.generation=$9
- FOR UPDATE OF a,p,c,r`, args(s, id.InstanceID, id.PluginInstance, id.TenantID, id.Generation)...).Scan(&rev, &state, &expires, &revoked)
+ AND p.service_type=2 AND r.plugin_instance=$7 AND r.tenant_id=$8 AND r.service_identifier=$4 AND r.generation=$9
+ AND i.generation=r.generation AND i.state='enabled' AND i.desired='enabled' AND i.health='ok'
+ FOR UPDATE OF a,p,c,r,i`, args(s, id.InstanceID, id.PluginInstance, id.TenantID, id.Generation)...).Scan(&rev, &state, &expires, &revoked)
 	if e != nil || revoked.Valid || state != "ready" {
 		return 0, time.Time{}, ErrDenied
 	}
@@ -62,50 +65,124 @@ func lockGrantScope(ctx context.Context, tx *sql.Tx, id RuntimeIdentity, s Scope
 	return rev, expires, nil
 }
 
-// IssueForOwner creates a single-use short-lived grant only after an
-// independently authenticated nondelegated tenant administrator's request.
-// No runtime-generated polling grants or ability to mint from a bare access ID.
-// The caller owns callback delivery and must never expose the raw grant to UI.
-func (g *GrantStore) IssueForOwner(ctx context.Context, tenant, authority string, delegated bool, id RuntimeIdentity, s Scope, operation string, ttl time.Duration) (string, error) {
-	if !OwnerMayProvision(tenant, authority, delegated, s) || !grantOperation(operation) || ttl <= 0 || ttl > 30*time.Second || g.db == nil {
-		return "", ErrDenied
+// OwnerPrincipal is built exclusively from already authenticated, current server
+// claims; no HTTP request field may populate this value. The database rechecks
+// the exact user, tenant, role, auth version and expiry under row lock. It is
+// still the caller's responsibility to authorize the requested device target,
+// operation and callback transport. No API/SDK route is installed here.
+type OwnerPrincipal struct {
+	UserID, TenantID, Authority string
+	AuthVersion                 int64
+	Delegated                   bool
+	ExpiresAt                   time.Time
+}
+
+// IssuedGrant is for the authenticated backend-to-plugin callback only. The raw
+// handle is never returned by a public handler or persisted in logs/vouchers.
+type IssuedGrant struct {
+	raw      string
+	Identity RuntimeIdentity
+	Scope    Scope
+}
+
+// Avoid accidental logging or web serialization of the handle and identifiers.
+func (IssuedGrant) String() string               { return "[private credential grant]" }
+func (IssuedGrant) GoString() string             { return "[private credential grant]" }
+func (IssuedGrant) MarshalJSON() ([]byte, error) { return nil, ErrDenied }
+
+func lockOwner(ctx context.Context, tx *sql.Tx, owner OwnerPrincipal) error {
+	if owner.UserID == "" || owner.TenantID == "" || owner.Authority != "TENANT_ADMIN" || owner.Delegated || owner.AuthVersion < 0 || owner.ExpiresAt.IsZero() {
+		return ErrDenied
+	}
+	var id string
+	var now time.Time
+	e := tx.QueryRowContext(ctx, `SELECT id,clock_timestamp() FROM users WHERE id=$1 AND tenant_id=$2 AND authority='TENANT_ADMIN' AND status='N' AND auth_version=$3 FOR UPDATE`, owner.UserID, owner.TenantID, owner.AuthVersion).Scan(&id, &now)
+	if e != nil || !owner.ExpiresAt.After(now) {
+		return ErrDenied
+	}
+	return nil
+}
+
+// IssueForOwner accepts only the already authorized access ID and operation.
+// Service, credential kind, tenant and exact enabled runtime are derived from
+// authoritative rows; a caller cannot choose an unrelated or stale instance.
+// The platform installer currently owns one shared instance per plugin, so
+// tenant-specific installations are deliberately not inferred or substituted.
+func (g *GrantStore) IssueForOwner(ctx context.Context, owner OwnerPrincipal, accessID, operation string, ttl time.Duration) (IssuedGrant, error) {
+	return g.issueForOwner(ctx, owner, accessID, operation, ttl, nil)
+}
+
+func (g *GrantStore) issueForOwner(ctx context.Context, owner OwnerPrincipal, accessID, operation string, ttl time.Duration, target *HAPTarget) (IssuedGrant, error) {
+	var out IssuedGrant
+	if g == nil || g.db == nil || !grantOperation(operation) || accessID == "" || ttl <= 0 || ttl > 30*time.Second {
+		return out, ErrDenied
 	}
 	tx, e := g.db.BeginTx(ctx, nil)
 	if e != nil {
-		return "", ErrUnavailable
+		return out, ErrUnavailable
 	}
 	defer tx.Rollback()
+	if e = lockOwner(ctx, tx, owner); e != nil {
+		return out, e
+	}
+	var s Scope
+	var id RuntimeIdentity
+	e = tx.QueryRowContext(ctx, `SELECT a.tenant_id,a.id,a.service_plugin_id,p.service_identifier,c.kind,
+ r.instance_id,r.plugin_instance,r.service_identifier,r.tenant_id,r.generation
+ FROM service_access a JOIN service_plugins p ON p.id=a.service_plugin_id
+ JOIN service_access_credentials c ON c.access_id=a.id AND c.tenant_id=a.tenant_id AND c.service_plugin_id=p.id AND c.service_identifier=p.service_identifier
+ JOIN plugin_installations i ON i.plugin_id=p.service_identifier AND i.tenant_id=''
+ JOIN plugin_runtime_identities r ON r.plugin_instance=i.plugin_id AND r.tenant_id=i.tenant_id AND r.generation=i.generation AND r.service_identifier=p.service_identifier
+ WHERE a.id=$1 AND a.tenant_id=$2 AND p.service_type=2 AND i.state='enabled' AND i.desired='enabled' AND i.health='ok'`, accessID, owner.TenantID).Scan(&s.TenantID, &s.AccessID, &s.ServicePluginID, &s.ServiceIdentifier, &s.Kind, &id.InstanceID, &id.PluginInstance, &id.ServiceIdentifier, &id.TenantID, &id.Generation)
+	if e != nil || !s.valid() {
+		return out, ErrDenied
+	}
 	rev, lease, e := lockGrantScope(ctx, tx, id, s)
 	if e != nil {
-		return "", e
+		return out, e
+	}
+	var targetRevision int64
+	if target != nil {
+		targetRevision, e = lockHAPTarget(ctx, tx, s, rev, *target)
+		if e != nil {
+			return out, e
+		}
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); e != nil {
-		return "", ErrUnavailable
+		return out, ErrUnavailable
 	}
 	expiry := now.Add(ttl)
 	if lease.Before(expiry) {
 		expiry = lease
 	}
+	if owner.ExpiresAt.Before(expiry) {
+		expiry = owner.ExpiresAt
+	}
 	if !expiry.After(now) {
-		return "", ErrDenied
+		return out, ErrDenied
 	}
 	var b [32]byte
 	if _, e = rand.Read(b[:]); e != nil {
-		return "", ErrUnavailable
+		return out, ErrUnavailable
 	}
 	raw := hex.EncodeToString(b[:])
 	hash, _ := grantHash(raw)
 	_, e = tx.ExecContext(ctx, `INSERT INTO service_access_credential_grants
- (access_id,tenant_id,service_plugin_id,service_identifier,kind,instance_id,plugin_instance,generation,credential_revision,operation,issued_at,expires_at,grant_sha256)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, args(s, id.InstanceID, id.PluginInstance, id.Generation, rev, operation, now, expiry, hash)...)
+ (access_id,tenant_id,service_plugin_id,service_identifier,kind,instance_id,plugin_instance,generation,credential_revision,operation,issued_at,expires_at,grant_sha256,issuer_user_id,issuer_auth_version)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, args(s, id.InstanceID, id.PluginInstance, id.Generation, rev, operation, now, expiry, hash, owner.UserID, owner.AuthVersion)...)
 	if e != nil {
-		return "", ErrUnavailable
+		return out, ErrUnavailable
+	}
+	if target != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO service_access_hap_grant_targets(grant_sha256,target_revision) VALUES($1,$2)", hash, targetRevision); e != nil {
+			return out, ErrUnavailable
+		}
 	}
 	if e = tx.Commit(); e != nil {
-		return "", ErrUnavailable
+		return out, ErrUnavailable
 	}
-	return raw, nil
+	return IssuedGrant{raw: raw, Identity: id, Scope: s}, nil
 }
 
 // consumeInTx must be followed by the intended private database operation in
@@ -119,6 +196,17 @@ func consumeInTx(ctx context.Context, tx *sql.Tx, raw string, id RuntimeIdentity
 	}
 	hash, e := grantHash(raw)
 	if e != nil {
+		return e
+	}
+	// Fetch only issuer metadata; recheck current account before locking access
+	// (same order as issuance). A concurrent downgrade/revocation fences use.
+	var owner OwnerPrincipal
+	owner.Authority = "TENANT_ADMIN"
+	e = tx.QueryRowContext(ctx, `SELECT issuer_user_id,tenant_id,issuer_auth_version,expires_at FROM service_access_credential_grants WHERE grant_sha256=$1 AND used_at IS NULL`, hash).Scan(&owner.UserID, &owner.TenantID, &owner.AuthVersion, &owner.ExpiresAt)
+	if e != nil || owner.TenantID != s.TenantID {
+		return ErrDenied
+	}
+	if e = lockOwner(ctx, tx, owner); e != nil {
 		return e
 	}
 	rev, _, e := lockGrantScope(ctx, tx, id, s)
@@ -141,31 +229,4 @@ func consumeInTx(ctx context.Context, tx *sql.Tx, raw string, id RuntimeIdentity
 		return ErrDenied
 	}
 	return nil
-}
-
-// UseHAP authorizes exactly one in-memory HAP record read. No Netatmo refresh
-// token can pass this method. Never retry after an indeterminate commit, and
-// never expose keys to untrusted clients. Revocation controls future grants,
-// not secrets already delivered to a trusted runtime.
-func (g *GrantStore) UseHAP(ctx context.Context, keys KeyProvider, raw string, id RuntimeIdentity, s Scope, operation string) ([]byte, error) {
-	if s.Kind != "hap_ip_v1" || g.db == nil {
-		return nil, ErrDenied
-	}
-	tx, e := g.db.BeginTx(ctx, nil)
-	if e != nil {
-		return nil, ErrUnavailable
-	}
-	defer tx.Rollback()
-	if e = consumeInTx(ctx, tx, raw, id, s, operation); e != nil {
-		return nil, e
-	}
-	body, _, e := NewStore(tx, keys).ReadReady(ctx, s)
-	if e != nil {
-		return nil, e
-	}
-	if e = tx.Commit(); e != nil {
-		clear(body)
-		return nil, ErrUnavailable
-	}
-	return body, nil
 }

@@ -2,6 +2,7 @@ package dal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +94,20 @@ func CreateDeviceWithLockedParent(device *model.Device) error {
 		return ErrDeviceCreateOutcomeUnknown
 	}
 	return nil
+}
+
+// CreateDevicesInCallerTransaction reuses the native reservation, config
+// and root-group writes when a trusted service already owns an SQL transaction.
+// It NEVER commits or starts a transaction. Authorization is the caller's
+// responsibility; only an existing SQL transaction is accepted.
+func CreateDevicesInCallerTransaction(db *gorm.DB, devices []*model.Device) error {
+	if db == nil || db.Statement == nil {
+		return ErrDeviceCreateOutcomeUnknown
+	}
+	if _, ok := db.Statement.ConnPool.(*sql.Tx); !ok {
+		return ErrDeviceCreateOutcomeUnknown
+	}
+	return createDevicesWithDefaultRootGroupTx(query.Use(db), devices)
 }
 
 func createDevicesWithDefaultRootGroupTx(tx *query.Query, devices []*model.Device) error {

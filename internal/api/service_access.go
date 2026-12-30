@@ -1,6 +1,7 @@
 package api
 
 import (
+	"os"
 	"project/internal/dal"
 	"project/internal/middleware"
 	"project/internal/model"
@@ -147,7 +148,7 @@ func (*ServiceAccessApi) HandlePluginServiceAccessList(c *endpoint.Call) {
 	if !ok {
 		return
 	}
-	if identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
+	if (identity.ServiceIdentifier == "HTTP" && identity.TenantID == "") || (identity.ServiceIdentifier == "netatmo-weather" && os.Getenv("TP_NETATMO_NATIVE_REVIEW") == "true") {
 		scopeDenied(c)
 		return
 	}
@@ -189,7 +190,7 @@ func (*ServiceAccessApi) HandlePluginServiceAccess(c *endpoint.Call) {
 	if !ok {
 		return
 	}
-	if identity.ServiceIdentifier == "HTTP" && identity.TenantID == "" {
+	if (identity.ServiceIdentifier == "HTTP" && identity.TenantID == "") || (identity.ServiceIdentifier == "netatmo-weather" && os.Getenv("TP_NETATMO_NATIVE_REVIEW") == "true") {
 		scopeDenied(c)
 		return
 	}

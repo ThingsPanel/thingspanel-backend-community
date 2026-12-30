@@ -34,7 +34,7 @@ func TestNetatmoGrantPG(t *testing.T) {
 	if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')").Scan(&occupied); e != nil || occupied {
 		t.Fatal("fresh DB required")
 	}
-	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql"} {
+	for _, f := range []string{"official_service_access_prefix.sql", "private_credentials.candidate.sql", "official_runtime_identity.sql", "private_grants.candidate.sql", "official_owner_scope.sql"} {
 		b, e := os.ReadFile("testdata/" + f)
 		if e != nil {
 			t.Fatal(e)
@@ -46,19 +46,20 @@ func TestNetatmoGrantPG(t *testing.T) {
 	for _, q := range []string{
 		"INSERT INTO service_plugins(id,name,service_identifier,service_type,create_at,update_at) VALUES('p','fixture','netatmo-weather',2,now(),now())",
 		"INSERT INTO service_access(id,name,service_plugin_id,voucher,tenant_id,create_at,update_at) VALUES('a','fixture','p','ref','tenant-a',now(),now()),('b','fixture2','p','ref','tenant-b',now(),now())",
-		"INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_fixture','instance','netatmo-weather','',1,repeat('a',64),now()+interval '10 minutes')",
+		"INSERT INTO plugin_runtime_identities(instance_id,plugin_instance,service_identifier,tenant_id,generation,secret_sha256,expires_at) VALUES('pri_fixture','netatmo-weather','netatmo-weather','',1,repeat('a',64),now()+interval '10 minutes')",
 	} {
 		if _, e = db.Exec(q); e != nil {
 			t.Fatal(e)
 		}
 	}
+	seedOwnerFixture(t, db, "netatmo-weather")
 	var keys fixtureKeys
 	if _, e = rand.Read(keys.key[:]); e != nil {
 		t.Fatal(e)
 	}
 	s := Scope{"tenant-a", "a", "p", "netatmo-weather", "netatmo_oauth_v1"}
 	other := Scope{"tenant-b", "b", "p", "netatmo-weather", "netatmo_oauth_v1"}
-	id := RuntimeIdentity{"pri_fixture", "instance", "netatmo-weather", "", 1}
+	id := RuntimeIdentity{"pri_fixture", "netatmo-weather", "netatmo-weather", "", 1}
 	store := NewStore(db, keys)
 	provision := func(p Scope, rev int64, expiry time.Time) {
 		t.Helper()
@@ -97,11 +98,14 @@ func TestNetatmoGrantPG(t *testing.T) {
 	g := NewGrantStore(db)
 	issue := func() string {
 		t.Helper()
-		raw, e := g.IssueForOwner(ctx, s.TenantID, "TENANT_ADMIN", false, id, s, "read", 20*time.Second)
+		issued, e := g.IssueForOwner(ctx, fixtureOwner(s.TenantID), s.AccessID, "read", 20*time.Second)
 		if e != nil {
 			t.Fatal(e)
 		}
-		return raw
+		if issued.Identity != id || issued.Scope != s {
+			t.Fatal("unexpected resolved scope")
+		}
+		return issued.raw
 	}
 	use := func(raw string, p Scope, op string) (string, error) {
 		return g.useNetatmoWith(ctx, keys, raw, id, p, op, "client", "secret", client, tls.URL+"/oauth2/token", time.Now)
@@ -172,7 +176,7 @@ func TestNetatmoGrantPG(t *testing.T) {
 	if tok, e := use(another, s, "read"); tok != "" || e == nil || calls.Load() != 2 {
 		t.Fatal("retry after ambiguous")
 	}
-	if _, e = g.IssueForOwner(ctx, s.TenantID, "TENANT_ADMIN", false, id, s, "read", time.Second); e == nil {
+	if _, e = g.IssueForOwner(ctx, fixtureOwner(s.TenantID), s.AccessID, "read", time.Second); e == nil {
 		t.Fatal("reauth must require new enrollment")
 	}
 	// Revoke while provider runs: never emit a token or revive credential.

@@ -15,7 +15,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"encore.dev"
 	host "project/pkg/community"
 	"project/pkg/endpoint"
 	"project/router"
@@ -43,8 +42,8 @@ func TestGeneratedOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var current encore.Request
-	s := &Service{runtime: &host.Runtime{Handlers: bound}, currentRequest: func() *encore.Request { return &current }}
+	var current []matchedPathParameter
+	s := &Service{runtime: &host.Runtime{Handlers: bound}, currentPathParams: func() []matchedPathParameter { return current }}
 	file, err := parser.ParseFile(token.NewFileSet(), "routes.go", nil, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
@@ -72,14 +71,14 @@ func TestGeneratedOperations(t *testing.T) {
 	for _, op := range ops {
 		key := op.Method + " " + op.Path
 		parts := strings.Split(op.Path, "/")
-		current.PathParams = nil
+		current = nil
 		for i, segment := range parts {
 			if strings.HasPrefix(segment, ":") {
 				parts[i] = "sample-" + segment[1:]
-				current.PathParams = append(current.PathParams, encore.PathParam{Name: segment[1:], Value: parts[i]})
+				current = append(current, matchedPathParameter{Name: segment[1:], Value: parts[i]})
 			} else if strings.HasPrefix(segment, "*") {
 				parts[i] = "nested/item"
-				current.PathParams = append(current.PathParams, encore.PathParam{Name: segment[1:], Value: parts[i]})
+				current = append(current, matchedPathParameter{Name: segment[1:], Value: parts[i]})
 			}
 		}
 		target := key
@@ -131,8 +130,8 @@ func TestCommunityBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{runtime: &host.Runtime{Handlers: handlers}, currentRequest: func() *encore.Request {
-		return &encore.Request{PathParams: encore.PathParams{{Name: "id", Value: "member-a"}}}
+	s := &Service{runtime: &host.Runtime{Handlers: handlers}, currentPathParams: func() []matchedPathParameter {
+		return []matchedPathParameter{{Name: "id", Value: "member-a"}}
 	}}
 	for _, tc := range []struct {
 		method, path string
@@ -182,8 +181,8 @@ func TestCommunityBoundaries(t *testing.T) {
 	if err := os.WriteFile("files/nested/example.txt", []byte("012345"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.currentRequest = func() *encore.Request {
-		return &encore.Request{PathParams: encore.PathParams{{Name: "filepath", Value: "nested/example.txt"}}}
+	s.currentPathParams = func() []matchedPathParameter {
+		return []matchedPathParameter{{Name: "filepath", Value: "nested/example.txt"}}
 	}
 	req := httptest.NewRequest("GET", "/files/nested/example.txt", nil)
 	req.Header.Set("Range", "bytes=1-3")

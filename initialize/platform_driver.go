@@ -103,6 +103,9 @@ func CloseRelationalResources() error {
 
 func initializePlatformSchema(ctx context.Context, db *gorm.DB, dialect relational.Dialect) error {
 	if dialect == relational.MySQL {
+		if os.Getenv("TP_NETATMO_NATIVE_REVIEW") == "true" {
+			return fmt.Errorf("Netatmo review pilot requires PostgreSQL")
+		}
 		if err := RequireNoTemporaryTablePrivilege(db); err != nil {
 			return err
 		}
@@ -151,6 +154,12 @@ func initializePlatformSchema(ctx context.Context, db *gorm.DB, dialect relation
 			return fmt.Errorf("initialize %s schema: %w", step.name, err)
 		}
 	}
+	if os.Getenv("TP_NETATMO_NATIVE_REVIEW") == "true" {
+		if err := ApplyNetatmoReviewSchema(db); err != nil {
+			return fmt.Errorf("initialize Netatmo review schema: %w", err)
+		}
+	}
+
 	return nil
 }
 
