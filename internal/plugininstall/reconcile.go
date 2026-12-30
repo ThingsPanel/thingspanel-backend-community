@@ -86,6 +86,13 @@ func (e *Engine) install(ctx context.Context, row *Installation) *time.Duration 
 	case err != nil:
 		return e.fail(row, "check", CodePluginUnknown)
 	}
+	// A catalog refresh between Submit/Enable/Retry and this pass must
+	// never change the requested version before identity issuance. The current
+	// Agent cannot atomically pin the full signed entry at Prepare; a
+	// separate version-aware Agent contract is still needed for that gap.
+	if !catalogVersionMatches(row, entry) {
+		return e.fail(row, "check", CodeCatalogVersionChanged)
+	}
 	if k := missingRequired(entry, row.PublicConfig(), row.SecretKeyList()); k != "" {
 		row.State, row.ErrorCode, row.OpID = StatePendingConfig, CodeConfigMissing, ""
 		_ = e.Repo.Save(row)
@@ -299,6 +306,14 @@ func (e *Engine) maintain(ctx context.Context, row *Installation) *time.Duration
 	entry, err := e.entry(ctx, row.PluginID)
 	if err != nil {
 		row.Health, row.ErrorCode = "degraded", CodeCatalogUnavailable
+		_ = e.Repo.Save(row)
+		return nil
+	}
+	// Existing generations keep their identity and Agent lease. Do not probe
+	// the old generation using a different version's health contract, imply
+	// the new version has been installed or automatically start a new one.
+	if !catalogVersionMatches(row, entry) {
+		row.Health, row.ErrorCode = "degraded", CodeCatalogVersionChanged
 		_ = e.Repo.Save(row)
 		return nil
 	}
