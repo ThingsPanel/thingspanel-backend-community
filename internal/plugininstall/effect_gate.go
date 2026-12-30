@@ -151,7 +151,7 @@ func (e *EffectGateStore) Read(ctx context.Context, tenant, id string) (effectGa
 	}
 	return out, nil
 }
-func (e *EffectGateStore) ReserveLegacy(ctx context.Context, tenant, id, op string, gen, expectedEpoch int64) (EffectClaim, error) {
+func (e *EffectGateStore) reserveLegacyUnbound(ctx context.Context, tenant, id, op string, gen, expectedEpoch int64) (EffectClaim, error) {
 	var out EffectClaim
 	err := e.tx(ctx, tenant, id, func(tx *gorm.DB, r Installation) error {
 		g, err := getEffectGate(tx, id)
@@ -186,7 +186,7 @@ func (e *EffectGateStore) changeLegacy(ctx context.Context, tenant string, c Eff
 		if err != nil {
 			return err
 		}
-		if g.Mode != effectLegacy || g.State != from || g.token() != c || r.Generation != c.Generation {
+		if g.Mode != effectLegacy || g.State != from || g.token() != c || r.Generation != c.Generation || r.OpID == c.OperationID || r.LeaseOwner != "" || r.LeaseUntil != nil {
 			return ErrEffectGate
 		}
 		if err = noSelectionHistory(tx, r.ID); err != nil {
@@ -202,15 +202,15 @@ func (e *EffectGateStore) changeLegacy(ctx context.Context, tenant string, c Eff
 	})
 }
 
-// Dispatcher may proceed only after successful reserved->inflight CAS for
-// exact token. Duplicate/ambiguous reply is not permission to dispatch.
-func (e *EffectGateStore) MarkDispatch(ctx context.Context, tenant string, c EffectClaim) error {
+// Historical unbound store characterization, NOT dispatch authorization.
+// Package-private and refuses any authoritative bound operation/lease.
+func (e *EffectGateStore) markDispatchUnbound(ctx context.Context, tenant string, c EffectClaim) error {
 	return e.changeLegacy(ctx, tenant, c, effectReserved, effectInFlight)
 }
-func (e *EffectGateStore) AbortBeforeDispatch(ctx context.Context, tenant string, c EffectClaim) error {
+func (e *EffectGateStore) abortBeforeDispatchUnbound(ctx context.Context, tenant string, c EffectClaim) error {
 	return e.changeLegacy(ctx, tenant, c, effectReserved, effectIdle)
 }
-func (e *EffectGateStore) MarkUncertain(ctx context.Context, tenant string, c EffectClaim) error {
+func (e *EffectGateStore) markUncertainUnbound(ctx context.Context, tenant string, c EffectClaim) error {
 	return e.changeLegacy(ctx, tenant, c, effectInFlight, effectUncertain)
 }
 

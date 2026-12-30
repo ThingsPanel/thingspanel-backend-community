@@ -44,7 +44,7 @@ func gateRaceScenarios(t *testing.T, db *gorm.DB) {
 		go func() {
 			defer wg.Done()
 			<-start
-			c, a = s.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, 0)
+			c, a = s.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, 0)
 		}()
 		go func() { defer wg.Done(); <-start; d, rec, b = s.ReserveSelected(ctx, r.TenantID, in, 0) }()
 		close(start)
@@ -63,16 +63,16 @@ func gateRaceScenarios(t *testing.T, db *gorm.DB) {
 			if _, _, err = s.ReserveSelected(ctx, r.TenantID, in, g.Epoch); err == nil {
 				t.Fatal("selected admission crossed reserved legacy")
 			}
-			if err = s.MarkDispatch(ctx, r.TenantID, c); err != nil {
+			if err = s.markDispatchUnbound(ctx, r.TenantID, c); err != nil {
 				t.Fatal(err)
 			}
-			if err = s.MarkDispatch(ctx, r.TenantID, c); err == nil {
+			if err = s.markDispatchUnbound(ctx, r.TenantID, c); err == nil {
 				t.Fatal("duplicate dispatch allowed")
 			}
-			if err = s.MarkUncertain(ctx, r.TenantID, c); err != nil {
+			if err = s.markUncertainUnbound(ctx, r.TenantID, c); err != nil {
 				t.Fatal(err)
 			}
-			if err = s.AbortBeforeDispatch(ctx, r.TenantID, c); err == nil {
+			if err = s.abortBeforeDispatchUnbound(ctx, r.TenantID, c); err == nil {
 				t.Fatal("cleared uncertain ownership")
 			}
 			if _, _, err = s.ReserveSelected(ctx, r.TenantID, in, g.Epoch); err == nil {
@@ -90,7 +90,7 @@ func gateRaceScenarios(t *testing.T, db *gorm.DB) {
 			if err != nil || snap.Pending == nil || snap.Pending.ID != rec.ID {
 				t.Fatal("selected proof not atomic", err)
 			}
-			if _, err = s.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, g.Epoch); err == nil {
+			if _, err = s.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, g.Epoch); err == nil {
 				t.Fatal("legacy crossed selected ownership")
 			}
 		}
@@ -104,7 +104,7 @@ func gateDeterministicScenarios(t *testing.T, db *gorm.DB) {
 	if _, _, err := s.ReserveSelected(ctx, r.TenantID, in, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatal("missing gate treated as positive", err)
 	}
-	if _, err := s.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := s.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatal("missing gate legacy claim accepted", err)
 	}
 	stageGate(t, s, r)
@@ -113,7 +113,7 @@ func gateDeterministicScenarios(t *testing.T, db *gorm.DB) {
 	if err := db.Model(&Installation{}).Where("id = ?", r.ID).Update("lease_owner", "old-worker").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0); err == nil {
+	if _, err := s.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0); err == nil {
 		t.Fatal("legacy pre-existing lease accepted")
 	}
 	if _, _, err := s.ReserveSelected(ctx, r.TenantID, in, 0); err == nil {
@@ -128,22 +128,22 @@ func gateDeterministicScenarios(t *testing.T, db *gorm.DB) {
 	if err := db.Model(&Installation{}).Where("id = ?", r.ID).Update("state", StateEnabled).Error; err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0)
+	c, err := s.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), 4, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrong := c
 	wrong.Claim = uuid.NewString()
-	if err = s.MarkDispatch(ctx, r.TenantID, wrong); err == nil {
+	if err = s.markDispatchUnbound(ctx, r.TenantID, wrong); err == nil {
 		t.Fatal("forged claim accepted")
 	}
-	if err = s.MarkDispatch(ctx, "foreign", c); err == nil {
+	if err = s.markDispatchUnbound(ctx, "foreign", c); err == nil {
 		t.Fatal("foreign dispatch accepted")
 	}
-	if err = s.AbortBeforeDispatch(ctx, r.TenantID, c); err != nil {
+	if err = s.abortBeforeDispatchUnbound(ctx, r.TenantID, c); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.MarkDispatch(ctx, r.TenantID, c); err == nil {
+	if err = s.markDispatchUnbound(ctx, r.TenantID, c); err == nil {
 		t.Fatal("stale dispatch accepted")
 	}
 	// A failed inner selection transaction must roll back the mode CAS.
@@ -160,7 +160,7 @@ func gateDeterministicScenarios(t *testing.T, db *gorm.DB) {
 	if err != nil || rec == nil {
 		t.Fatal("selected reservation failed", err)
 	}
-	if err = s.AbortBeforeDispatch(ctx, r.TenantID, token); err == nil {
+	if err = s.abortBeforeDispatchUnbound(ctx, r.TenantID, token); err == nil {
 		t.Fatal("selected mode reverted")
 	}
 	// No first selected admission based on missing history/empty fixture.
@@ -186,14 +186,14 @@ func TestEffectGateSQLiteTransactions(t *testing.T) {
 	ctx := context.Background()
 	r, store, in := gateFixture(t, f.db)
 	stageGate(t, store, r)
-	c, err := store.ReserveLegacy(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, 0)
+	c, err := store.reserveLegacyUnbound(ctx, r.TenantID, r.ID, uuid.NewString(), r.Generation, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = store.MarkDispatch(ctx, r.TenantID, c); err != nil {
+	if err = store.markDispatchUnbound(ctx, r.TenantID, c); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.MarkUncertain(ctx, r.TenantID, c); err != nil {
+	if err = store.markUncertainUnbound(ctx, r.TenantID, c); err != nil {
 		t.Fatal(err)
 	}
 	db := openSelectionTestDB(t, f.path)
@@ -202,10 +202,10 @@ func TestEffectGateSQLiteTransactions(t *testing.T) {
 	if err != nil || g.State != effectUncertain || g.token() != c {
 		t.Fatal("uncertain ownership not retained", err)
 	}
-	if err = restarted.MarkDispatch(ctx, r.TenantID, c); err == nil {
+	if err = restarted.markDispatchUnbound(ctx, r.TenantID, c); err == nil {
 		t.Fatal("post-restart redispatch")
 	}
-	if err = restarted.AbortBeforeDispatch(ctx, r.TenantID, c); err == nil {
+	if err = restarted.abortBeforeDispatchUnbound(ctx, r.TenantID, c); err == nil {
 		t.Fatal("post-restart uncertain cleared")
 	}
 	if _, _, err = restarted.ReserveSelected(ctx, r.TenantID, in, g.Epoch); err == nil {
