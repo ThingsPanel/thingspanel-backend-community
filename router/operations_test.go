@@ -15,6 +15,9 @@ func TestCommunityOperationSelection(t *testing.T) {
 	t.Setenv("AUTOMATION_COMPAT_SUNSET", "2099-01-01")
 	routes := Patterns()
 	required := map[string]bool{
+		"PUT /api/v1/device/active":                        true,
+		"POST /api/v1/device/gateway-register":             true,
+		"POST /api/v1/device/gateway-sub-register":         true,
 		"GET /api/v1/device/online/status/ws/batch":        true,
 		"POST /api/v1/plugin/commands/claim":               true,
 		"POST /api/v1/plugin/commands/complete":            true,
@@ -48,6 +51,11 @@ func TestCommunityOperationSelection(t *testing.T) {
 		t.Errorf("missing current operation: %s", operation)
 	}
 	listener := mux.HTTPHandler()
+	retired := httptest.NewRecorder()
+	listener.ServeHTTP(retired, httptest.NewRequest("POST", "/api/v1/device/auth", nil))
+	if retired.Header().Get("Selected") != "" || (retired.Code != 404 && retired.Code != 405) {
+		t.Fatalf("retired device template authentication matched %q (HTTP %d)", retired.Header().Get("Selected"), retired.Code)
+	}
 	for _, route := range routes {
 		parts := strings.Split(route.Path, "/")
 		for i, part := range parts {

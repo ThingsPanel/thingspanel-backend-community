@@ -46,8 +46,6 @@ func newDeviceConfig(db *gorm.DB, opts ...gen.DOOption) deviceConfig {
 	_deviceConfig.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_deviceConfig.Remark = field.NewString(tableName, "remark")
 	_deviceConfig.OtherConfig = field.NewString(tableName, "other_config")
-	_deviceConfig.TemplateSecret = field.NewString(tableName, "template_secret")
-	_deviceConfig.AutoRegister = field.NewInt16(tableName, "auto_register")
 	_deviceConfig.ImageURL = field.NewString(tableName, "image_url")
 
 	_deviceConfig.fillFieldMap()
@@ -78,8 +76,6 @@ type deviceConfig struct {
 	UpdatedAt                  field.Time   // 更新时间
 	Remark                     field.String // 备注
 	OtherConfig                field.String // 其他配置
-	TemplateSecret             field.String
-	AutoRegister               field.Int16
 	ImageURL                   field.String
 
 	fieldMap map[string]field.Expr
@@ -116,8 +112,6 @@ func (d *deviceConfig) updateTableName(table string) *deviceConfig {
 	d.UpdatedAt = field.NewTime(table, "updated_at")
 	d.Remark = field.NewString(table, "remark")
 	d.OtherConfig = field.NewString(table, "other_config")
-	d.TemplateSecret = field.NewString(table, "template_secret")
-	d.AutoRegister = field.NewInt16(table, "auto_register")
 	d.ImageURL = field.NewString(table, "image_url")
 
 	d.fillFieldMap()
@@ -155,8 +149,6 @@ func (d *deviceConfig) fillFieldMap() {
 	d.fieldMap["updated_at"] = d.UpdatedAt
 	d.fieldMap["remark"] = d.Remark
 	d.fieldMap["other_config"] = d.OtherConfig
-	d.fieldMap["template_secret"] = d.TemplateSecret
-	d.fieldMap["auto_register"] = d.AutoRegister
 	d.fieldMap["image_url"] = d.ImageURL
 }
 

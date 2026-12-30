@@ -9,6 +9,7 @@
 
 | 路径 | 分支 | 任务 | 负责人 | 状态 / 处置 |
 |---|---|---|---|---|
+| .claude/worktrees/01-b03 | wp/01-b03 | 01 社区模板密钥认证清理 | 何卓 hzz | 2026-12-30 登记，基于含 Encore 路由生成器的 main，集成后当天确认清理 |
 | .claude/worktrees/CE126-standalone | wp/CE126-standalone | CE126 正式后端镜像 | Codex | 2026-12-26 登记，合并当天经确认清理 |
 | .claude/worktrees/GINE20-runtime | wp/GINE20-runtime | GINE20 命令及期望消息 | Codex | 2026-12-24 登记，验收后确认清理 |
 | .claude/worktrees/GINE23-runtime（前后端） | wp/GINE23-runtime | GINE23 设备模拟器 | Codex | 2026-12-24 登记，验收后经确认删除 |

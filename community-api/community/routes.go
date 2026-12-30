@@ -3,7 +3,7 @@ package community
 
 import "net/http"
 
-const routeSignature = "5be1839a0eb1ccaf71d26bbab0ca46dbbfae4fc93451065d2d67307ad5bd7c6f"
+const routeSignature = "ae77492758f33907b6f3ae374946f644f4f358032c11267ffb150d022aba622e"
 
 //encore:api public raw sensitive method=GET path=/api/v1/algorithms
 func (s *Service) CommunityAlgorithms(w http.ResponseWriter, r *http.Request) {
@@ -222,900 +222,895 @@ func (s *Service) CommunityDeviceActive(w http.ResponseWriter, r *http.Request) 
 	s.runtime.Handlers[41](w, r)
 }
 
-//encore:api public raw sensitive method=POST path=/api/v1/device/auth
-func (s *Service) CommunityDeviceAuth(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[42](w, r)
-}
-
 //encore:api public raw sensitive method=GET path=/api/v1/device/check/:deviceNumber
 func (s *Service) CommunityDeviceCheckDeviceNumber(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[43](w, r)
+	s.runtime.Handlers[42](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/connect/form
 func (s *Service) CommunityDeviceConnectForm(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[44](w, r)
+	s.runtime.Handlers[43](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/connect/info
 func (s *Service) CommunityDeviceConnectInfo(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[45](w, r)
+	s.runtime.Handlers[44](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/connection/topics/:id
 func (s *Service) CommunityDeviceConnectionTopicsId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[46](w, r)
+	s.runtime.Handlers[45](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/dashboard-templates
 func (s *Service) CommunityDeviceDashboardTemplates(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[47](w, r)
+	s.runtime.Handlers[46](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/dashboard-templates/:id/compatible-devices
 func (s *Service) CommunityDeviceDashboardTemplatesIdCompatibleDevices(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[48](w, r)
+	s.runtime.Handlers[47](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/dashboard-templates/:id/instances
 func (s *Service) CommunityDeviceDashboardTemplatesIdInstances(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[49](w, r)
+	s.runtime.Handlers[48](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/detail/:id
 func (s *Service) CommunityDeviceDetailId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[50](w, r)
+	s.runtime.Handlers[49](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/gateway-register
 func (s *Service) CommunityDeviceGatewayRegister(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[51](w, r)
+	s.runtime.Handlers[50](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/gateway-sub-register
 func (s *Service) CommunityDeviceGatewaySubRegister(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[52](w, r)
+	s.runtime.Handlers[51](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/group
 func (s *Service) CommunityDeviceGroup(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[53](w, r)
+	s.runtime.Handlers[52](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/group/counts
 func (s *Service) CommunityDeviceGroupCounts(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[54](w, r)
+	s.runtime.Handlers[53](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/group/detail/:id
 func (s *Service) CommunityDeviceGroupDetailId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[55](w, r)
+	s.runtime.Handlers[54](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST path=/api/v1/device/group/relation
 func (s *Service) CommunityDeviceGroupRelation(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[56](w, r)
+	s.runtime.Handlers[55](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/group/relation/list
 func (s *Service) CommunityDeviceGroupRelationList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[57](w, r)
+	s.runtime.Handlers[56](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/group/tree
 func (s *Service) CommunityDeviceGroupTree(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[58](w, r)
+	s.runtime.Handlers[57](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/list
 func (s *Service) CommunityDeviceList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[59](w, r)
+	s.runtime.Handlers[58](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/map/telemetry/:id
 func (s *Service) CommunityDeviceMapTelemetryId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[60](w, r)
+	s.runtime.Handlers[59](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/market/bundles
 func (s *Service) CommunityDeviceMarketBundles(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[61](w, r)
+	s.runtime.Handlers[60](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/market/bundles/*suffix
 func (s *Service) CommunityDeviceMarketBundlesSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[62](w, r)
+	s.runtime.Handlers[61](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/bundles/download
 func (s *Service) CommunityDeviceMarketBundlesDownload(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[63](w, r)
+	s.runtime.Handlers[62](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/bundles/install
 func (s *Service) CommunityDeviceMarketBundlesInstall(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[64](w, r)
+	s.runtime.Handlers[63](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/device/market/bundles/install/:id/bindings
 func (s *Service) CommunityDeviceMarketBundlesInstallIdBindings(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[65](w, r)
+	s.runtime.Handlers[64](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/bundles/install/:id/compensate
 func (s *Service) CommunityDeviceMarketBundlesInstallIdCompensate(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[66](w, r)
+	s.runtime.Handlers[65](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/bundles/install/:id/retry
 func (s *Service) CommunityDeviceMarketBundlesInstallIdRetry(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[67](w, r)
+	s.runtime.Handlers[66](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/bundles/publish-draft
 func (s *Service) CommunityDeviceMarketBundlesPublishDraft(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[68](w, r)
+	s.runtime.Handlers[67](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/dashboard-bundles
 func (s *Service) CommunityDeviceMarketDashboardBundles(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[69](w, r)
+	s.runtime.Handlers[68](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/market/dashboard-bundles/analyze
 func (s *Service) CommunityDeviceMarketDashboardBundlesAnalyze(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[70](w, r)
+	s.runtime.Handlers[69](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/market/dashboard-bundles/publication-receipts
 func (s *Service) CommunityDeviceMarketDashboardBundlesPublicationReceipts(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[71](w, r)
+	s.runtime.Handlers[70](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/metrics/*suffix
 func (s *Service) CommunityDeviceMetricsSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[72](w, r)
+	s.runtime.Handlers[71](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/attributes
 func (s *Service) CommunityDeviceModelAttributes(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[73](w, r)
+	s.runtime.Handlers[72](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/commands
 func (s *Service) CommunityDeviceModelCommands(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[74](w, r)
+	s.runtime.Handlers[73](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/custom/commands
 func (s *Service) CommunityDeviceModelCustomCommands(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[75](w, r)
+	s.runtime.Handlers[74](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/model/custom/commands/:deviceId
 func (s *Service) CommunityDeviceModelCustomCommandsDeviceId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[76](w, r)
+	s.runtime.Handlers[75](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/custom/control
 func (s *Service) CommunityDeviceModelCustomControl(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[77](w, r)
+	s.runtime.Handlers[76](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/events
 func (s *Service) CommunityDeviceModelEvents(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[78](w, r)
+	s.runtime.Handlers[77](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/model/source/at/list
 func (s *Service) CommunityDeviceModelSourceAtList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[79](w, r)
+	s.runtime.Handlers[78](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/model/telemetry
 func (s *Service) CommunityDeviceModelTelemetry(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[80](w, r)
+	s.runtime.Handlers[79](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/online/status/*suffix
 func (s *Service) CommunityDeviceOnlineStatusSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[81](w, r)
+	s.runtime.Handlers[80](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/selector
 func (s *Service) CommunityDeviceSelector(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[82](w, r)
+	s.runtime.Handlers[81](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/semantic/evidence/:id
 func (s *Service) CommunityDeviceSemanticEvidenceId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[83](w, r)
+	s.runtime.Handlers[82](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/service/access/batch
 func (s *Service) CommunityDeviceServiceAccessBatch(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[84](w, r)
+	s.runtime.Handlers[83](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/son/add
 func (s *Service) CommunityDeviceSonAdd(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[85](w, r)
+	s.runtime.Handlers[84](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/status/evidence/:id
 func (s *Service) CommunityDeviceStatusEvidenceId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[86](w, r)
+	s.runtime.Handlers[85](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/status/evidence/batch
 func (s *Service) CommunityDeviceStatusEvidenceBatch(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[87](w, r)
+	s.runtime.Handlers[86](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/status/history
 func (s *Service) CommunityDeviceStatusHistory(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[88](w, r)
+	s.runtime.Handlers[87](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/sub-list/:id
 func (s *Service) CommunityDeviceSubListId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[89](w, r)
+	s.runtime.Handlers[88](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/device/sub-remove
 func (s *Service) CommunityDeviceSubRemove(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[90](w, r)
+	s.runtime.Handlers[89](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/telemetry/evidence/:id
 func (s *Service) CommunityDeviceTelemetryEvidenceId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[91](w, r)
+	s.runtime.Handlers[90](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/telemetry/latest
 func (s *Service) CommunityDeviceTelemetryLatest(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[92](w, r)
+	s.runtime.Handlers[91](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device/template
 func (s *Service) CommunityDeviceTemplate(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[93](w, r)
+	s.runtime.Handlers[92](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/chart
 func (s *Service) CommunityDeviceTemplateChart(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[94](w, r)
+	s.runtime.Handlers[93](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/chart/select
 func (s *Service) CommunityDeviceTemplateChartSelect(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[95](w, r)
+	s.runtime.Handlers[94](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/detail/:id
 func (s *Service) CommunityDeviceTemplateDetailId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[96](w, r)
+	s.runtime.Handlers[95](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/market/detail/:market_id
 func (s *Service) CommunityDeviceTemplateMarketDetailMarketId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[97](w, r)
+	s.runtime.Handlers[96](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/install
 func (s *Service) CommunityDeviceTemplateMarketInstall(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[98](w, r)
+	s.runtime.Handlers[97](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/market/list
 func (s *Service) CommunityDeviceTemplateMarketList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[99](w, r)
+	s.runtime.Handlers[98](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/login
 func (s *Service) CommunityDeviceTemplateMarketLogin(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[100](w, r)
+	s.runtime.Handlers[99](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/publish
 func (s *Service) CommunityDeviceTemplateMarketPublish(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[101](w, r)
+	s.runtime.Handlers[100](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/template/market/refresh
 func (s *Service) CommunityDeviceTemplateMarketRefresh(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[102](w, r)
+	s.runtime.Handlers[101](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/menu
 func (s *Service) CommunityDeviceTemplateMenu(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[103](w, r)
+	s.runtime.Handlers[102](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/selector
 func (s *Service) CommunityDeviceTemplateSelector(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[104](w, r)
+	s.runtime.Handlers[103](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/template/stats
 func (s *Service) CommunityDeviceTemplateStats(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[105](w, r)
+	s.runtime.Handlers[104](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/tenant/list
 func (s *Service) CommunityDeviceTenantList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[106](w, r)
+	s.runtime.Handlers[105](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST path=/api/v1/device/topic-mappings
 func (s *Service) CommunityDeviceTopicMappings(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[107](w, r)
+	s.runtime.Handlers[106](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/device/topic-mappings/:id
 func (s *Service) CommunityDeviceTopicMappingsId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[108](w, r)
+	s.runtime.Handlers[107](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/device/update/config
 func (s *Service) CommunityDeviceUpdateConfig(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[109](w, r)
+	s.runtime.Handlers[108](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/device/update/voucher
 func (s *Service) CommunityDeviceUpdateVoucher(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[110](w, r)
+	s.runtime.Handlers[109](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/device_config
 func (s *Service) CommunityDeviceConfig(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[111](w, r)
+	s.runtime.Handlers[110](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device_config/*suffix
 func (s *Service) CommunityDeviceConfigSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[112](w, r)
+	s.runtime.Handlers[111](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/device_config/:id
 func (s *Service) CommunityDeviceConfigId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[113](w, r)
+	s.runtime.Handlers[112](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/device_config/batch
 func (s *Service) CommunityDeviceConfigBatch(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[114](w, r)
+	s.runtime.Handlers[113](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/devices/:device_id/diagnostics
 func (s *Service) CommunityDevicesDeviceIdDiagnostics(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[115](w, r)
+	s.runtime.Handlers[114](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/dict
 func (s *Service) CommunityDict(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[116](w, r)
+	s.runtime.Handlers[115](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/dict/column
 func (s *Service) CommunityDictColumn(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[117](w, r)
+	s.runtime.Handlers[116](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/dict/column/:id
 func (s *Service) CommunityDictColumnId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[118](w, r)
+	s.runtime.Handlers[117](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/dict/enum
 func (s *Service) CommunityDictEnum(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[119](w, r)
+	s.runtime.Handlers[118](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/dict/language
 func (s *Service) CommunityDictLanguage(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[120](w, r)
+	s.runtime.Handlers[119](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE,GET path=/api/v1/dict/language/:id
 func (s *Service) CommunityDictLanguageId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[121](w, r)
+	s.runtime.Handlers[120](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/dict/protocol/service
 func (s *Service) CommunityDictProtocolService(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[122](w, r)
+	s.runtime.Handlers[121](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/events
 func (s *Service) CommunityEvents(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[123](w, r)
+	s.runtime.Handlers[122](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/file/up
 func (s *Service) CommunityFileUp(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[124](w, r)
+	s.runtime.Handlers[123](w, r)
 }
 
 //encore:api public raw sensitive method=GET,PUT path=/api/v1/logo
 func (s *Service) CommunityLogo(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[125](w, r)
+	s.runtime.Handlers[124](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/mcp
 func (s *Service) CommunityMcp(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[126](w, r)
+	s.runtime.Handlers[125](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/mcp/install
 func (s *Service) CommunityMcpInstall(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[127](w, r)
+	s.runtime.Handlers[126](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/mcp/status
 func (s *Service) CommunityMcpStatus(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[128](w, r)
+	s.runtime.Handlers[127](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/mcp/uninstall
 func (s *Service) CommunityMcpUninstall(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[129](w, r)
+	s.runtime.Handlers[128](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/message_push
 func (s *Service) CommunityMessagePush(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[130](w, r)
+	s.runtime.Handlers[129](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/message_push/logout
 func (s *Service) CommunityMessagePushLogout(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[131](w, r)
+	s.runtime.Handlers[130](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/northbound-source/status
 func (s *Service) CommunityNorthboundSourceStatus(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[132](w, r)
+	s.runtime.Handlers[131](w, r)
 }
 
 //encore:api public raw sensitive method=CONNECT,DELETE,GET,HEAD,OPTIONS,PATCH,POST,PUT,TRACE path=/api/v1/northbound/*path
 func (s *Service) CommunityNorthboundPath(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "path")
-	s.runtime.Handlers[133](w, r)
+	s.runtime.Handlers[132](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/notification/source-app-devices/:id
 func (s *Service) CommunityNotificationSourceAppDevicesId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[134](w, r)
+	s.runtime.Handlers[133](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/notification/source-app-members/:id
 func (s *Service) CommunityNotificationSourceAppMembersId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[135](w, r)
+	s.runtime.Handlers[134](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/notification/source-members/:id
 func (s *Service) CommunityNotificationSourceMembersId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[136](w, r)
+	s.runtime.Handlers[135](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/notification/source-tenants/:id
 func (s *Service) CommunityNotificationSourceTenantsId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[137](w, r)
+	s.runtime.Handlers[136](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/open/keys
 func (s *Service) CommunityOpenKeys(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[138](w, r)
+	s.runtime.Handlers[137](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/open/keys/:id
 func (s *Service) CommunityOpenKeysId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[139](w, r)
+	s.runtime.Handlers[138](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/operation_logs
 func (s *Service) CommunityOperationLogs(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[140](w, r)
+	s.runtime.Handlers[139](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/plugin/catalog
 func (s *Service) CommunityPluginCatalog(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[141](w, r)
+	s.runtime.Handlers[140](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/commands/claim
 func (s *Service) CommunityPluginCommandsClaim(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[142](w, r)
+	s.runtime.Handlers[141](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/commands/complete
 func (s *Service) CommunityPluginCommandsComplete(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[143](w, r)
+	s.runtime.Handlers[142](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/device/config
 func (s *Service) CommunityPluginDeviceConfig(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[144](w, r)
+	s.runtime.Handlers[143](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/devices
 func (s *Service) CommunityPluginDevices(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[145](w, r)
+	s.runtime.Handlers[144](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/heartbeat
 func (s *Service) CommunityPluginHeartbeat(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[146](w, r)
+	s.runtime.Handlers[145](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST path=/api/v1/plugin/installs
 func (s *Service) CommunityPluginInstalls(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[147](w, r)
+	s.runtime.Handlers[146](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE,GET path=/api/v1/plugin/installs/:id
 func (s *Service) CommunityPluginInstallsId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[148](w, r)
+	s.runtime.Handlers[147](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/plugin/installs/:id/config
 func (s *Service) CommunityPluginInstallsIdConfig(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[149](w, r)
+	s.runtime.Handlers[148](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/installs/:id/disable
 func (s *Service) CommunityPluginInstallsIdDisable(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[150](w, r)
+	s.runtime.Handlers[149](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/installs/:id/enable
 func (s *Service) CommunityPluginInstallsIdEnable(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[151](w, r)
+	s.runtime.Handlers[150](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/installs/:id/retry
 func (s *Service) CommunityPluginInstallsIdRetry(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[152](w, r)
+	s.runtime.Handlers[151](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/modbus/direct-devices
 func (s *Service) CommunityPluginModbusDirectDevices(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[153](w, r)
+	s.runtime.Handlers[152](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/runtime/identity
 func (s *Service) CommunityPluginRuntimeIdentity(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[154](w, r)
+	s.runtime.Handlers[153](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/runtime/identity/revoke
 func (s *Service) CommunityPluginRuntimeIdentityRevoke(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[155](w, r)
+	s.runtime.Handlers[154](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/service/access
 func (s *Service) CommunityPluginServiceAccess(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[156](w, r)
+	s.runtime.Handlers[155](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/plugin/service/access/list
 func (s *Service) CommunityPluginServiceAccessList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[157](w, r)
+	s.runtime.Handlers[156](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/protocol_plugin/config_form
 func (s *Service) CommunityProtocolPluginConfigForm(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[158](w, r)
+	s.runtime.Handlers[157](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/role
 func (s *Service) CommunityRole(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[159](w, r)
+	s.runtime.Handlers[158](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/role/:id
 func (s *Service) CommunityRoleId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[160](w, r)
+	s.runtime.Handlers[159](w, r)
 }
 
 //encore:api public raw sensitive method=POST,PUT path=/api/v1/service
 func (s *Service) CommunityService(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[161](w, r)
+	s.runtime.Handlers[160](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/service/*suffix
 func (s *Service) CommunityServiceSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[162](w, r)
+	s.runtime.Handlers[161](w, r)
 }
 
 //encore:api public raw sensitive method=POST,PUT path=/api/v1/service/access
 func (s *Service) CommunityServiceAccess(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[163](w, r)
+	s.runtime.Handlers[162](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/access/device/list
 func (s *Service) CommunityServiceAccessDeviceList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[164](w, r)
+	s.runtime.Handlers[163](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/access/list
 func (s *Service) CommunityServiceAccessList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[165](w, r)
+	s.runtime.Handlers[164](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/access/operations/:key
 func (s *Service) CommunityServiceAccessOperationsKey(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[166](w, r)
+	s.runtime.Handlers[165](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/access/voucher/form
 func (s *Service) CommunityServiceAccessVoucherForm(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[167](w, r)
+	s.runtime.Handlers[166](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/detail/:id
 func (s *Service) CommunityServiceDetailId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[168](w, r)
+	s.runtime.Handlers[167](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/list
 func (s *Service) CommunityServiceList(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[169](w, r)
+	s.runtime.Handlers[168](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/plugin/info
 func (s *Service) CommunityServicePluginInfo(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[170](w, r)
+	s.runtime.Handlers[169](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/service/plugin/select
 func (s *Service) CommunityServicePluginSelect(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[171](w, r)
+	s.runtime.Handlers[170](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/sys_function
 func (s *Service) CommunitySysFunction(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[172](w, r)
+	s.runtime.Handlers[171](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/sys_function/:id
 func (s *Service) CommunitySysFunctionId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[173](w, r)
+	s.runtime.Handlers[172](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/sys_version
 func (s *Service) CommunitySysVersion(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[174](w, r)
+	s.runtime.Handlers[173](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/system/health/status
 func (s *Service) CommunitySystemHealthStatus(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[175](w, r)
+	s.runtime.Handlers[174](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/system/metrics/current
 func (s *Service) CommunitySystemMetricsCurrent(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[176](w, r)
+	s.runtime.Handlers[175](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/system/metrics/history
 func (s *Service) CommunitySystemMetricsHistory(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[177](w, r)
+	s.runtime.Handlers[176](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/systime
 func (s *Service) CommunitySystime(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[178](w, r)
+	s.runtime.Handlers[177](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/telemetry/datas
 func (s *Service) CommunityTelemetryDatas(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[179](w, r)
+	s.runtime.Handlers[178](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/current/*suffix
 func (s *Service) CommunityTelemetryDatasCurrentSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[180](w, r)
+	s.runtime.Handlers[179](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/history
 func (s *Service) CommunityTelemetryDatasHistory(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[181](w, r)
+	s.runtime.Handlers[180](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/history/page
 func (s *Service) CommunityTelemetryDatasHistoryPage(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[182](w, r)
+	s.runtime.Handlers[181](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/history/pagination
 func (s *Service) CommunityTelemetryDatasHistoryPagination(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[183](w, r)
+	s.runtime.Handlers[182](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/msg/count
 func (s *Service) CommunityTelemetryDatasMsgCount(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[184](w, r)
+	s.runtime.Handlers[183](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/api/v1/telemetry/datas/pub
 func (s *Service) CommunityTelemetryDatasPub(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[185](w, r)
+	s.runtime.Handlers[184](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/set/logs
 func (s *Service) CommunityTelemetryDatasSetLogs(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[186](w, r)
+	s.runtime.Handlers[185](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/statistic
 func (s *Service) CommunityTelemetryDatasStatistic(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[187](w, r)
+	s.runtime.Handlers[186](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/telemetry/datas/statistic/batch
 func (s *Service) CommunityTelemetryDatasStatisticBatch(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[188](w, r)
+	s.runtime.Handlers[187](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/ui_elements
 func (s *Service) CommunityUiElements(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[189](w, r)
+	s.runtime.Handlers[188](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/ui_elements/:id
 func (s *Service) CommunityUiElementsId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[190](w, r)
+	s.runtime.Handlers[189](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/ui_elements/menu
 func (s *Service) CommunityUiElementsMenu(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[191](w, r)
+	s.runtime.Handlers[190](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/ui_elements/select/form
 func (s *Service) CommunityUiElementsSelectForm(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[192](w, r)
+	s.runtime.Handlers[191](w, r)
 }
 
 //encore:api public raw sensitive method=GET,POST,PUT path=/api/v1/user
 func (s *Service) CommunityUser(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[193](w, r)
+	s.runtime.Handlers[192](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/user/*suffix
 func (s *Service) CommunityUserSuffix(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[194](w, r)
+	s.runtime.Handlers[193](w, r)
 }
 
 //encore:api public raw sensitive method=DELETE path=/api/v1/user/:id
 func (s *Service) CommunityUserId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[195](w, r)
+	s.runtime.Handlers[194](w, r)
 }
 
 //encore:api public raw sensitive method=PUT path=/api/v1/user/address/:id
 func (s *Service) CommunityUserAddressId(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[196](w, r)
+	s.runtime.Handlers[195](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/files/*filepath
 func (s *Service) CommunityFilesFilepath(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "filepath")
-	s.runtime.Handlers[197](w, r)
+	s.runtime.Handlers[196](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/health
 func (s *Service) CommunityHealth(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[198](w, r)
+	s.runtime.Handlers[197](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/automation/api/v1/:kind/datas/pub
 func (s *Service) CommunityInternalAutomationApiV1KindDatasPub(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "")
-	s.runtime.Handlers[199](w, r)
+	s.runtime.Handlers[198](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/internal/automation/devices
 func (s *Service) CommunityInternalAutomationDevices(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[200](w, r)
+	s.runtime.Handlers[199](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/automation/runtime-devices/lifecycle
 func (s *Service) CommunityInternalAutomationRuntimeDevicesLifecycle(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[201](w, r)
+	s.runtime.Handlers[200](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/automation/runtime-devices/register
 func (s *Service) CommunityInternalAutomationRuntimeDevicesRegister(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[202](w, r)
+	s.runtime.Handlers[201](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/automation/runtime-modbus/disable
 func (s *Service) CommunityInternalAutomationRuntimeModbusDisable(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[203](w, r)
+	s.runtime.Handlers[202](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/market-install/authorize
 func (s *Service) CommunityInternalMarketInstallAuthorize(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[204](w, r)
+	s.runtime.Handlers[203](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/market-install/execute
 func (s *Service) CommunityInternalMarketInstallExecute(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[205](w, r)
+	s.runtime.Handlers[204](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/market-install/prepare
 func (s *Service) CommunityInternalMarketInstallPrepare(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[206](w, r)
+	s.runtime.Handlers[205](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/market-install/query
 func (s *Service) CommunityInternalMarketInstallQuery(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[207](w, r)
+	s.runtime.Handlers[206](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/market-install/read-authorize
 func (s *Service) CommunityInternalMarketInstallReadAuthorize(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[208](w, r)
+	s.runtime.Handlers[207](w, r)
 }
 
 //encore:api public raw sensitive method=POST path=/internal/platformconfig/authorize
 func (s *Service) CommunityInternalPlatformconfigAuthorize(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[209](w, r)
+	s.runtime.Handlers[208](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/metrics
 func (s *Service) CommunityMetrics(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[210](w, r)
+	s.runtime.Handlers[209](w, r)
 }
 
 //encore:api public raw sensitive method=GET,HEAD path=/metrics-viewer
 func (s *Service) CommunityMetricsViewer(w http.ResponseWriter, r *http.Request) {
-	s.runtime.Handlers[211](w, r)
+	s.runtime.Handlers[210](w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/swagger/*any
 func (s *Service) CommunitySwaggerAny(w http.ResponseWriter, r *http.Request) {
 	s.pathParams(r, "any")
-	s.runtime.Handlers[212](w, r)
+	s.runtime.Handlers[211](w, r)
 }
