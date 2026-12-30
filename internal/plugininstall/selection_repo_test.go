@@ -361,6 +361,15 @@ func TestDurableSelectionHeadCASRollbackNoOrphan(t *testing.T) {
 	}
 }
 
+func transientSQLiteLock(err error) bool {
+	var sqliteErr interface{ Code() int }
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	code := sqliteErr.Code() & 0xff
+	return code == 5 || code == 6 // SQLITE_BUSY / SQLITE_LOCKED, including extended codes
+}
+
 func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing.T) {
 	ctx := context.Background()
 	f := newSelectionDB(t, 1)
@@ -377,19 +386,77 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 	close(start)
 	wg.Wait()
 	winner := -1
+
 	for i, err := range results {
 		if err == nil {
 			if winner >= 0 {
 				t.Fatal("two independent DB handles won CAS")
 			}
 			winner = i
+		} else if !errors.Is(err, ErrSelectionConflict) && !transientSQLiteLock(err) {
+			t.Fatalf("unexpected SQLite contention error: %v", err)
 		}
 	}
-	if winner < 0 {
-		t.Fatalf("no winner: %v", results)
+	// Unlike PostgreSQL's row lock, simultaneous SQLite read-to-write
+	// escalation can return BUSY from both clients. Close both handles to
+	// release any driver transaction state, then reconcile durable state
+	// from independent reopened handles before deciding whether to retry.
+	firstPool, _ := f.db.DB()
+	secondPool, _ := secondDB.DB()
+	if err := firstPool.Close(); err != nil {
+		t.Fatal(err)
 	}
-	// A SQLite write-lock error is transient; retry the exact losing
-	// operation after winner settles and require the revision CAS conflict.
+	if err := secondPool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.db = openSelectionTestDB(t, f.path)
+	f.store = NewSelectionRepo(func() *gorm.DB { return f.db })
+	secondDB = openSelectionTestDB(t, f.path)
+	stores = []*SelectionRepo{f.store, NewSelectionRepo(func() *gorm.DB { return secondDB })}
+	heads, records := countRows(t, f.db, &selectionHead{}), countRows(t, f.db, &selectionRecord{})
+	if winner < 0 {
+		if !transientSQLiteLock(results[0]) || !transientSQLiteLock(results[1]) {
+			t.Fatalf("no winner: %v", results)
+		}
+		switch {
+		case heads == 0 && records == 0:
+			if _, err := stores[0].Begin(ctx, f.row.TenantID, inputs[0]); err != nil {
+				t.Fatalf("exact operation retry after SQLite lock: %v", err)
+			}
+			winner = 0
+			t.Log("both SQLite handles returned BUSY; reopened DB has zero state; one exact operation retry succeeded")
+		case heads == 1 && records == 1:
+			// A BUSY result around commit is uncertain. Only the exact
+			// durable pending record matching a submitted immutable
+			// operation can be reconciled by the same-operation replay.
+			s := mustSnapshot(t, f)
+			if s.Revision != 1 || s.Active != nil || s.Pending == nil {
+				t.Fatal("uncertain commit has inconsistent head")
+			}
+			for i, in := range inputs {
+				if s.Pending.OperationID == in.OperationID && s.Pending.PriorGeneration == in.PriorGeneration && s.Pending.Generation == in.Generation && s.Pending.Proof == in.Proof {
+					winner = i
+				}
+			}
+			if winner < 0 {
+				t.Fatal("uncertain commit did not match either submitted operation")
+			}
+			rec, err := stores[winner].Begin(ctx, f.row.TenantID, inputs[winner])
+			if err != nil || rec.ID != s.Pending.ID || mustSnapshot(t, f).Revision != 1 {
+				t.Fatalf("uncertain commit exact replay failed %v", err)
+			}
+			t.Log("both SQLite handles returned BUSY; reopened DB had one exact pending op; idempotent replay returned same durable record")
+		default:
+			t.Fatalf("uncertain SQLite commit orphan/duplicate head=%d, records=%d", heads, records)
+		}
+	}
+	s := mustSnapshot(t, f)
+	if s.Pending == nil || s.Pending.OperationID != inputs[winner].OperationID || s.Pending.Generation != inputs[winner].Generation || s.Pending.Proof != inputs[winner].Proof || s.Revision != 1 {
+		t.Fatal("successful/reconciled operation differs from durable pending proof")
+	}
+
+	// Retry the exact losing operation after winner settles and require the
+	// revision CAS conflict. This does not allow an alternate operation.
 	loser := 1 - winner
 	if _, err := stores[loser].Begin(ctx, f.row.TenantID, inputs[loser]); !errors.Is(err, ErrSelectionConflict) {
 		t.Fatalf("stale independent handle replay %v (initial %v)", err, results[loser])
@@ -416,4 +483,92 @@ func TestDurableSelectionIndependentSQLiteHandlesAndUniqueConstraints(t *testing
 	if countRows(t, f.db, &selectionRecord{}) != 1 {
 		t.Fatal("duplicate proof record inserted")
 	}
+}
+
+func TestDurableSelectionSQLiteExactRetryAfterRealWriterLock(t *testing.T) {
+	ctx := context.Background()
+	f := newSelectionDB(t, 1)
+	if err := f.db.Exec("PRAGMA busy_timeout=0").Error; err != nil {
+		t.Fatal(err)
+	}
+	second := openSelectionTestDB(t, f.path)
+	raw, _ := second.DB()
+	conn, err := raw.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// An explicit write reservation on the independent test-only DB handle
+	// forces a real SQLITE_BUSY on the selection transaction; no data change.
+	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	defer func() {
+		if held {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+	in := makeBegin(f, 0, 1, 2, proofFixture())
+	if _, err = f.store.Begin(ctx, f.row.TenantID, in); !transientSQLiteLock(err) {
+		t.Fatalf("expected actual SQLITE_BUSY/LOCKED, got %v", err)
+	}
+	if _, err = conn.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	held = false
+	if countRows(t, f.db, &selectionRecord{}) != 0 || countRows(t, f.db, &selectionHead{}) != 0 {
+		t.Fatal("blocked operation left partial state")
+	}
+	rec, err := f.store.Begin(ctx, f.row.TenantID, in)
+	if err != nil || rec.OperationID != in.OperationID || rec.Generation != in.Generation || rec.Proof != in.Proof {
+		t.Fatalf("exact same-request retry failed: %v", err)
+	}
+	if _, err = f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
+		t.Fatal("stale competing revision accepted", err)
+	}
+	if countRows(t, f.db, &selectionRecord{}) != 1 || mustSnapshot(t, f).Revision != 1 {
+		t.Fatal("retry created duplicate or wrong revision")
+	}
+	t.Log("actual SQLite writer lock -> transient BUSY -> zero head/record -> exact same op/proof/gen/revision retry PASS; stale competing CAS rejected")
+}
+
+func TestDurableSelectionSQLiteLostReplyReconcilesCommittedOneOne(t *testing.T) {
+	ctx := context.Background()
+	f := newSelectionDB(t, 1)
+	in := makeBegin(f, 0, 1, 2, proofFixture())
+	// Real SQLite commit, simulate caller losing the successful reply.
+	// This is not a claim that a real BUSY persisted after reconnect.
+	id := func() string {
+		r, err := f.store.Begin(ctx, f.row.TenantID, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}()
+	pool, _ := f.db.DB()
+	if err := pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.db = openSelectionTestDB(t, f.path)
+	f.store = NewSelectionRepo(func() *gorm.DB { return f.db })
+	// A fresh connection proves the actual durable 1/1 condition. Match the
+	// operation/proof/generation before replay; never invent a new operation.
+	s := mustSnapshot(t, f)
+	if countRows(t, f.db, &selectionHead{}) != 1 || countRows(t, f.db, &selectionRecord{}) != 1 ||
+		s.Revision != 1 || s.Pending == nil || s.Pending.ID != id || s.Pending.OperationID != in.OperationID ||
+		s.Pending.PriorGeneration != in.PriorGeneration || s.Pending.Generation != in.Generation || s.Pending.Proof != in.Proof {
+		t.Fatal("lost reply did not reconcile exact committed operation")
+	}
+	out, err := f.store.Begin(ctx, f.row.TenantID, in)
+	if err != nil || out.ID != id || out.ProofSHA256 != s.Pending.ProofSHA256 || mustSnapshot(t, f).Revision != 1 {
+		t.Fatalf("exact committed replay failed: %v", err)
+	}
+	if _, err = f.store.Begin(ctx, f.row.TenantID, makeBegin(f, 0, 1, 3, proofFixture())); !errors.Is(err, ErrSelectionConflict) {
+		t.Fatal("stale competing operation accepted", err)
+	}
+	if countRows(t, f.db, &selectionRecord{}) != 1 {
+		t.Fatal("lost reply replay duplicated durable record")
+	}
+	t.Log("actual durable 1/1 after reopen + simulated lost successful reply -> exact original operation replay, unchanged revision and record")
 }
