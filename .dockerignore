@@ -37,7 +37,7 @@
 !configs/messages.yaml
 !configs/messages_str.yaml
 !configs/rsa_key/
-!configs/rsa_key/private_key.pem
+configs/rsa_key/private_key.pem
 !configs/rsa_key/public.pem
 # Keep accidental local artifacts out even under source directories.
 **/__pycache__

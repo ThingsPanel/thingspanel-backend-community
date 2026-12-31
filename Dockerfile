@@ -34,8 +34,8 @@ COPY pkg/global/global.go ./pkg/global/global.go
 COPY static ./static
 COPY files/iphone-1.png files/iphone-2.png files/logo.png ./files/
 COPY configs/conf.yml configs/casbin.conf configs/messages.yaml configs/messages_str.yaml ./configs/
-COPY configs/rsa_key/private_key.pem configs/rsa_key/public.pem ./configs/rsa_key/
-RUN mkdir -p files/logs
+# The installer binds the instance-specific private key read-only.
+RUN mkdir -p files/logs configs/rsa_key
 EXPOSE 9999
 ENTRYPOINT [ "./ThingsPanel-Go" ]
 
