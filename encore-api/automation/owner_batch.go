@@ -2,10 +2,6 @@ package automation
 
 import (
 	"encoding/json"
-	"encore.app/automation/domain"
-	"encore.app/automation/ingress"
-	"encore.app/automation/runtime"
-	"encore.app/automation/store"
 	"hash/fnv"
 	"io"
 	"net/http"
@@ -13,6 +9,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"encore.app/automation/domain"
+	"encore.app/automation/runtime"
+	"encore.app/automation/store"
+
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation/ingress"
 )
 
 // OwnerTelemetryBatch accepts direct telemetry and status from the authenticated owner.

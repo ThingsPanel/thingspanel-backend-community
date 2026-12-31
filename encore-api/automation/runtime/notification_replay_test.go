@@ -10,6 +10,8 @@ import (
 	"encore.app/automation/domain"
 	"encore.app/automation/ports"
 	"encore.app/automation/store"
+
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -94,11 +96,11 @@ func TestNotificationRetryIsBoundedByExpiry(t *testing.T) {
 	now := time.Now()
 	end := now.Add(time.Hour)
 	for _, tc := range []struct{ attempt, seconds int }{{0, 5}, {1, 5}, {2, 10}, {5, 80}, {100, 160}} {
-		if delay := notificationRetryAt(now, end, tc.attempt).Sub(now); delay != time.Duration(tc.seconds)*time.Second {
+		if delay := alarms.NotificationRetryAt(now, end, tc.attempt).Sub(now); delay != time.Duration(tc.seconds)*time.Second {
 			t.Fatalf("attempt %d delay %v", tc.attempt, delay)
 		}
 	}
-	if !notificationRetryAt(now, now.Add(time.Second), 3).Equal(now.Add(time.Second)) {
+	if !alarms.NotificationRetryAt(now, now.Add(time.Second), 3).Equal(now.Add(time.Second)) {
 		t.Fatal("retry past expiry")
 	}
 }

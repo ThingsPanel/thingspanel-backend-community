@@ -10,39 +10,16 @@ import (
 	"time"
 
 	"encore.app/automation/domain"
+
 	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation/ingress"
 )
 
 // ---------------------------------------------------------------------------
 // Ingress
 // ---------------------------------------------------------------------------
 
-// IngestEvent is the durable receipt record. EventID is the dedupe identity.
-type IngestEvent struct {
-	EventID    string
-	TenantID   string
-	DeviceID   string
-	Signal     domain.SignalKind
-	Key        string
-	Value      any
-	Unit       string
-	Quality    domain.Quality
-	ObservedAt time.Time
-	Params     map[string]any
-	Source     string
-	// InputClass names the adapter that produced this event (telemetry,
-	// gateway_attribute, alarm, ...) so the explain view does not have to
-	// infer it from the signal.
-	InputClass string
-	// GatewayID is set when a gateway relayed the sample.
-	GatewayID string
-	// CausalRoot and CausalHop carry the alarm-driven chain origin and depth.
-	CausalRoot string
-	CausalHop  int
-	// Seq is the receipt order assigned by the store; it is read back when a
-	// receipt is replayed after a restart.
-	Seq int64
-}
+type IngestEvent = ingress.Event
 
 // Receipt is the outcome of an ingest attempt.
 type Receipt struct {

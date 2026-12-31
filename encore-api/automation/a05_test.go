@@ -6,9 +6,10 @@ import (
 	"time"
 
 	"encore.app/automation/domain"
-	"encore.app/automation/ingress"
 	"encore.app/automation/runtime"
 	"encore.app/automation/store"
+
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation/ingress"
 )
 
 // deliver runs an envelope through the adapter and then the runtime, exactly the

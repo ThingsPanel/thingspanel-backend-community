@@ -9,6 +9,7 @@ import (
 
 	"encore.app/automation/ports"
 	"encore.app/automation/store"
+
 	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
@@ -110,6 +111,10 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 			return false, result.State, "", result.Reason, err
 		}
 	}
+	if (!nativeAlarm || r.store.MySQL) && !r.Now().Before(expires) {
+		const reason = "notification_expired"
+		return false, "unresolved", "", reason, r.store.MarkOutbox(ctx, item.ID, "unresolved", "", reason, r.Now())
+	}
 	res, err := r.notif.Submit(ctx, ports.NotificationRequest{
 		TenantID: item.TenantID, PolicyID: p.PolicyID, UseDefault: p.UseDefault, GroupRevision: p.GroupRevision,
 		Subject: p.Subject, Text: p.Text, Variables: p.Vars,
@@ -137,85 +142,8 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 			return false, "unresolved", "", "incomplete_intake", r.store.MarkOutbox(ctx, item.ID, "unresolved", "", "incomplete_intake", r.Now())
 		}
 	}
-	switch res.State {
-	case ports.NotificationAccepted:
-		// handed_off is deliberately not "delivered": the core owns the message
-		// from here, and claiming more than that is how "已发送" ends up meaning
-		// nothing.
-		detail := map[string]any{
-			"reason": "handed_off_to_notification_core", "notification_id": res.NotificationID,
-			"delivery_ids": res.DeliveryIDs, "intake_status": res.Message,
-			"note": "已交给通知核心受理，不代表终端已收到",
-		}
-		body, _ := json.Marshal(detail)
-		_ = r.store.MarkOutboxWithDetail(ctx, item.ID, "handed_off", res.NotificationID, res.Message, body, r.Now())
-		r.confirmNotificationStep(ctx, item, "handed_off", detail)
-		return true, "handed_off", res.NotificationID, res.Message, nil
-
-	case ports.NotificationProviderUnknown:
-		// The core accepted but cannot say what the provider did. Resending from
-		// here would bypass the core, so the intent stops and stays visible.
-		detail := map[string]any{
-			"reason": "provider_outcome_unknown", "notification_id": res.NotificationID,
-			"delivery_ids": res.DeliveryIDs, "intake_status": res.Message,
-			"note": "通知核心已受理但供应商结果未知，不由本服务重发",
-		}
-		body, _ := json.Marshal(detail)
-		_ = r.store.MarkOutboxWithDetail(ctx, item.ID, "unresolved", res.NotificationID, res.Message, body, r.Now())
-		r.confirmNotificationStep(ctx, item, "provider_unknown", detail)
-		return false, "provider_unknown", res.NotificationID, res.Message, nil
-
-	case ports.NotificationFailed:
-		if p.UseDefault && res.Message == "no_default" && res.NotificationID != "" {
-			return false, "skipped", res.NotificationID, res.Message, r.store.MarkOutbox(ctx, item.ID, "skipped", res.NotificationID, res.Message, r.Now())
-		}
-		if res.NotificationID != "" {
-			detail := map[string]any{"reason": "notification_blocked", "notification_id": res.NotificationID,
-				"intake_status": "blocked", "blocked_reason": res.Message, "note": "通知计划被阻止，未生成投递"}
-			body, _ := json.Marshal(detail)
-			if err := r.store.MarkOutboxWithDetail(ctx, item.ID, "failed", res.NotificationID, res.Message, body, r.Now()); err != nil {
-				return false, "failed", res.NotificationID, res.Message, err
-			}
-			r.confirmNotificationStep(ctx, item, "failed", detail)
-			return false, "blocked", res.NotificationID, res.Message, nil
-		}
-		_ = r.store.MarkOutbox(ctx, item.ID, "failed", res.NotificationID, res.Message, r.Now())
-		return false, "failed", "", res.Message, nil
-
-	default:
-		// Acceptance unknown: the request may or may not have arrived. Replaying
-		// the same frozen intent with the same key is safe, and that is the only
-		// retry this service performs.
-		now := r.Now()
-		if !now.Before(expires) {
-			return false, "unresolved", "", res.Message, r.store.MarkOutbox(ctx, item.ID, "unresolved", "", res.Message, now)
-		}
-		return false, "acceptance_unknown", "", res.Message, r.store.MarkOutbox(ctx, item.ID, "dispatched", "", res.Message, notificationRetryAt(now, expires, item.Attempt))
-	}
-}
-
-func notificationRetryAt(now, expires time.Time, attempt int) time.Time {
-	if attempt > 6 {
-		attempt = 6
-	}
-	if attempt < 1 {
-		attempt = 1
-	}
-	next := now.Add(inFlightRetry << (attempt - 1))
-	if next.After(expires) {
-		return expires
-	}
-	return next
-}
-
-// confirmNotificationStep records the intake outcome on the step, so the run
-// detail shows "handed off to the notification core" instead of a bare success.
-func (r *Runtime) confirmNotificationStep(ctx context.Context, item *store.OutboxItem, status string, detail map[string]any) {
-	if item.StepID == "" {
-		return
-	}
-	body, _ := json.Marshal(detail)
-	_ = r.store.UpdateStepStatus(ctx, item.StepID, status, string(body))
+	step := alarms.StepAttempt{ID: item.ID, StepID: item.StepID, Attempt: item.Attempt, UseDefault: p.UseDefault, ExpiresAt: expires}
+	return step.Finish(ctx, r.store, alarms.StepResult{State: res.State, NotificationID: res.NotificationID, DeliveryIDs: res.DeliveryIDs, Message: res.Message}, r.Now())
 }
 
 // finishDispatch turns the owner's answer into an outbox state.

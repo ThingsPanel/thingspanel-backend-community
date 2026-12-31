@@ -12,6 +12,8 @@ import (
 	"encore.app/automation/domain"
 	"encore.app/automation/ports"
 	"encore.app/automation/store"
+
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
 // Run statuses. "partial" and "unknown" are first class so a 200 target fan-out
@@ -1032,11 +1034,16 @@ func (r *Runtime) enqueueAndDispatch(ctx context.Context, item *store.OutboxItem
 		return false, "unknown", "", "重复意图回读失败: " + err.Error(), err
 	}
 	if item.Kind == "notification" {
-		if existing.TenantID != item.TenantID || existing.RunID != item.RunID || existing.Kind != item.Kind {
+		if existing.TenantID != item.TenantID || existing.RunID != item.RunID || existing.Kind != item.Kind || existing.StepID != item.StepID {
 			return false, "failed", "", "通知意图与当前运行不匹配", nil
 		}
-		if existing.State == "handed_off" || existing.State == "unresolved" || existing.State == "failed" {
-			return r.restoreNotificationStep(ctx, item.StepID, existing)
+		receipt, err := alarms.ResumeStep(existing.State, existing.AcceptedRef, existing.LastError, existing.Payload)
+		if err != nil {
+			return false, "failed", "", "", err
+		}
+		if receipt.Status != "" {
+			err = r.store.UpdateStepStatus(ctx, item.StepID, receipt.Status, receipt.Detail)
+			return err == nil && receipt.State == "handed_off", receipt.State, existing.AcceptedRef, existing.LastError, err
 		}
 	}
 	switch existing.State {

@@ -14,17 +14,17 @@ import (
 	"sync"
 	"time"
 
-	"encore.dev/beta/errs"
-	"encore.dev/rlog"
-	"encore.dev/storage/sqldb"
-
 	"encore.app/automation/domain"
-	"encore.app/automation/ingress"
 	"encore.app/automation/ports"
 	"encore.app/automation/runtime"
 	"encore.app/automation/store"
 	"encore.app/l1-access/authn"
+
+	"encore.dev/beta/errs"
+	"encore.dev/rlog"
+	"encore.dev/storage/sqldb"
 	scene "github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation/ingress"
 )
 
 // db is the automation owner's own database. Every migration lives next to this

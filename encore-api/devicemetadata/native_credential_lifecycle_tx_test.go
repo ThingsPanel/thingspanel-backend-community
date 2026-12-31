@@ -77,7 +77,9 @@ func TestCredentialRotationRevocationAndRenumberAreDurableAndSafe(t *testing.T) 
 		return decodeCredentialSecretResponse(t, result.Body).Credential.ID
 	}
 	active, replacement, spare := newCredential("active"), newCredential("replacement"), newCredential("spare")
-	if _, err := db.Exec(ctx, `UPDATE device_credentials SET status='active',activated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, active); err != nil {
+	// Keep the synthetic activation at or after the stored creation time,
+	// even if the database clock moves backwards between fixture writes.
+	if _, err := db.Exec(ctx, `UPDATE device_credentials SET status='active',activated_at=GREATEST(clock_timestamp(),created_at) WHERE tenant_id=$1 AND id=$2`, tenantID, active); err != nil {
 		t.Fatalf("activate fixture credential: %v", err)
 	}
 	version := lifecycleDeviceVersion(t, ctx, tenantID, deviceID)

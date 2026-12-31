@@ -15,6 +15,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
 // ErrNotConfigured means the upstream owner is not reachable from this
@@ -546,11 +548,8 @@ func (h *HTTPNotificationOwner) Submit(ctx context.Context, req NotificationRequ
 // The community device list returns is_online as 0/1, not as a boolean, and it
 // exposes no capability list. Both are represented faithfully here instead of
 // being coerced into a convenient but wrong shape.
-type AlarmMetadata struct {
-	DeviceName, TemplateName string
-	Measurements             map[string]Measurement
-}
-type Measurement struct{ Name, Unit string }
+type AlarmMetadata = alarms.AlarmMetadata
+type Measurement = alarms.Measurement
 type AlarmDirectory interface {
 	AlarmMetadata(context.Context, string, string) (AlarmMetadata, error)
 }
