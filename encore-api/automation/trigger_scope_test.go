@@ -55,7 +55,7 @@ func TestTriggerScopeOmittedPreservesCrossDeviceRules(t *testing.T) {
 }
 
 func TestTriggerScopeEffectiveDeviceListMatchesRuntimeScope(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	d := e.baseDefinition()
 	d.TriggerScope = &domain.TriggerScope{DeviceConfigIDs: []string{"cfg-1"}}
 	rule := e.createRuleIn(serviceTestTenant, d)

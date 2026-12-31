@@ -1,10 +1,10 @@
 package automation
 
 import (
+	"context"
 	"strings"
 	"testing"
 
-	"encore.app/l1-access/authn"
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -14,9 +14,12 @@ import (
 	"encore.app/automation/ports"
 	"encore.app/automation/runtime"
 	"encore.app/automation/store"
+	"encore.app/l1-access/authn"
 )
 
-// Service tests run under an explicit tenant principal.
+// serviceTestTenant is the explicitly authenticated fixture tenant.
+// Every service-level test in this package shares it, so assertions are
+// written as deltas or filtered by device rather than as global counts.
 const serviceTestTenant = "test-tenant"
 
 // svc wires the service to this test's runtime. Tests in this package reach the
@@ -29,11 +32,36 @@ func (e *testEnv) svc() *Service {
 	return &Service{rt: e.rt}
 }
 
+// The service used to return a fabricated tenant outside an authenticated
+// request. Set a real Encore test principal only at the call sites that require
+// service-level authorization; runtime-only tests remain unauthenticated.
+func newAuthenticatedServiceEnv(t *testing.T) *testEnv {
+	t.Helper()
+	data := &authn.Data{UserID: runtime.NewID(), TenantID: serviceTestTenant, Roles: []string{"TENANT_ADMIN"}}
+	et.OverrideAuthInfo(auth.UID(data.UserID), data)
+	t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+	if tenant, err := mustTenant(); err != nil || tenant != serviceTestTenant {
+		t.Fatalf("authenticated service fixture not established: %v", err)
+	}
+	return newEnv(t)
+}
+
+func TestServiceRejectsMissingTenantIdentity(t *testing.T) {
+	et.OverrideAuthInfo("", nil)
+	defer et.OverrideAuthInfo("", nil)
+	service := &Service{}
+	if _, err := service.ListBlueprints(context.Background()); errs.Code(err) != errs.Unauthenticated {
+		t.Fatalf("anonymous blueprint listing should stay unauthenticated, got %v", err)
+	}
+	if _, err := mustTenant(); errs.Code(err) != errs.Unauthenticated {
+		t.Fatalf("missing identity must not fall back to a test tenant, got %v", err)
+	}
+}
+
 // templateDevice registers a device the template can be pointed at.
 //
 // TenantID is left empty on purpose: fakeDirectory treats an empty tenant as
-// visible to everyone, and the service-level endpoints run under the fixed
-// test tenant that authn hands back outside a real request.
+// visible to everyone, and the service-level endpoints use the explicit fixture tenant.
 func (e *testEnv) templateDevice(id string, capabilities ...string) string {
 	e.dir.devices[id] = ports.Device{ID: id, Name: "模板设备", Capabilities: capabilities}
 	return id
@@ -62,7 +90,7 @@ func (e *testEnv) activeEpisodes(policyKey string) int {
 }
 
 func TestAutomationTemplatesAreListedWithTheirParameters(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	resp, err := e.svc().ListBlueprints(e.ctx())
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -100,7 +128,7 @@ func TestAutomationTemplatesAreListedWithTheirParameters(t *testing.T) {
 }
 
 func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("bp-dev-1")
 
 	rule, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
@@ -142,7 +170,7 @@ func TestATemplateCreatesAnOrdinaryRulePlusAnOrigin(t *testing.T) {
 }
 
 func TestHistoricalAlarmTemplateKeepsItsOriginWithoutOfferingAnUpgrade(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	def := e.alarmDefinition()
 	def.Normalize()
 	rule := &store.Rule{
@@ -168,7 +196,7 @@ func TestHistoricalAlarmTemplateKeepsItsOriginWithoutOfferingAnUpgrade(t *testin
 }
 
 func TestAHandWrittenRuleHasNoOriginAndCannotBeUpgraded(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	def := domain.Definition{
 		Kind:  domain.KindAutomation,
 		Mode:  domain.ModeSingle,
@@ -216,7 +244,7 @@ func TestAHandWrittenRuleHasNoOriginAndCannotBeUpgraded(t *testing.T) {
 }
 
 func TestAnUnknownDeviceIsRefusedAtInstantiation(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	before := e.ruleCount()
 	_, err := e.svc().InstantiateBlueprint(e.ctx(), "motion_then_light_off",
 		&InstantiateBlueprintRequest{Values: map[string]string{"device": "no-such-device"}})
@@ -232,7 +260,7 @@ func TestAnUnknownDeviceIsRefusedAtInstantiation(t *testing.T) {
 }
 
 func TestAMissingCapabilityIsRefusedOnlyWhenTheDirectoryKnows(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 
 	// The directory knows this device's capabilities and they do not include a
 	// motion sensor. Creating the rule anyway would produce something that can
@@ -276,7 +304,7 @@ func TestAMissingCapabilityIsRefusedOnlyWhenTheDirectoryKnows(t *testing.T) {
 }
 
 func TestPreviewCreatesNothing(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("bp-dev-9")
 	before := e.ruleCount()
 
@@ -298,7 +326,7 @@ func TestPreviewCreatesNothing(t *testing.T) {
 }
 
 func TestPreviewReportsEveryFieldProblemAtOnce(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	prev, err := e.svc().PreviewBlueprint(e.ctx(), &BlueprintPreviewRequest{
 		Key:    "motion_then_light_off",
 		Values: map[string]string{"bad_key": "abc", "hold": "soon"},

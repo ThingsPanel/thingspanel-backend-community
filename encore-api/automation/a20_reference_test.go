@@ -173,7 +173,7 @@ func (e *testEnv) storedDeleteReason(tenant, ruleID string) string {
 // deleting configuration stops what would happen next, and leaves an answer to
 // "why did this stop".
 func TestDeletingARuleStopsItsBindingsAndSaysWhyItWent(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-del-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "门口高温", thresholdRule(dev, "30", 0))
 	binding := e.bind(rule, "device", dev, map[string]string{"limit": "30"})
@@ -207,7 +207,7 @@ func TestDeletingARuleStopsItsBindingsAndSaysWhyItWent(t *testing.T) {
 // TestDeletingARuleLeavesNoGhostTimer is the "无幽灵 timer" criterion: a window
 // that was open when the rule went away must not fire later.
 func TestDeletingARuleLeavesNoGhostTimer(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-timer-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "持续高温", thresholdRule(dev, "30", time.Minute))
 	e.bind(rule, "device", dev, map[string]string{"limit": "30"})
@@ -241,7 +241,7 @@ func TestDeletingARuleLeavesNoGhostTimer(t *testing.T) {
 // keeps the past. A run that happened while the rule existed must still say
 // what it did and under which parameter values.
 func TestADeletedRulesRunsStillExplainThemselves(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-hist-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会留痕的规则", thresholdRule(dev, "30", 0))
 	e.bind(rule, "device", dev, map[string]string{"limit": "30"})
@@ -274,7 +274,7 @@ func TestADeletedRulesRunsStillExplainThemselves(t *testing.T) {
 // that would have been broken — a bare "in use" would leave the operator
 // hunting.
 func TestDeletingAReferencedRuleIsRefusedAndNamesTheReferencer(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-ref-" + runtime.NewID()[:8])
 	target := e.createNamedRuleIn(serviceTestTenant, "被调用的场景", thresholdRule(dev, "30", 0))
 	caller := e.createNamedRuleIn(serviceTestTenant, "调用它的场景", sceneCalling(dev, target.ID))
@@ -301,7 +301,7 @@ func TestDeletingAReferencedRuleIsRefusedAndNamesTheReferencer(t *testing.T) {
 // choose to break a reference. The difference between "chose to" and "did not
 // notice" has to survive in the row.
 func TestForcedDeleteRecordsThatTheReferenceWasLeftBroken(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-force-" + runtime.NewID()[:8])
 	target := e.createNamedRuleIn(serviceTestTenant, "被强删的场景", thresholdRule(dev, "30", 0))
 	e.createNamedRuleIn(serviceTestTenant, "仍然指向它的场景", sceneCalling(dev, target.ID))
@@ -322,7 +322,7 @@ func TestForcedDeleteRecordsThatTheReferenceWasLeftBroken(t *testing.T) {
 // from the auth layer, so a rule id from elsewhere must look like it does not
 // exist rather than like something that can be deleted.
 func TestAnotherTenantCannotDeleteThisTenantsRule(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	// e.tenant is deliberately not the tenant the service runs under.
 	foreign := e.createRule(thresholdRule(e.dev1, "30", 0))
 
@@ -341,7 +341,7 @@ func TestAnotherTenantCannotDeleteThisTenantsRule(t *testing.T) {
 // TestTheReconciliationReportsOrphansWithoutTouchingThem: opening a page must
 // not delete anything. The dry run is the default on purpose.
 func TestTheReconciliationReportsOrphansWithoutTouchingThem(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	gone := "dev-a20-gone-" + runtime.NewID()[:8]
 	rule := e.createNamedRuleIn(serviceTestTenant, "指向已删设备", thresholdRule(gone, "30", 0))
 	binding := e.bind(rule, "device", gone, map[string]string{"limit": "30"})
@@ -369,7 +369,7 @@ func TestTheReconciliationReportsOrphansWithoutTouchingThem(t *testing.T) {
 // TestTheReconciliationDetachesWhenAskedTo is the other half: the same call with
 // apply=true actually stops them.
 func TestTheReconciliationDetachesWhenAskedTo(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	gone := "dev-a20-gone2-" + runtime.NewID()[:8]
 	rule := e.createNamedRuleIn(serviceTestTenant, "指向已删设备2", thresholdRule(gone, "30", 0))
 	binding := e.bind(rule, "device", gone, map[string]string{"limit": "30"})
@@ -395,7 +395,7 @@ func TestTheReconciliationDetachesWhenAskedTo(t *testing.T) {
 // "directory is down" are different facts. Treating the second as the first
 // would detach every binding in the tenant during a directory outage.
 func TestTheReconciliationRefusesToGuessWhenTheDirectoryFails(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-ok-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "正常绑定", thresholdRule(dev, "30", 0))
 	binding := e.bind(rule, "device", dev, map[string]string{"limit": "30"})
@@ -427,7 +427,7 @@ func TestTheReconciliationRefusesToGuessWhenTheDirectoryFails(t *testing.T) {
 // as narrow as the problem. Dropping every deadline of the device would turn a
 // reconciliation into data loss for the rules that are still fine.
 func TestAGhostWindowIsClearedOnlyForTheRuleThatLostItsBinding(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-two-" + runtime.NewID()[:8])
 	kept := e.createNamedRuleIn(serviceTestTenant, "仍然有效的规则", thresholdRule(dev, "30", time.Minute))
 	broken := e.createNamedRuleIn(serviceTestTenant, "失去绑定的规则", thresholdRule(dev, "50", time.Minute))
@@ -477,7 +477,7 @@ func TestAGhostWindowIsClearedOnlyForTheRuleThatLostItsBinding(t *testing.T) {
 // not silently orphan the values three devices were using. The editor asks
 // first, and the answer says which scope is the problem.
 func TestARevisionThatBreaksABindingIsBlockedBeforeItIsSaved(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a20-rev-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "要改的规则", thresholdRule(dev, "30", 0))
 	e.bind(rule, "device", dev, map[string]string{"limit": "50"})

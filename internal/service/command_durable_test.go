@@ -194,9 +194,18 @@ func TestCommandFingerprintSnapshotLegacyJSONIsStable(t *testing.T) {
 	if got := effectiveMappingVersion(""); got != "standard-v1" {
 		t.Fatalf("legacy prepared command mapping version=%q, want standard-v1", got)
 	}
+	// The persisted downlink.Message has no JSON tags; v1.4.9's actual
+	// encoding/json writer emitted DeviceID (not the API's device_id).
+	// Exercise that wire shape and strict decoder, not an invented API field.
 	var prepared brokercommands.PreparedCommand
-	if err := json.Unmarshal([]byte(`{"message":{"device_id":"device-1"}}`), &prepared); err != nil {
+	if err := json.Unmarshal([]byte(`{"message":{"DeviceID":"device-1","DeviceNumber":"number-1","DeviceType":"1","DeviceConfigID":"config-1","Type":"command","Data":{"method":"switch","params":{"value":true}},"Topic":"","TopicPrefix":"","MessageID":"message-1"},"encoded":"AQ==","configuration_sha256":"old-sha"}`), &prepared); err != nil {
 		t.Fatal(err)
+	}
+	if prepared.Message.DeviceID != "device-1" || prepared.Message.DeviceNumber != "number-1" || prepared.Message.MessageID != "message-1" || len(prepared.Encoded) != 1 {
+		t.Fatal("legacy persisted command identity or bytes were lost")
+	}
+	if err := json.Unmarshal([]byte(`{"message":{"device_id":"device-1"}}`), &brokercommands.PreparedCommand{}); err == nil {
+		t.Fatal("accepted unknown nested API field in persisted command envelope")
 	}
 	if got := effectiveMappingVersion(prepared.MappingVersion); got != "standard-v1" {
 		t.Fatalf("prepared command without new field maps to %q, want standard-v1", got)

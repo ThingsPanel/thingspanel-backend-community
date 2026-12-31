@@ -72,7 +72,7 @@ func (e *testEnv) exportOne(rule *store.Rule, extra ...string) *bundle.Manifest 
 // TestThePackageCarriesTheRulesButNotTheDevices is the core promise: a package
 // describes what it needs, not which row it came from.
 func TestThePackageCarriesTheRulesButNotTheDevices(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-1-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "高温通知", notifyRule(dev, "pol-local-secret"))
 	e.bind(rule, "device", dev, nil)
@@ -113,7 +113,7 @@ func TestThePackageCarriesTheRulesButNotTheDevices(t *testing.T) {
 // TestAPackageThatReferencesSomethingOutsideItselfIsRefused: an edge that leaves
 // the package becomes a step that can never succeed.
 func TestAPackageThatReferencesSomethingOutsideItselfIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-2-" + runtime.NewID()[:8])
 	target := e.createNamedRuleIn(serviceTestTenant, "被引用的场景", thresholdRule(dev, "30", 0))
 	caller := e.createNamedRuleIn(serviceTestTenant, "调用者", sceneCalling(dev, target.ID))
@@ -144,7 +144,7 @@ func TestAPackageThatReferencesSomethingOutsideItselfIsRefused(t *testing.T) {
 // TestImportingTheSamePackageTwiceCreatesItOnce is the "重复导入不重复建资源"
 // criterion, checked the only way that means anything: count the rules.
 func TestImportingTheSamePackageTwiceCreatesItOnce(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-3-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "要搬走的规则", notifyRule(dev, "pol-a21-3"))
 	e.bind(rule, "device", dev, nil)
@@ -191,7 +191,7 @@ func TestImportingTheSamePackageTwiceCreatesItOnce(t *testing.T) {
 // TestAnUnmappedRoleIsRefusedAndCreatesNothing: a package that needs a device
 // cannot be imported into an environment that has not chosen one.
 func TestAnUnmappedRoleIsRefusedAndCreatesNothing(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-4-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "需要设备的规则", notifyRule(dev, "pol-a21-4"))
 	e.bind(rule, "device", dev, nil)
@@ -237,7 +237,7 @@ func TestAnUnmappedRoleIsRefusedAndCreatesNothing(t *testing.T) {
 // TestAFailedImportIsNotReportedAsDoneAndResumes: "半途重启" and "失败不显示完成"
 // in one test. The row keeps the mapping, so a retry continues.
 func TestAFailedImportIsNotReportedAsDoneAndResumes(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-5-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会失败的导入", notifyRule(dev, "pol-a21-5"))
 	e.bind(rule, "device", dev, nil)
@@ -308,7 +308,7 @@ func TestAFailedImportIsNotReportedAsDoneAndResumes(t *testing.T) {
 // TestAnOptionalSlotLeftUnansweredMeansNoNotification: declining is a decision,
 // not a silent fallback to the exporter's policy.
 func TestAnOptionalSlotLeftUnansweredMeansNoNotification(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-6-" + runtime.NewID()[:8])
 
 	// An alarm policy: the episode still opens even if nobody is told, so its
@@ -359,7 +359,7 @@ func TestAnOptionalSlotLeftUnansweredMeansNoNotification(t *testing.T) {
 // TestAPackageWithACredentialInAWebhookIsRefused: credentials belong to an
 // environment, not to a template.
 func TestAPackageWithACredentialInAWebhookIsRefused(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-7-" + runtime.NewID()[:8])
 	def := thresholdRule(dev, "30", 0)
 	def.Steps[0].Value = "https://hooks.example.com/notify?token=abc123"
@@ -380,7 +380,7 @@ func TestAPackageWithACredentialInAWebhookIsRefused(t *testing.T) {
 // TestAnOldPackageWithoutRolesOrSlotsStillImports: packages published before
 // this task existed have no manifest sections at all. They must keep working.
 func TestAnOldPackageWithoutRolesOrSlotsStillImports(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-8-" + runtime.NewID()[:8])
 	def := thresholdRule(dev, "30", 0)
 	def.Normalize()
@@ -412,7 +412,7 @@ func TestAnOldPackageWithoutRolesOrSlotsStillImports(t *testing.T) {
 // TestTheImportWritesThePackageFormHashSoASecondRunIsANoOp: without the stored
 // package hash, every re-import would look like a change and bump the revision.
 func TestTheImportWritesThePackageFormHashSoASecondRunIsANoOp(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a21-9-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会重复导入的规则", notifyRule(dev, "pol-a21-9"))
 	e.bind(rule, "device", dev, nil)
@@ -461,7 +461,7 @@ func TestTheImportWritesThePackageFormHashSoASecondRunIsANoOp(t *testing.T) {
 // TestTheBindingSurvivesTheImport: a package's per-device values must land on
 // the device the importer chose, not on the exporter's device.
 func TestTheBindingSurvivesTheImport(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	source := e.templateDevice("dev-a21-src-" + runtime.NewID()[:8])
 	dest := e.templateDevice("dev-a21-dst-" + runtime.NewID()[:8])
 

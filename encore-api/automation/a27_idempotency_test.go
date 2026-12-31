@@ -39,7 +39,7 @@ func (e *testEnv) outboxCountFor(runID string) int {
 // TestARetriedRunIsTheSameRun: the assistant that timed out and tried again
 // must not turn the door a second time.
 func TestARetriedRunIsTheSameRun(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-run-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "门口灯", thresholdRule(dev, "30", 0))
 
@@ -66,7 +66,7 @@ func TestARetriedRunIsTheSameRun(t *testing.T) {
 // TestADifferentKeyIsADifferentRun: dedupe must not swallow a legitimate second
 // press of the button.
 func TestADifferentKeyIsADifferentRun(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-two-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "门口灯", thresholdRule(dev, "30", 0))
 
@@ -89,7 +89,7 @@ func TestADifferentKeyIsADifferentRun(t *testing.T) {
 // TestARunWithoutAKeyStillRuns: the web page's "run now" button sends no key
 // and must keep working exactly as before.
 func TestARunWithoutAKeyStillRuns(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-nokey-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "门口灯", thresholdRule(dev, "30", 0))
 
@@ -109,7 +109,7 @@ func TestARunWithoutAKeyStillRuns(t *testing.T) {
 // TestARetriedCreateMakesOneRule: a client that never saw the response must not
 // come back with two rules that look identical in the list.
 func TestARetriedCreateMakesOneRule(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-create-" + runtime.NewID()[:8])
 	before := e.ruleCount()
 
@@ -136,7 +136,7 @@ func TestARetriedCreateMakesOneRule(t *testing.T) {
 // retry fails the version check, and the user is told a colleague changed the
 // rule when nobody did.
 func TestARetriedSaveDoesNotLookLikeSomebodyElseEditedIt(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-save-" + runtime.NewID()[:8])
 	rule := e.createNamedRuleIn(serviceTestTenant, "会被改的规则", thresholdRule(dev, "30", 0))
 
@@ -180,7 +180,7 @@ func TestAFailedRequestIsNotRemembered(t *testing.T) {
 // cached answer must not be replayed once the rule behind it is gone, or the
 // API reports success while the rule list stays empty.
 func TestACreateAfterADeleteIsNotAnsweredByAGhost(t *testing.T) {
-	e := newEnv(t)
+	e := newAuthenticatedServiceEnv(t)
 	dev := e.templateDevice("dev-a27-ghost-" + runtime.NewID()[:8])
 	req := &CreateRuleRequest{
 		Name: "删了又建的规则", Definition: thresholdRule(dev, "30", 0), RequestID: "ghost-k1",
