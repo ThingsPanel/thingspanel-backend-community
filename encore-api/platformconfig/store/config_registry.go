@@ -13,7 +13,7 @@ import (
 )
 
 // Device configurations are foreign-key targets for imported devices. They
-// are not native access templates. Keep protocol JSON and secrets write-only.
+// are not native access templates. Keep protocol JSON write-only. Community registration never issues template secrets.
 type ConfigRegistration struct {
 	Name             string  `json:"name"`
 	DeviceType       string  `json:"deviceType"`
@@ -100,7 +100,7 @@ func (s *LoginStore) RegisterConfig(ctx context.Context, tenant string, in Confi
 			}
 		}
 		now := time.Now().UTC()
-		values := map[string]any{"id": id, "tenant_id": tenant, "name": in.Name, "device_type": in.DeviceType, "device_template_id": in.DeviceTemplateID, "protocol_type": in.ProtocolType, "voucher_type": in.VoucherType, "device_conn_type": in.DeviceConnType, "description": in.Description, "remark": in.Remark, "protocol_config": protocol, "additional_info": additional, "created_at": now, "updated_at": now, "template_secret": uuid.NewString(), "auto_register": 0}
+		values := map[string]any{"id": id, "tenant_id": tenant, "name": in.Name, "device_type": in.DeviceType, "device_template_id": in.DeviceTemplateID, "protocol_type": in.ProtocolType, "voucher_type": in.VoucherType, "device_conn_type": in.DeviceConnType, "description": in.Description, "remark": in.Remark, "protocol_config": protocol, "additional_info": additional, "created_at": now, "updated_at": now}
 		if err := tx.Table("device_configs").Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).Create(values).Error; err != nil {
 			return err
 		}

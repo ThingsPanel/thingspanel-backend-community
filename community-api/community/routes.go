@@ -97,7 +97,6 @@ var operations = map[string]bool{
 	"PUT /api/v1/device":                                               true,
 	"DELETE /api/v1/device/:id":                                        true,
 	"PUT /api/v1/device/active":                                        true,
-	"POST /api/v1/device/auth":                                         true,
 	"GET /api/v1/device/check/:deviceNumber":                           true,
 	"GET /api/v1/device/connect/form":                                  true,
 	"GET /api/v1/device/connect/info":                                  true,
@@ -660,11 +659,6 @@ func (s *Service) CommunityDeviceSuffix(w http.ResponseWriter, r *http.Request) 
 //encore:api public raw sensitive method=PUT path=/api/v1/device/active
 func (s *Service) CommunityDeviceActive(w http.ResponseWriter, r *http.Request) {
 	s.execute("/api/v1/device/active", w, r)
-}
-
-//encore:api public raw sensitive method=POST path=/api/v1/device/auth
-func (s *Service) CommunityDeviceAuth(w http.ResponseWriter, r *http.Request) {
-	s.execute("/api/v1/device/auth", w, r)
 }
 
 //encore:api public raw sensitive method=GET path=/api/v1/device/check/:deviceNumber

@@ -197,46 +197,6 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/api/v1/device/auth": {
-            "post": {
-                "description": "实现一型一密认证机制，设备通过此接口获取凭证",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "设备认证"
-                ],
-                "summary": "设备动态认证",
-                "parameters": [
-                    {
-                        "description": "认证请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/model.DeviceAuthReq"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "成功",
-                        "schema": {
-                            "$ref": "#/definitions/model.DeviceAuthRes"
-                        }
-                    },
-                    "400": {
-                        "description": "错误响应",
-                        "schema": {
-                            "$ref": "#/definitions/errcode.Error"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/device/check/{deviceNumber}": {
             "get": {
                 "tags": [
@@ -752,48 +712,6 @@ const docTemplate = `{
                 "alarm_device_total": {
                     "description": "告警设备数量",
                     "type": "integer"
-                }
-            }
-        },
-        "model.DeviceAuthReq": {
-            "type": "object",
-            "required": [
-                "device_number",
-                "template_secret"
-            ],
-            "properties": {
-                "device_name": {
-                    "description": "设备名称(可选)",
-                    "type": "string",
-                    "maxLength": 255
-                },
-                "device_number": {
-                    "description": "设备唯一标识",
-                    "type": "string",
-                    "maxLength": 255
-                },
-                "product_key": {
-                    "description": "产品密钥(可选，用于产品关联)",
-                    "type": "string",
-                    "maxLength": 255
-                },
-                "template_secret": {
-                    "description": "模板密钥",
-                    "type": "string",
-                    "maxLength": 255
-                }
-            }
-        },
-        "model.DeviceAuthRes": {
-            "type": "object",
-            "properties": {
-                "device_id": {
-                    "description": "设备ID",
-                    "type": "string"
-                },
-                "voucher": {
-                    "description": "设备凭证",
-                    "type": "string"
                 }
             }
         },

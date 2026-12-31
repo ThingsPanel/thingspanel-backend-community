@@ -42,7 +42,6 @@ type ServiceGroup struct {
 	OpenAPIKey
 	MessagePush
 	SystemMonitor
-	DeviceAuth
 	DeviceTopicMapping
 	DashboardMenu
 	MarketBundlePublish

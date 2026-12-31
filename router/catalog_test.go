@@ -36,6 +36,11 @@ func TestCommunityOperationSelection(t *testing.T) {
 			}
 		})
 	}
+	retired := httptest.NewRecorder()
+	mux.ServeHTTP(retired, httptest.NewRequest("POST", "/api/v1/device/auth", nil))
+	if retired.Header().Get("Selected") != "" {
+		t.Fatal("community must not expose template-secret device authentication")
+	}
 	for _, route := range routes {
 		parts := strings.Split(route.Path, "/")
 		for i, part := range parts {
