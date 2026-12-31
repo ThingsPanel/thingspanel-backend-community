@@ -63,14 +63,14 @@ require (
 
 require (
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0
-	github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration v0.0.0-20261231080628-3e3151c4947d
-	github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation v0.0.0-20261231080628-3e3151c4947d
+	github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration v0.0.0-20261231082556-d78bcb0835df
+	github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation v0.0.0-20261231082556-d78bcb0835df
 	gorm.io/driver/mysql v1.5.2
 	gorm.io/driver/postgres v1.5.6
 	gorm.io/gorm v1.25.7
