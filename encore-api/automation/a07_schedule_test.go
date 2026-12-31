@@ -29,6 +29,12 @@ func (e *testEnv) createSchedule(ruleID string, spec domain.ScheduleSpec) *store
 	if err != nil {
 		e.t.Fatalf("schedule spec is not schedulable: %v", err)
 	}
+	// A worker claims due rows against PostgreSQL time. Seed a due occurrence
+	// instead of moving just the in-process clock into the future.
+	if spec.Kind == domain.ScheduleCron {
+		due := e.now
+		sc.NextFireAt = &due
+	}
 	if err := e.st.CreateSchedule(e.ctx(), sc); err != nil {
 		e.t.Fatalf("create schedule: %v", err)
 	}
@@ -65,13 +71,23 @@ func (e *testEnv) fireStates(scheduleID string) []string {
 	return out
 }
 
-// forceDue rewinds the due time, which is how a test replays the same instant a
-// second time. It is the only way to exercise the duplicate path deterministically.
+// forceDue rewinds the due time for a delayed tick or a replay.
 func (e *testEnv) forceDue(scheduleID string, due time.Time) {
 	e.t.Helper()
 	if err := e.st.AdvanceSchedule(e.ctx(), scheduleID, &due, e.now); err != nil {
 		e.t.Fatalf("force due: %v", err)
 	}
+}
+
+// missedWindow puts 29 one-minute occurrences strictly between the stored
+// instant and the current database time. Both workers see the same outage.
+func (e *testEnv) missedWindow(id string) {
+	e.t.Helper()
+	if err := e.st.DB.QueryRowContext(e.ctx(), "SELECT clock_timestamp()").Scan(&e.now); err != nil {
+		e.t.Fatalf("read scheduler clock: %v", err)
+	}
+	e.now = e.now.UTC()
+	e.forceDue(id, e.now.Truncate(time.Minute).Add(-29*time.Minute))
 }
 
 // ---------------------------------------------------------------------------
@@ -467,10 +483,7 @@ func TestMisfireSkipReplaysNoCommands(t *testing.T) {
 		Kind: domain.ScheduleCron, Cron: "* * * * *", Timezone: "UTC",
 		Misfire: domain.MisfireSkip,
 	})
-	due := *sc.NextFireAt
-
-	// The process was down for half an hour.
-	e.now = due.Add(30 * time.Minute)
+	e.missedWindow(sc.ID)
 	res, err := e.rt.Tick(e.ctx())
 	if err != nil {
 		t.Fatalf("tick: %v", err)
@@ -516,9 +529,7 @@ func TestMisfireRunOnceCatchesUpExactlyOnce(t *testing.T) {
 		Kind: domain.ScheduleCron, Cron: "* * * * *", Timezone: "UTC",
 		Misfire: domain.MisfireRunOnce,
 	})
-	due := *sc.NextFireAt
-
-	e.now = due.Add(30 * time.Minute)
+	e.missedWindow(sc.ID)
 	if _, err := e.rt.Tick(e.ctx()); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
@@ -541,9 +552,7 @@ func TestSlightlyLateTickStillRuns(t *testing.T) {
 	sc := e.createSchedule(rule.ID, domain.ScheduleSpec{
 		Kind: domain.ScheduleCron, Cron: "*/5 * * * *", Timezone: "UTC",
 	})
-	due := *sc.NextFireAt
-
-	e.now = due.Add(3 * time.Second)
+	e.forceDue(sc.ID, e.now.Add(-3*time.Second))
 	if _, err := e.rt.Tick(e.ctx()); err != nil {
 		t.Fatalf("tick: %v", err)
 	}
@@ -564,7 +573,8 @@ func TestSlightlyLateTickStillRuns(t *testing.T) {
 func TestOneOffFiresOnceAndStops(t *testing.T) {
 	e := newEnv(t)
 	rule := e.createRule(e.baseDefinition())
-	runAt := e.now.Add(10 * time.Minute)
+	runAt := e.now
+	e.now = runAt.Add(-10 * time.Minute)
 	sc := e.createSchedule(rule.ID, domain.ScheduleSpec{
 		Kind: domain.ScheduleOnce, RunAt: runAt, Timezone: "UTC",
 	})
