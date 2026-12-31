@@ -77,3 +77,19 @@ func TestCredentialLeaseEndpointsRequireInstalledBrokerIdentity(t *testing.T) {
 		t.Fatal("unauthenticated ACK reached repository")
 	}
 }
+
+func TestCredentialLeaseReadyChallengeRejectsLegacyOwner(t *testing.T) {
+	repo := &leaseProtocolRepository{fakeRepository: &fakeRepository{}}
+	owner, err := NewOwner(repo, Config{Tokens: []TokenBinding{{Token: testToken(), BrokerCell: "community", BrokerInstance: "node-1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/v1/credential-leases/ready", strings.NewReader(`{"broker_cell":"community","broker_instance":"node-1"}`))
+	req.Header.Set("Authorization", "Bearer "+testToken())
+	req.Header.Set("X-TP-Lease-Challenge", "123")
+	res := httptest.NewRecorder()
+	owner.Handler().ServeHTTP(res, req)
+	if res.Code != 503 || res.Header().Get("X-TP-Device-Leases") != "" {
+		t.Fatalf("legacy owner passed challenge: status=%d header=%q", res.Code, res.Header().Get("X-TP-Device-Leases"))
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	bc "project/internal/brokercontract"
 	"project/internal/brokermapper"
+	"strconv"
 	"time"
 )
 
@@ -70,7 +71,39 @@ func (r *GormRepository) RecordCredentialLease(ctx context.Context, req bc.AuthR
 				AND d.is_enabled = 'enabled' AND broker_safe_voucher_v1(d.voucher) = ?::jsonb`, string(raw)).
 			Where("r.device_id = ?", grant.Principal.DeviceID).Take(&registered).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
+			// Unregistered devices still need a post-lock credential check so a
+			// concurrent rotation cannot produce a stale broker lease.
+			var current struct {
+				Voucher string
+				Matches bool
+			}
+			result := tx.Raw(`SELECT d.voucher, broker_safe_voucher_v1(d.voucher) = ?::jsonb AS matches
+                FROM devices d WHERE d.id=? AND d.tenant_id=? AND d.is_enabled='enabled' AND d.activate_flag='active'`, string(raw), grant.Principal.DeviceID, grant.Principal.TenantID).Scan(&current)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 || !current.Matches {
+				return ErrBindingConflict
+			}
+			registered.Voucher = current.Voucher
+			digest := sha256.Sum256([]byte(current.Voucher))
+			registered.VoucherSHA256 = hex.EncodeToString(digest[:])
+			registered.TenantID = grant.Principal.TenantID
+			registered.Active = true
+			var config struct {
+				Pending        bool
+				DeviceConfigID string
+			}
+			configErr := tx.Table("native_runtime_configurations").Where("device_id=?", grant.Principal.DeviceID).Take(&config).Error
+			if configErr != nil && !errors.Is(configErr, gorm.ErrRecordNotFound) {
+				return configErr
+			}
+			if configErr == nil {
+				registered.HasConfig = true
+				registered.Pending = config.Pending
+				registered.DeviceConfigID = config.DeviceConfigID
+			}
+			err = nil
 		}
 		if err != nil {
 			return err
@@ -140,6 +173,19 @@ func (h *Handler) credentialLeaseAck(w http.ResponseWriter, r *http.Request) {
 func (r *GormRepository) CredentialLeasesReady(ctx context.Context) error {
 	return r.quietDB(ctx).Exec("SELECT 1 FROM native_runtime_credential_leases LIMIT 0").Error
 }
+
+// The owner proves that it sees a transaction-scoped challenge in the same
+// database. A legacy owner cannot return the response header.
+var leaseStartedAt = time.Now()
+
+func (r *GormRepository) observesLeaseChallenge(ctx context.Context, challenge int32) bool {
+	var seen bool
+	err := r.quietDB(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM pg_locks
+        WHERE locktype='advisory' AND granted AND classid=72311032 AND objsubid=2
+        AND objid=?::oid AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))`, challenge).Scan(&seen).Error
+	return err == nil && seen
+}
+
 func (h *Handler) credentialLeaseReady(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", 405)
@@ -164,6 +210,16 @@ func (h *Handler) credentialLeaseReady(w http.ResponseWriter, r *http.Request) {
 	if !ok || repo.CredentialLeasesReady(r.Context()) != nil {
 		http.Error(w, "lease contract unavailable", 503)
 		return
+	}
+	if value := r.Header.Get("X-TP-Lease-Challenge"); value != "" {
+		challenge, err := strconv.ParseInt(value, 10, 32)
+		db, isGorm := repo.(*GormRepository)
+		if err != nil || challenge <= 0 || !isGorm || time.Since(leaseStartedAt) < DefaultGrantTTL+5*time.Second || !db.observesLeaseChallenge(r.Context(), int32(challenge)) {
+			http.Error(w, "lease coverage not established", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("X-TP-Device-Leases", "v1:"+value)
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "ready": true})

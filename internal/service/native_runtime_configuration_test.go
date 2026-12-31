@@ -90,6 +90,25 @@ func TestNativeRuntimeConfigurationPostgresProjectionAndLeaseFence(t *testing.T)
 		}
 	}
 	tenant := nativeTenantIdentity("tenant-a")
+	// A direct device without a native-runtime registration still receives a
+	// lease only after the current tenant, active state, and voucher match pass.
+	looseID := uuid.NewString()
+	looseVoucher := `{"username":"unregistered-credential"}`
+	looseNumber := "unregistered-" + strings.ReplaceAll(looseID, "-", "")[:12]
+	accessWay, protocol := "A", "MQTT"
+	looseDevice := model.Device{ID: looseID, TenantID: "tenant-a", Voucher: looseVoucher, IsEnabled: "enabled", ActivateFlag: "active", DeviceNumber: looseNumber, IsOnline: 0, AccessWay: &accessWay, Protocol: &protocol}
+	if err := db.Create(&looseDevice).Error; err != nil {
+		t.Fatal("create unregistered credential fixture", err)
+	}
+	looseRepo := brokercontrol.NewGormRepository(db)
+	looseGrant := bc.Grant{ConnectionID: "unregistered-connection", ExpiresAt: time.Now().Add(time.Minute), Principal: bc.Principal{Kind: bc.PrincipalDevice, TenantID: "tenant-a", DeviceID: looseID}}
+	if err := looseRepo.RecordCredentialLease(ctx, bc.AuthRequest{BrokerCell: "community", BrokerInstance: "test", Username: "unregistered-credential"}, looseGrant); err != nil {
+		t.Fatal("valid unregistered device did not receive lease", err)
+	}
+	var leaseCount int64
+	if err := db.Table("native_runtime_credential_leases").Where("connection_id=?", looseGrant.ConnectionID).Count(&leaseCount).Error; err != nil || leaseCount != 1 {
+		t.Fatalf("unregistered device lease count=%d err=%v", leaseCount, err)
+	}
 	in := NativeRuntimeRegistration{DeviceID: uuid.NewString(), CredentialID: uuid.NewString(), EventID: uuid.NewString(), Change: "activation", DeviceNumber: "configuration-test", Voucher: `{"username":"configuration-secret"}`, RuntimeConfiguration: configurationFixture(1, "qa/{device_number}/v1")}
 	if err := RegisterNativeRuntime(ctx, db, tenant, "dep", in); err != nil {
 		t.Fatal(err)
