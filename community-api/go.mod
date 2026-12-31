@@ -12,7 +12,7 @@ require (
 	github.com/PuerkitoBio/purell v1.1.1 // indirect
 	github.com/PuerkitoBio/urlesc v0.0.0-20170810143723-de5bf2ad4578 // indirect
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0 // indirect
-	github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231075822-7e3c6363b71a
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/casbin/casbin/v2 v2.82.0 // indirect
 	github.com/casbin/gorm-adapter/v3 v3.21.0 // indirect
