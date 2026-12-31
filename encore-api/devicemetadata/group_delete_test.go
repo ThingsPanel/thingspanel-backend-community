@@ -2,13 +2,13 @@ package devicemetadata
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -33,19 +33,17 @@ func TestDeleteDeviceGroupEmptyLeafSoftDeletesAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var deleted DeviceGroupResponse
-	if err := json.Unmarshal(first.response, &deleted); err != nil {
-		t.Fatal(err)
-	}
-	if first.status != 200 || first.etag != groupReadETag(deleted.Data) || deleted.Data.ResourceVersion != group.Data.ResourceVersion+1 || deleted.Data.UpdatedBy != principal.actorID || deleted.Data.DirectDeviceCount != 0 || deleted.Data.SubtreeDeviceCount != 0 {
-		t.Fatalf("delete result must be the updated group snapshot: result=%#v data=%#v", first, deleted.Data)
+	if first.GroupID != group.Data.ID || first.ResourceVersion != group.Data.ResourceVersion+1 || first.RequestID != "delete-request-1" {
+		t.Fatalf("unexpected deletion receipt: %+v", first)
 	}
 	var softDeleted bool
-	if err := db.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM device_groups WHERE tenant_id=$1 AND id=$2`, tenant, group.Data.ID).Scan(&softDeleted); err != nil || !softDeleted {
-		t.Fatalf("empty group should be soft deleted: deleted=%v err=%v", softDeleted, err)
+	var version int64
+	var actor string
+	if err := db.QueryRow(ctx, "SELECT deleted_at IS NOT NULL,resource_version,updated_by FROM device_groups WHERE tenant_id=$1 AND id=$2", tenant, group.Data.ID).Scan(&softDeleted, &version, &actor); err != nil || !softDeleted || version != first.ResourceVersion || actor != principal.subjectID {
+		t.Fatalf("delete not persisted: %v %d %q %v", softDeleted, version, actor, err)
 	}
 	replay, err := deleteDeviceGroupIdempotently(ctx, principal, group.Data.ID, key, etag, "ignored-retry")
-	if err != nil || !replay.replayed || replay.status != 200 || replay.etag != first.etag || string(replay.response) != string(first.response) {
+	if err != nil || !replay.Replayed || replay.GroupID != first.GroupID || replay.ResourceVersion != first.ResourceVersion || replay.RequestID != first.RequestID {
 		t.Fatalf("same-key replay must restore the original response after deletion: replay=%#v err=%v", replay, err)
 	}
 	if _, err := deleteDeviceGroupIdempotently(ctx, principal, group.Data.ID, key, `"sha256-`+strings.Repeat("a", 64)+`"`, "changed-etag"); !hasErrCode(err, errs.AlreadyExists) {
@@ -191,11 +189,7 @@ func TestDeleteDeviceGroupSerializesAgainstChildCreationAndMemberAddition(t *tes
 			t.Fatalf("delete/create race left invalid parent/child state: deleted=%v liveChildren=%d", deleted, children)
 		}
 		if created != nil && createErr == nil {
-			var response DeviceGroupResponse
-			if err := json.Unmarshal(created.response, &response); err != nil {
-				t.Fatal(err)
-			}
-			childID = response.Data.ID
+			childID = created.GroupID
 		}
 	})
 
@@ -239,6 +233,7 @@ func TestDeleteDeviceGroupRawRequiresHeadersAndEmptyBody(t *testing.T) {
 	defer et.OverrideAuthInfo("", nil)
 	handler := (&Service{}).DeleteDeviceGroup
 	request := httptest.NewRequest("DELETE", "/api/v2/device-groups/"+uuid.NewString(), nil)
+	request.Header.Set("Idempotency-Key", "check-missing-tag")
 	response := httptest.NewRecorder()
 	handler(response, request)
 	if response.Code != 428 || response.Header().Get("Content-Type") != "application/problem+json" {
@@ -259,6 +254,7 @@ func TestDeleteDeviceGroupRawRequiresHeadersAndEmptyBody(t *testing.T) {
 	}
 	request = httptest.NewRequest("DELETE", "/api/v2/device-groups/"+uuid.NewString(), strings.NewReader(`{}`))
 	request.Header.Set("If-Match", `"sha256-`+strings.Repeat("a", 64)+`"`)
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "delete-body-123")
 	response = httptest.NewRecorder()
 	handler(response, request)

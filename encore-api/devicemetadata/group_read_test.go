@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -620,8 +621,13 @@ func TestHydrateGroupReadMetadataBuildsPathsAndDeduplicatedCounts(t *testing.T) 
 		t.Fatalf("insert device membership: %v", err)
 	}
 	groups := []DeviceGroup{{ID: rootID}, {ID: childID}}
-	if err := hydrateGroupReadMetadata(ctx, tenantID, groups, db.Stdlib()); err != nil {
-		t.Fatalf("hydrate group metadata: %v", err)
+	for i, g := range groups {
+		svc, who := groupFixture(groupWritePrincipal{tenantID: tenantID, subjectID: "test"})
+		group, err := svc.GetGroup(ctx, who, g.ID)
+		groups[i] = group
+		if err != nil {
+			t.Fatalf("hydrate group metadata: %v", err)
+		}
 	}
 	if len(groups[0].Path) != 1 || groups[0].DescendantDeviceCount != 1 || groups[0].DirectDeviceCount != 0 {
 		t.Fatalf("unexpected root metadata: %#v", groups[0])
@@ -634,8 +640,13 @@ func TestHydrateGroupReadMetadataBuildsPathsAndDeduplicatedCounts(t *testing.T) 
 	if _, err := db.Exec(ctx, `INSERT INTO device_group_members (tenant_id,group_id,device_id,created_by) VALUES ($1,$2,$3,'test')`, tenantID, rootID, device.ID); err != nil {
 		t.Fatalf("insert overlapping parent membership: %v", err)
 	}
-	if err := hydrateGroupReadMetadata(ctx, tenantID, groups, db.Stdlib()); err != nil {
-		t.Fatal(err)
+	for i, g := range groups {
+		svc, who := groupFixture(groupWritePrincipal{tenantID: tenantID, subjectID: "test"})
+		group, err := svc.GetGroup(ctx, who, g.ID)
+		groups[i] = group
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if groups[0].DirectDeviceCount != 1 || groups[0].DescendantDeviceCount != 1 || groups[0].SubtreeDeviceCount != 1 || groups[1].SubtreeDeviceCount != 1 {
 		t.Fatalf("overlapping memberships must count once per subtree: %#v", groups)

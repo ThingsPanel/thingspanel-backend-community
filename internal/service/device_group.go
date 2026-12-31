@@ -1,7 +1,7 @@
 package service
 
 import (
-	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/directory"
+	"errors"
 	"time"
 
 	dal "project/internal/dal"
@@ -9,15 +9,15 @@ import (
 	"project/pkg/errcode"
 	utils "project/pkg/utils"
 
+	groupstore "github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroupstore"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/directory"
 	"github.com/go-basic/uuid"
+	"gorm.io/gorm"
 )
 
 type DeviceGroup struct{}
 
-type TreeNode struct {
-	Group    *TreeGroup  `json:"group"`
-	Children []*TreeNode `json:"children,omitempty"`
-}
+type TreeNode = groupstore.Node[TreeGroup]
 
 type TreeGroup struct {
 	*model.Group
@@ -25,61 +25,19 @@ type TreeGroup struct {
 }
 
 func (*DeviceGroup) CreateDeviceGroup(req model.CreateDeviceGroupReq, claims *utils.UserClaims) error {
-	var deviceGroup = model.Group{}
-	t := time.Now().UTC()
-	deviceGroup.ID = uuid.New()
-
-	// 处理子分组创建
+	now := time.Now().UTC()
+	deviceGroup := model.Group{ID: uuid.New(), TenantID: claims.TenantID, Name: req.Name, Description: req.Description, Remark: req.Remark, Tier: -1, CreatedAt: now, UpdatedAt: now}
 	if req.ParentId != nil && *req.ParentId != "0" {
 		deviceGroup.ParentID = req.ParentId
-
-		// 父分组存在性验证
-		parentGroup, err := dal.GetDeviceGroupDetail(*req.ParentId, claims.TenantID)
-		if err != nil {
-			return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-				"error":     err.Error(),
-				"parent_id": *req.ParentId,
-			})
-		}
-		if parentGroup == nil {
-			return errcode.WithVars(errcode.CodeNotFound, map[string]interface{}{
-				"error":     "parent_group_not_found",
-				"parent_id": *req.ParentId,
-			})
-		}
 	}
-
-	// 验证租户下分组名称不能重复（无论层级）
-	g, err := dal.GetGroupNameExistByTenant(req.Name, claims.TenantID)
-	if err != nil {
-		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"error":      err.Error(),
-			"group_name": req.Name,
-			"tenant_id":  claims.TenantID,
-		})
-	}
-	if g != nil {
-		return errcode.WithVars(203003, map[string]interface{}{
-			"group_name": req.Name,
-		})
-	}
-
-	// 设置分组基本信息
-	deviceGroup.Tier = -1 // 暂时不计算层级
-	deviceGroup.Description = req.Description
-	deviceGroup.CreatedAt = t
-	deviceGroup.UpdatedAt = t
-	deviceGroup.Name = req.Name
-	deviceGroup.Remark = req.Remark
-	deviceGroup.TenantID = claims.TenantID
-
-	// 创建分组
 	if err := dal.CreateDeviceGroup(&deviceGroup); err != nil {
-		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"error":     err.Error(),
-			"group_id":  deviceGroup.ID,
-			"tenant_id": claims.TenantID,
-		})
+		if errors.Is(err, groupstore.ErrDuplicate) {
+			return errcode.WithVars(203003, map[string]interface{}{"group_name": req.Name})
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) && req.ParentId != nil {
+			return errcode.WithData(errcode.CodeDBError, map[string]interface{}{"error": err.Error(), "parent_id": *req.ParentId})
+		}
+		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{"error": err.Error(), "group_id": deviceGroup.ID, "tenant_id": claims.TenantID})
 	}
 
 	return nil
@@ -140,30 +98,12 @@ func (*DeviceGroup) GetDeviceGroupByTree(userClaims *utils.UserClaims) (interfac
 		}), nil
 	}
 
-	nodeMap := make(map[string]*TreeNode)
-	var rootNodes []*TreeNode
-
-	// Initialize nodes
+	groups := make([]*TreeGroup, 0, len(data))
 	for _, group := range data {
-		nodeMap[group.ID] = &TreeNode{
-			Group: &TreeGroup{
-				Group:       group,
-				DeviceCount: counts[group.ID],
-			},
-		}
+		groups = append(groups, &TreeGroup{Group: group, DeviceCount: counts[group.ID]})
 	}
+	return groupstore.Forest(groups, func(g *TreeGroup) (string, *string) { return g.ID, g.ParentID }), nil
 
-	// Build tree in the same order as 'data' (already ordered by CreatedAt)
-	for _, group := range data {
-		node := nodeMap[group.ID]
-		if node.Group.ParentID == nil || *node.Group.ParentID == "0" {
-			rootNodes = append(rootNodes, node)
-		} else if parentNode, ok := nodeMap[*node.Group.ParentID]; ok {
-			parentNode.Children = append(parentNode.Children, node)
-		}
-	}
-
-	return rootNodes, nil
 }
 
 func (*DeviceGroup) GetDeviceGroupCounts(userClaims *utils.UserClaims) (*model.DeviceGroupCounts, error) {
@@ -213,38 +153,22 @@ func (*DeviceGroup) GetDeviceGroupDetail(id string, claims *utils.UserClaims) (i
 }
 
 func (*DeviceGroup) CreateDeviceGroupRelation(req model.CreateDeviceGroupRelationReq, claims *utils.UserClaims) error {
-	if _, err := dal.GetDeviceGroupDetail(req.GroupId, claims.TenantID); err != nil {
+	return changeGroupMembers(req.GroupId, req.DeviceIDList, true, claims)
+}
+func (*DeviceGroup) DeleteDeviceGroupRelation(groupID, deviceID string, claims *utils.UserClaims) error {
+	return changeGroupMembers(groupID, []string{deviceID}, false, claims)
+}
+func changeGroupMembers(groupID string, ids []string, add bool, claims *utils.UserClaims) error {
+	if _, err := dal.GetDeviceGroupDetail(groupID, claims.TenantID); err != nil {
 		return errcode.New(errcode.CodeNoPermission)
 	}
-
-	var dataList = []*model.RGroupDevice{}
-	for _, v := range req.DeviceIDList {
-		device, err := dal.GetDeviceByID(v)
-		if err != nil || device.TenantID != claims.TenantID {
+	return dal.ChangeGroupMembers(claims.TenantID, groupID, ids, add, func(id string) error {
+		device, err := dal.GetDeviceByID(id)
+		if err != nil || device == nil || device.TenantID != claims.TenantID {
 			return errcode.New(errcode.CodeNoPermission)
 		}
-
-		var deviceGroupRelation = model.RGroupDevice{}
-		deviceGroupRelation.DeviceID = v
-		deviceGroupRelation.GroupID = req.GroupId
-		deviceGroupRelation.TenantID = claims.TenantID
-		dataList = append(dataList, &deviceGroupRelation)
-	}
-	// 批量创建
-	return dal.BatchCreateRGroupDevice(dataList)
-}
-
-func (*DeviceGroup) DeleteDeviceGroupRelation(group_id, device_id string, claims *utils.UserClaims) error {
-	if _, err := dal.GetDeviceGroupDetail(group_id, claims.TenantID); err != nil {
-		return errcode.New(errcode.CodeNoPermission)
-	}
-	device, err := dal.GetDeviceByID(device_id)
-	if err != nil || device.TenantID != claims.TenantID {
-		return errcode.New(errcode.CodeNoPermission)
-	}
-
-	err = dal.DeleteRGroupDevice(group_id, device_id, claims.TenantID)
-	return err
+		return nil
+	})
 }
 
 func (*DeviceGroup) GetDeviceGroupRelation(req model.GetDeviceListByGroup, claims *utils.UserClaims) (interface{}, error) {
@@ -269,19 +193,5 @@ func (*DeviceGroup) GetDeviceGroupByDeviceId(device_id string, claims *utils.Use
 		return nil, errcode.New(errcode.CodeNoPermission)
 	}
 
-	var rspData = []map[string]interface{}{}
-	data, err := dal.GetRGroupDeviceByDeviceId(device_id, claims.TenantID)
-	//分组名称处理成xxx/xxx/xxx
-	for i := range data {
-		tier, err := dal.GetDeviceGroupTierById(data[i].GroupID, claims.TenantID)
-		if err != nil {
-			return nil, err
-		}
-		rspData = append(rspData, map[string]interface{}{
-			"group_id": data[i].GroupID,
-			"tier":     tier["group_path"],
-		})
-	}
-
-	return rspData, err
+	return dal.GroupPathsByDevice(claims.TenantID, device_id)
 }

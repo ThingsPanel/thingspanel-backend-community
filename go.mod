@@ -135,6 +135,7 @@ require (
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0
 	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231073814-871100adaa9f
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroupstore v0.0.0-20261231100511-81bcb6f9f2b7
 	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry v0.0.0-20261231073814-871100adaa9f

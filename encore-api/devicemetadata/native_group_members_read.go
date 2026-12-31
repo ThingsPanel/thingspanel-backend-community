@@ -3,15 +3,12 @@ package devicemetadata
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"unicode/utf8"
 
 	"encore.dev"
-	"encore.dev/beta/errs"
-
-	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+	dg "github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup"
 )
 
 type NativeGroupMember struct {
@@ -30,18 +27,6 @@ type NativeGroupMemberPageResponse struct {
 	Meta RequestMeta           `json:"meta"`
 }
 
-// This adapter appends membership columns to the shared device scanner, so the
-// page and nested Device cannot acquire separate DTO conversion rules.
-type nativeGroupMemberScanner struct {
-	row     *sql.Rows
-	direct  bool
-	matched []byte
-}
-
-func (s *nativeGroupMemberScanner) Scan(fields ...any) error {
-	return s.row.Scan(append(fields, &s.direct, &s.matched)...)
-}
-
 func decodeNativeGroupMemberQuery(values url.Values) (nativeDeviceListQuery, error) {
 	for key := range values {
 		if key != "page" && key != "pageSize" && key != "search" && key != "includeDescendants" {
@@ -55,57 +40,54 @@ func decodeNativeGroupMemberQuery(values url.Values) (nativeDeviceListQuery, err
 }
 
 func readNativeGroupMemberPage(ctx context.Context, identity nativeDeviceReadIdentity, groupID string, query nativeDeviceListQuery, requestID string) (*NativeGroupMemberPageResponse, error) {
-	tx, err := beginTenantGroupTx(ctx, identity.tenantID, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	svc, who, err := currentGroups(identity.tenantID)
 	if err != nil {
-		return nil, wrapDBErr(err, "list group members failed")
-	}
-	defer tx.Rollback()
-	if err := requireNativeGroupRead(ctx, tx, identity.tenantID, groupID); err != nil {
 		return nil, err
 	}
-	if err := requireNativeDeviceReadiness(ctx, tx, identity); err != nil {
-		return nil, err
-	}
-	f := nativeDeviceBaseFilter(identity)
-	origin := f.SelectGroup(groupID, query.includeDescendants, false)
-	f.Search(query.values.Get("search"))
-	page := NativeGroupMemberPage{Items: []NativeGroupMember{}, Page: query.page, PageSize: query.pageSize}
-	if err := tx.QueryRowContext(ctx, f.CTE+"SELECT count(*) "+nativeDeviceFromSQL+f.Predicate(), f.Args...).Scan(&page.Total); err != nil {
-		return nil, wrapDBErr(err, "count group members failed")
-	}
-	extra := `, EXISTS(SELECT 1 FROM device_group_members direct WHERE direct.tenant_id=d.tenant_id AND direct.device_id=d.id AND direct.group_id=` + origin + `::uuid),
-		(SELECT jsonb_agg(m.group_id::text ORDER BY m.group_id::text) FROM device_group_members m JOIN selected_groups g ON g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id)`
-	suffix := f.Pagination(query.page, query.pageSize)
-	rows, err := tx.QueryContext(ctx, f.CTE+"SELECT "+nativeDeviceSelectFields+extra+nativeDeviceFromSQL+f.Predicate()+" ORDER BY "+devicemanagement.OrderBy("")+suffix, f.Args...)
-	if err != nil {
-		return nil, wrapDBErr(err, "list group members failed")
-	}
-	defer rows.Close()
-	for rows.Next() {
-		scanner := nativeGroupMemberScanner{row: rows}
-		device, err := scanNativeDeviceRow(&scanner)
+	items := []NativeGroupMember{}
+	page, err := svc.ListMembersWithProjection(ctx, who, groupID, dg.Query{
+		Page: query.page, PageSize: query.pageSize, Search: query.values.Get("search"), IncludeDescendants: query.includeDescendants,
+	}, func(ctx context.Context, tx *sql.Tx, members []dg.Member) error {
+		if err := requireNativeDeviceReadiness(ctx, tx, identity); err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			return nil
+		}
+		ids := make([]string, len(members))
+		for i, m := range members {
+			ids[i] = m.Device.ID
+		}
+		filter := nativeDeviceBaseFilter(nativeDeviceReadIdentity{tenantID: identity.tenantID, deviceIDs: ids})
+		rows, err := tx.QueryContext(ctx, "SELECT "+nativeDeviceSelectFields+nativeDeviceFromSQL+filter.Predicate(), filter.Args...)
 		if err != nil {
-			return nil, err
+			return wrapDBErr(err, "read group member devices failed")
 		}
-		var matched []string
-		if json.Unmarshal(scanner.matched, &matched) != nil || len(matched) == 0 {
-			return nil, &errs.Error{Code: errs.Internal, Message: "invalid group member snapshot"}
+		defer rows.Close()
+		devices := make(map[string]NativeDevice, len(ids))
+		for rows.Next() {
+			d, err := scanNativeDeviceRow(rows)
+			if err != nil {
+				return err
+			}
+			devices[d.ID] = *d
 		}
-		if len(matched) > 1000 {
-			return nil, &errs.Error{Code: errs.ResourceExhausted, Message: "matching membership set exceeds the response limit"}
+		if err := rows.Err(); err != nil {
+			return err
 		}
-		page.Items = append(page.Items, NativeGroupMember{Device: *device, DirectMembership: scanner.direct, MatchedGroupIDs: matched})
+		for _, m := range members {
+			d, ok := devices[m.Device.ID]
+			if !ok {
+				return dg.ErrUnavailable
+			}
+			items = append(items, NativeGroupMember{Device: d, DirectMembership: m.DirectMembership, MatchedGroupIDs: m.MatchedGroupIDs})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, groupError(err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, wrapDBErr(err, "list group members failed")
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, wrapDBErr(err, "list group members failed")
-	}
-	return &NativeGroupMemberPageResponse{Data: page, Meta: RequestMeta{RequestID: requestID}}, nil
+	return &NativeGroupMemberPageResponse{Data: NativeGroupMemberPage{Items: items, Page: page.Page, PageSize: page.PageSize, Total: int64(page.Total)}, Meta: RequestMeta{RequestID: requestID}}, nil
 }
 
 //encore:api auth raw method=GET path=/api/v2/device-groups/:groupID/members

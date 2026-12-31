@@ -2,12 +2,14 @@ package devicemetadata
 
 import (
 	"context"
-	"encore.app/pkg/dbx"
 	"reflect"
 	"strings"
 	"testing"
 
+	"encore.app/pkg/dbx"
+
 	"encore.dev/beta/errs"
+	dg "github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup"
 	"github.com/google/uuid"
 )
 
@@ -120,4 +122,20 @@ func TestResolveNativeInitialGroupsTx(t *testing.T) {
 func insertInitialGroupFixture(ctx context.Context, tx dbx.Tx, tenantID, id string, parentID *string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO device_groups(id,tenant_id,parent_id,name,created_by,updated_by) VALUES($1,$2,$3,$4,'initial-groups-test','initial-groups-test')`, id, tenantID, parentID, "initial-group-"+id)
 	return err
+}
+
+func resolveNativeInitialGroupsTx(ctx context.Context, tx dbx.Tx, tenantID string, requested NativeDeviceField[[]string], canWriteGroups bool) ([]string, error) {
+	ids, err := initialGroups(requested, canWriteGroups)
+	if err != nil || ids != nil && len(ids) == 0 {
+		return ids, err
+	}
+	who, err := registrationPrincipal(tx, tenantID, "registration-test")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id',$1,true)", tenantID); err != nil {
+		return nil, err
+	}
+	groups, err := dg.BindDeviceTx(tx, dbx.Tx.QueryRow).ResolveInitialGroups(ctx, who, uuid.NewString(), ids, authorizeInitialGroups)
+	return groups, groupError(err)
 }

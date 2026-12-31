@@ -2,19 +2,15 @@ package devicemetadata
 
 import (
 	"context"
-	"encoding/json"
+
 	"encore.app/pkg/dbx"
-	"strings"
 
 	"encore.dev/beta/errs"
 	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup"
 	"github.com/google/uuid"
 )
 
-// resolveNativeInitialGroupsTx resolves only the requested/default group IDs.
-// The caller owns the transaction and remains responsible for membership
-// inserts, group-version changes, audit, and commit/rollback.
-func resolveNativeInitialGroupsTx(ctx context.Context, tx dbx.Tx, tenantID string, requested NativeDeviceField[[]string], canWriteGroups bool) ([]string, error) {
+func initialGroups(requested NativeDeviceField[[]string], canWriteGroups bool) (devicegroup.InitialGroups, error) {
 	if requested.Null {
 		return nil, invalidGroupQuery("initialGroupIds must be an array when supplied")
 	}
@@ -36,85 +32,25 @@ func resolveNativeInitialGroupsTx(ctx context.Context, tx dbx.Tx, tenantID strin
 		}
 		canonical = ids
 	}
-	if err := validateNativeInitialGroupsSQLScope(tx, tenantID); err != nil {
-		return nil, err
-	}
 
-	// Match lockDeviceGroupTree exactly: same JSON keys/values and hash seed.
-	lockKey, err := json.Marshal(struct {
-		Tenant string `json:"tenant"`
-		Scope  string `json:"scope"`
-	}{tenantID, "device-group-tree"})
-	if err != nil {
-		return nil, &errs.Error{Code: errs.Internal, Message: "failed to scope device group tree"}
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, string(lockKey)); err != nil {
-		return nil, wrapDBErr(err, "lock device group tree failed")
-	}
-
-	if !requested.Present {
-		rows, err := tx.Query(ctx, `SELECT id::text FROM device_groups WHERE tenant_id=$1 AND parent_id IS NULL AND deleted_at IS NULL ORDER BY id LIMIT 2 FOR UPDATE`, tenantID)
-		if err != nil {
-			return nil, wrapDBErr(err, "resolve initial device group failed")
-		}
-		defer rows.Close()
-		roots := make([]string, 0, 2)
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return nil, wrapDBErr(err, "resolve initial device group failed")
-			}
-			roots = append(roots, id)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, wrapDBErr(err, "resolve initial device group failed")
-		}
-		rows.Close()
-		if len(roots) == 1 {
-			return roots, nil
-		}
-		return []string{}, nil
-	}
-
-	rows, err := tx.Query(ctx, `
-		SELECT id::text
-		FROM device_groups
-		WHERE tenant_id=$1 AND deleted_at IS NULL
-		  AND id=ANY(string_to_array($2, ',')::uuid[])
-		ORDER BY id
-		FOR UPDATE
-	`, tenantID, strings.Join(canonical, ","))
-	if err != nil {
-		return nil, wrapDBErr(err, "resolve initial device groups failed")
-	}
-	defer rows.Close()
-	locked := make(map[string]struct{}, len(canonical))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, wrapDBErr(err, "resolve initial device groups failed")
-		}
-		locked[id] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, wrapDBErr(err, "resolve initial device groups failed")
-	}
-	rows.Close()
-	for _, id := range canonical {
-		if _, ok := locked[id]; !ok {
-			return nil, &errs.Error{Code: errs.NotFound, Message: "one or more device groups were not found"}
-		}
-	}
 	return canonical, nil
 }
 
-func validateNativeInitialGroupsSQLScope(tx dbx.Tx, tenantID string) error {
+func authorizeInitialGroups(_ context.Context, _ dbx.Tx, _ devicegroup.Principal, target devicegroup.Target) (devicegroup.Decision, error) {
+	// initialGroups already verified the caller can assign these destinations.
+	return devicegroup.Decision{Allowed: target.Operation == devicegroup.AssignInitial, GroupScope: devicegroup.Scope{Mode: devicegroup.Tenant}, DeviceScope: devicegroup.Scope{Mode: devicegroup.Tenant}}, nil
+}
+
+// Device registration requires the canonical native tenant and a live
+// transaction. The shared resolver also verifies the SQL tenant setting.
+func registrationPrincipal(tx dbx.Tx, tenantID, actorID string) (devicegroup.Principal, error) {
 	parsed, err := uuid.Parse(tenantID)
 	if err != nil || parsed == uuid.Nil || parsed.String() != tenantID {
-		return &errs.Error{Code: errs.Unauthenticated, Message: "invalid authenticated tenant context"}
+		return devicegroup.Principal{}, &errs.Error{Code: errs.Unauthenticated}
 	}
 	if tx == nil {
-		return &errs.Error{Code: errs.Internal, Message: "device group transaction is unavailable"}
+		return devicegroup.Principal{}, &errs.Error{Code: errs.Internal}
 	}
-	return nil
+
+	return devicegroup.Principal{TenantID: tenantID, ActorID: actorID}, nil
 }

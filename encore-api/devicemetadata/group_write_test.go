@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -43,10 +44,7 @@ func TestCreateDeviceGroupCreatesRootChildAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-key replay failed: %v", err)
 	}
-	var second DeviceGroupResponse
-	if err := json.Unmarshal(secondResult.response, &second); err != nil {
-		t.Fatal(err)
-	}
+	second := readCommittedGroup(t, ctx, principal, secondResult)
 	if second.Data.ID != rootID || second.Meta.RequestID != first.Meta.RequestID {
 		t.Fatalf("replay changed identity or persisted response metadata: first=%q second=%q", rootID, second.Data.ID)
 	}
@@ -204,16 +202,12 @@ func TestCreateDeviceGroupConcurrentSameKeyCreatesOneResource(t *testing.T) {
 		if got.err != nil {
 			t.Fatalf("concurrent same-key request failed: %v", got.err)
 		}
-		var response DeviceGroupResponse
-		if err := json.Unmarshal(got.result.response, &response); err != nil {
-			t.Fatal(err)
-		}
 		if id == "" {
-			id = response.Data.ID
-		} else if response.Data.ID != id {
-			t.Fatalf("concurrent replay returned different IDs: %q vs %q", id, response.Data.ID)
+			id = got.result.GroupID
+		} else if got.result.GroupID != id {
+			t.Fatalf("concurrent replay returned different IDs: %q vs %q", id, got.result.GroupID)
 		}
-		if !got.result.replayed {
+		if !got.result.Replayed {
 			newResults++
 		}
 	}
@@ -264,6 +258,7 @@ func TestCreateDeviceGroupRawRequiresTenantAdminAndReturnsLocation(t *testing.T)
 	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	defer et.OverrideAuthInfo("", nil)
 	request := httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(`{"name":"should-not-create"}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	recorder := httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -272,8 +267,9 @@ func TestCreateDeviceGroupRawRequiresTenantAdminAndReturnsLocation(t *testing.T)
 	}
 
 	data.Roles = []string{"TENANT_ADMIN"}
-	body := `{"name":"http-created-` + uuid.NewString() + `"}`
+	body := `{"parentId":null,"name":"http-created-` + uuid.NewString() + `"}`
 	request = httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	recorder = httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -285,6 +281,7 @@ func TestCreateDeviceGroupRawRequiresTenantAdminAndReturnsLocation(t *testing.T)
 		t.Fatalf("successful create body does not match headers: response=%#v err=%v", response, err)
 	}
 	request = httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	recorder = httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -297,6 +294,7 @@ func TestCreateDeviceGroupRawRequiresTenantAdminAndReturnsLocation(t *testing.T)
 	}
 	data.Roles = []string{"TENANT_USER"}
 	request = httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	recorder = httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -314,6 +312,7 @@ func TestCreateDeviceGroupRawMapsInvalidBodyToProblem422(t *testing.T) {
 	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	defer et.OverrideAuthInfo("", nil)
 	request := httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(`{"name":"   "}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "invalid-"+strings.ReplaceAll(uuid.NewString(), "-", ""))
 	recorder := httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -329,6 +328,7 @@ func callCreateDeviceGroupHTTP(t *testing.T, principal groupWritePrincipal, key,
 	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	defer et.OverrideAuthInfo("", nil)
 	request := httptest.NewRequest(http.MethodPost, createDeviceGroupPath, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", key)
 	recorder := httptest.NewRecorder()
 	(&Service{}).CreateDeviceGroup(recorder, request)
@@ -354,11 +354,7 @@ func mustCreateDeviceGroup(t *testing.T, ctx context.Context, principal groupWri
 	if err != nil {
 		t.Fatalf("create group %q: %v", req.Name, err)
 	}
-	var response DeviceGroupResponse
-	if err := json.Unmarshal(result.response, &response); err != nil {
-		t.Fatalf("decode persisted group response: %v", err)
-	}
-	return response
+	return readCommittedGroup(t, ctx, principal, result)
 }
 
 func assertCreatedGroupReadback(t *testing.T, ctx context.Context, tenantID, id string, parentID *string, name string) {

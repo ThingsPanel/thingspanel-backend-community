@@ -2,13 +2,13 @@ package devicemetadata
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -17,7 +17,7 @@ import (
 
 func TestDecodeUpdateDeviceGroupBodyStrictly(t *testing.T) {
 	req, err := decodeUpdateDeviceGroupBody([]byte(`{"name":"renamed","description":null,"sortOrder":5}`))
-	if err != nil || req.Name == nil || *req.Name != "renamed" || !req.DescriptionSet || string(req.Description) != "null" || req.SortOrder == nil || *req.SortOrder != 5 {
+	if err != nil || req.Name == nil || *req.Name != "renamed" || !req.DescriptionSet || req.Description != nil || req.SortOrder == nil || *req.SortOrder != 5 {
 		t.Fatalf("valid update body should preserve explicit null and values: req=%#v err=%v", req, err)
 	}
 	for _, body := range []string{
@@ -57,20 +57,17 @@ func TestUpdateDeviceGroupPersistsCASAuditAndIdempotentReplay(t *testing.T) {
 
 	name := updatedName
 	key := "update-" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	request := &UpdateDeviceGroupReq{Name: &name, Description: json.RawMessage("null"), DescriptionSet: true, SortOrder: intPtr(7)}
+	request := &UpdateDeviceGroupReq{Name: &name, DescriptionSet: true, SortOrder: intPtr(7)}
 	initialETag := groupReadETag(child.Data)
 	first, err := updateDeviceGroupIdempotently(ctx, principal, child.Data.ID, key, initialETag, request, "update-request-1")
 	if err != nil {
 		t.Fatalf("update group: %v", err)
 	}
-	var updated DeviceGroupResponse
-	if err := json.Unmarshal(first.response, &updated); err != nil {
-		t.Fatal(err)
-	}
-	if first.status != http.StatusOK || first.etag == "" || first.etag != groupReadETag(updated.Data) || updated.Data.Name != name || updated.Data.Description != nil || updated.Data.SortOrder != 7 {
+	updated := readCommittedGroup(t, ctx, principal, first)
+	if updated.Data.Name != name || updated.Data.Description != nil || updated.Data.SortOrder != 7 {
 		t.Fatalf("updated response mismatch: result=%#v data=%#v", first, updated.Data)
 	}
-	if updated.Data.ParentID == nil || *updated.Data.ParentID != root.Data.ID || updated.Data.ResourceVersion != child.Data.ResourceVersion+1 || updated.Data.UpdatedBy != principal.actorID {
+	if updated.Data.ParentID == nil || *updated.Data.ParentID != root.Data.ID || updated.Data.ResourceVersion != child.Data.ResourceVersion+1 || updated.Data.UpdatedBy != principal.subjectID {
 		t.Fatalf("update changed hierarchy or missed audit version/actor: %#v", updated.Data)
 	}
 	if len(updated.Data.Path) != 2 || updated.Data.Path[1].Name != name {
@@ -80,7 +77,7 @@ func TestUpdateDeviceGroupPersistsCASAuditAndIdempotentReplay(t *testing.T) {
 	data := &authn.Data{UserID: principal.subjectID, TenantID: tenantID, Roles: []string{"TENANT_ADMIN"}}
 	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	detail, err := (&Service{}).getDeviceGroup(ctx, child.Data.ID, "detail-after-update")
-	if err != nil || detail.Data.Name != name || detail.ETag != first.etag {
+	if err != nil || detail.Data.Name != name || detail.ETag != updated.ETag {
 		t.Fatalf("detail readback did not reflect updated group: detail=%#v err=%v", detail, err)
 	}
 	tree, err := (&Service{}).getDeviceGroupTree(ctx, &DeviceGroupTreeReq{RootID: root.Data.ID, MaxDepth: "2"}, "tree-after-update")
@@ -113,11 +110,8 @@ func TestUpdateDeviceGroupPersistsCASAuditAndIdempotentReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-key update replay: %v", err)
 	}
-	var replayed DeviceGroupResponse
-	if err := json.Unmarshal(replay.response, &replayed); err != nil {
-		t.Fatal(err)
-	}
-	if !replay.replayed || replay.status != http.StatusOK || replay.etag != first.etag || replayed.Data.ID != updated.Data.ID || replayed.Meta.RequestID != updated.Meta.RequestID || replayed.Data.ResourceVersion != updated.Data.ResourceVersion {
+	replayed := readCommittedGroup(t, ctx, principal, replay)
+	if !replay.Replayed || replayed.Data.ID != updated.Data.ID || replayed.Meta.RequestID != updated.Meta.RequestID || replayed.Data.ResourceVersion != updated.Data.ResourceVersion {
 		t.Fatalf("replay must return saved response and etag: %#v %#v", replay, replayed)
 	}
 	if _, err := updateDeviceGroupIdempotently(ctx, principal, child.Data.ID, key, initialETag, &UpdateDeviceGroupReq{SortOrder: intPtr(8)}, "different-payload"); !hasErrCode(err, errs.AlreadyExists) {
@@ -179,6 +173,7 @@ func TestUpdateDeviceGroupRawPreconditionAndBodyValidation(t *testing.T) {
 	handler := (&Service{}).UpdateDeviceGroup
 
 	request := httptest.NewRequest(http.MethodPatch, "/api/v2/device-groups/"+uuid.NewString(), strings.NewReader(`{"name":"ok"}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "raw-"+strings.ReplaceAll(uuid.NewString(), "-", ""))
 	recorder := httptest.NewRecorder()
 	handler(recorder, request)
@@ -189,6 +184,7 @@ func TestUpdateDeviceGroupRawPreconditionAndBodyValidation(t *testing.T) {
 	for _, body := range []string{`{"parentId":null}`, `{"name":"ok","unexpected":true}`} {
 		request = httptest.NewRequest(http.MethodPatch, "/api/v2/device-groups/"+uuid.NewString(), strings.NewReader(body))
 		request.Header.Set("If-Match", `"sha256-`+strings.Repeat("a", 64)+`"`)
+		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", "raw-"+strings.ReplaceAll(uuid.NewString(), "-", ""))
 		recorder = httptest.NewRecorder()
 		handler(recorder, request)
@@ -198,6 +194,7 @@ func TestUpdateDeviceGroupRawPreconditionAndBodyValidation(t *testing.T) {
 	}
 	request = httptest.NewRequest(http.MethodPatch, "/api/v2/device-groups/"+uuid.NewString(), strings.NewReader(`{"sortOrder":-1}`))
 	request.Header.Set("If-Match", `"sha256-`+strings.Repeat("a", 64)+`"`)
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "raw-"+strings.ReplaceAll(uuid.NewString(), "-", ""))
 	recorder = httptest.NewRecorder()
 	handler(recorder, request)

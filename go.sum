@@ -12,6 +12,8 @@ github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231073814-871100adaa9f/go.mod h1:vLAhRxzCSOjMhhV46ShPcvCdLU0Adpp0l/ZcyNla2D0=
 github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231073814-871100adaa9f h1:247FF1h9noIZN4huGZbun7vMKdelrRdlUO6Q3mNRO7g=
 github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231073814-871100adaa9f/go.mod h1:Xan0QuIlHJAtx9wiIEx9rH3TT475neLNadf7IBx9UeU=
+github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroupstore v0.0.0-20261231100511-81bcb6f9f2b7 h1:PPW9TOQDOPPVn6Lrh8tqTxZUF/vxSFBiQU5BNXjNOtA=
+github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroupstore v0.0.0-20261231100511-81bcb6f9f2b7/go.mod h1:8d2DfrNpn1gUPoRvn6lRZ6cLizFSSUUmRpPnkAk/+1o=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f h1:WTTHE7nNfSY4noUogLeTfcWm3qA3soHsAF3l6vvRWFM=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f/go.mod h1:bA6EjqwRTLeiURspbr4LH/qiJbfveX3S7PPvkvNIx/s=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel v0.0.0-20261231073814-871100adaa9f h1:H44aZoYOeDrBQI9k/dvGlBOb8B4QTKSblBm1zofAt0g=

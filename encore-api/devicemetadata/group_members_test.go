@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -49,6 +50,7 @@ func TestSetDeviceGroupMembersRawRejectsForgedScopeWithoutTenantAdmin(t *testing
 	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	defer et.OverrideAuthInfo("", nil)
 	request := httptest.NewRequest(http.MethodPost, "/api/v2/device-groups/"+uuid.NewString()+"/member-additions", strings.NewReader(`{"deviceIds":["`+uuid.NewString()+`"],"expectedGroupVersion":1}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", "member-denied-123")
 	recorder := httptest.NewRecorder()
 	(&Service{}).AddDeviceGroupMembers(recorder, request)
@@ -85,21 +87,15 @@ func TestSetDeviceGroupMembersPersistsCASReplayAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add two members: %v", err)
 	}
-	var firstResponse DeviceGroupResponse
-	if err := json.Unmarshal(first.response, &firstResponse); err != nil {
-		t.Fatal(err)
-	}
-	if first.status != 200 || firstResponse.Data.ResourceVersion != 2 || firstResponse.Data.DirectDeviceCount != 2 {
-		t.Fatalf("first add should commit two members and one group version: status=%d group=%#v", first.status, firstResponse.Data)
+	firstResponse := readCommittedGroup(t, ctx, principal, first)
+	if firstResponse.Data.ResourceVersion != 2 || firstResponse.Data.DirectDeviceCount != 2 {
+		t.Fatalf("first add should commit two members and one group version: group=%#v", firstResponse.Data)
 	}
 	replayed, err := setDeviceGroupMembersIdempotently(ctx, principal, group.Data.ID, key, &SetGroupMembersReq{DeviceIDs: []string{firstDevice.ID, secondDevice.ID}, ExpectedGroupVersion: 1}, addDeviceGroupMembersOperation, "ignored-replay-request")
 	if err != nil {
 		t.Fatalf("replay membership add: %v", err)
 	}
-	var replayResponse DeviceGroupResponse
-	if err := json.Unmarshal(replayed.response, &replayResponse); err != nil {
-		t.Fatal(err)
-	}
+	replayResponse := readCommittedGroup(t, ctx, principal, replayed)
 	if replayResponse.Meta.RequestID != firstResponse.Meta.RequestID || replayResponse.Data.ResourceVersion != 2 {
 		t.Fatalf("same-key replay did not return stored success: first=%#v replay=%#v", firstResponse, replayResponse)
 	}
@@ -110,8 +106,8 @@ func TestSetDeviceGroupMembersPersistsCASReplayAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("duplicate set add should be a no-op: %v", err)
 	}
-	var noopResponse DeviceGroupResponse
-	if err := json.Unmarshal(noop.response, &noopResponse); err != nil || noopResponse.Data.ResourceVersion != 2 || noopResponse.Data.DirectDeviceCount != 2 {
+	noopResponse := readCommittedGroup(t, ctx, principal, noop)
+	if noopResponse.Data.ResourceVersion != 2 || noopResponse.Data.DirectDeviceCount != 2 {
 		t.Fatalf("no-op add changed membership version/count: group=%#v err=%v", noopResponse.Data, err)
 	}
 	removeKey := "remove-" + strings.ReplaceAll(uuid.NewString(), "-", "")
@@ -123,10 +119,7 @@ func TestSetDeviceGroupMembersPersistsCASReplayAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remove one member: %v", err)
 	}
-	var removeResponse DeviceGroupResponse
-	if err := json.Unmarshal(removed.response, &removeResponse); err != nil {
-		t.Fatal(err)
-	}
+	removeResponse := readCommittedGroup(t, ctx, principal, removed)
 	if removeResponse.Data.ResourceVersion != 3 || removeResponse.Data.DirectDeviceCount != 1 {
 		t.Fatalf("remove should update one relationship and one group version: %#v", removeResponse.Data)
 	}
@@ -142,8 +135,8 @@ func TestSetDeviceGroupMembersPersistsCASReplayAndNoOp(t *testing.T) {
 		t.Fatalf("audit included a non-member/request-only ID or secret: %s", auditJSON)
 	}
 	replayedRemoval, err := setDeviceGroupMembersIdempotently(ctx, principal, group.Data.ID, removeKey, removeReq, removeDeviceGroupMembersOperation, "members-remove-replay")
-	if err != nil || string(replayedRemoval.response) != string(removed.response) {
-		t.Fatalf("replayed removal must return the original response without another mutation: same=%v err=%v", err == nil && string(replayedRemoval.response) == string(removed.response), err)
+	if err != nil || !replayedRemoval.Replayed || replayedRemoval.RequestID != removed.RequestID || replayedRemoval.ResourceVersion != removed.ResourceVersion || replayedRemoval.GroupID != removed.GroupID {
+		t.Fatalf("replayed removal must return the original response without another mutation: err=%v", err)
 	}
 	var tombstoneExists bool
 	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NOT NULL)`, tenant, firstDevice.ID).Scan(&tombstoneExists); err != nil || !tombstoneExists {
@@ -153,8 +146,8 @@ func TestSetDeviceGroupMembersPersistsCASReplayAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("removing an existing target with no membership should be a no-op: %v", err)
 	}
-	var absentResponse DeviceGroupResponse
-	if err := json.Unmarshal(missingRemoval.response, &absentResponse); err != nil || absentResponse.Data.ResourceVersion != 3 || absentResponse.Data.DirectDeviceCount != 1 {
+	absentResponse := readCommittedGroup(t, ctx, principal, missingRemoval)
+	if absentResponse.Data.ResourceVersion != 3 || absentResponse.Data.DirectDeviceCount != 1 {
 		t.Fatalf("removing absent membership changed aggregate: %#v err=%v", absentResponse.Data, err)
 	}
 	var count, audits int
@@ -188,8 +181,8 @@ func TestSetDeviceGroupMembersRemovalSucceedsAndRollsBackAuditFailure(t *testing
 	if err != nil {
 		t.Fatalf("same-tenant membership removal should not need an external-reference owner: %v", err)
 	}
-	var removedResponse DeviceGroupResponse
-	if err := json.Unmarshal(removed.response, &removedResponse); err != nil || removedResponse.Data.ResourceVersion != 3 || removedResponse.Data.DirectDeviceCount != 0 {
+	removedResponse := readCommittedGroup(t, ctx, principal, removed)
+	if removedResponse.Data.ResourceVersion != 3 || removedResponse.Data.DirectDeviceCount != 0 {
 		t.Fatalf("successful removal should advance the group version and clear its direct count: %#v err=%v", removedResponse.Data, err)
 	}
 	var memberships int
@@ -248,10 +241,7 @@ func TestSetDeviceGroupMembersAddsExactly100LiveDevicesAndDuplicateSetIsNoOp(t *
 	if err != nil {
 		t.Fatalf("add exactly 100 live devices: %v", err)
 	}
-	var response DeviceGroupResponse
-	if err := json.Unmarshal(added.response, &response); err != nil {
-		t.Fatal(err)
-	}
+	response := readCommittedGroup(t, ctx, principal, added)
 	var count int
 	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM device_group_members WHERE tenant_id=$1 AND group_id=$2`, tenant, group.Data.ID).Scan(&count); err != nil {
 		t.Fatal(err)
@@ -263,9 +253,7 @@ func TestSetDeviceGroupMembersAddsExactly100LiveDevicesAndDuplicateSetIsNoOp(t *
 	if err != nil {
 		t.Fatalf("repeat exact 100-device set: %v", err)
 	}
-	if err := json.Unmarshal(noop.response, &response); err != nil {
-		t.Fatal(err)
-	}
+	response = readCommittedGroup(t, ctx, principal, noop)
 	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM device_group_members WHERE tenant_id=$1 AND group_id=$2`, tenant, group.Data.ID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}

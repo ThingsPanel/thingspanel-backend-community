@@ -6,8 +6,8 @@ github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification v0.0.
 github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification v0.0.0-20261231073814-871100adaa9f/go.mod h1:F11wfNncTLldvbsUSN4ZDQKZmO5p2/EoSN3OTSURoYI=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231073814-871100adaa9f h1:11zZqmXZf6P5e4SxIHDR+4psxS9ms+uTM4VlDuJk8vY=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231073814-871100adaa9f/go.mod h1:vLAhRxzCSOjMhhV46ShPcvCdLU0Adpp0l/ZcyNla2D0=
-github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231073814-871100adaa9f h1:xuznmjHlqntIo42R/KotUaMTET7i22dm5I24qKQZ9Vo=
-github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231073814-871100adaa9f/go.mod h1:ATh0Bd93UiMeeM9l5+kGMNHRGP0//J+9VwGsXrEj6HQ=
+github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231095214-cea752f65316 h1:3vyANVez/HiafQXHSyvXz3xJUkPBnyp5HscVgp5cJTk=
+github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231095214-cea752f65316/go.mod h1:ATh0Bd93UiMeeM9l5+kGMNHRGP0//J+9VwGsXrEj6HQ=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f h1:WTTHE7nNfSY4noUogLeTfcWm3qA3soHsAF3l6vvRWFM=
 github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f/go.mod h1:bA6EjqwRTLeiURspbr4LH/qiJbfveX3S7PPvkvNIx/s=
 github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime v0.0.0-20261231073814-871100adaa9f h1:DG/AR4lr4Fh7dB47JRIx5JTKgkXXQjtQlc9KA1n6s8s=

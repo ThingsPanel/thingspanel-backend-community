@@ -3,7 +3,6 @@ package devicemetadata
 import (
 	"context"
 	"encoding/json"
-	"encore.app/pkg/dbx"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"testing"
 
 	"encore.app/l1-access/authn"
+	"encore.app/pkg/dbx"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -87,6 +88,9 @@ func TestReadNativeDevicePageAndGroupMemberPage(t *testing.T) {
 		t.Fatalf("tenant and resource scope not applied before count: %#v", scoped.Data)
 	}
 
+	memberSession := &authn.Data{UserID: uuid.NewString(), TenantID: fixture.tenantA, Roles: []string{"TENANT_ADMIN"}}
+	et.OverrideAuthInfo(auth.UID(memberSession.UserID), memberSession)
+	defer et.OverrideAuthInfo("", nil)
 	rootQuery := decodeNativeGroupMemberReadQuery(t, "page=1&pageSize=10&includeDescendants=true")
 	members, err := readNativeGroupMemberPage(ctx, nativeDeviceReadIdentity{tenantID: fixture.tenantA}, fixture.rootGroup, rootQuery, "native-group-members")
 	if err != nil {
@@ -129,6 +133,7 @@ func TestReadNativeDevicePageAndGroupMemberPage(t *testing.T) {
 	if allGroupsPage1.Data.Items[0].ID != groupIDsDescending[0] || allGroupsPage2.Data.Items[0].ID != groupIDsDescending[1] {
 		t.Fatalf("reverse group ID tie-break page1=%s page2=%s want=%v", allGroupsPage1.Data.Items[0].ID, allGroupsPage2.Data.Items[0].ID, groupIDsDescending)
 	}
+	memberSession.AuthorizedDeviceIDs = []string{fixture.devices[0]}
 	scopedGroups, err := readGroupsForNativeDevice(ctx, nativeDeviceReadIdentity{tenantID: fixture.tenantA, deviceIDs: []string{fixture.devices[0]}}, fixture.devices[0], 1, 10, "native-device-groups-scoped")
 	if err != nil || scopedGroups.Data.Total != 2 || len(scopedGroups.Data.Items) != 2 {
 		t.Fatalf("scoped reverse groups = %#v err=%v", scopedGroups, err)
@@ -138,6 +143,7 @@ func TestReadNativeDevicePageAndGroupMemberPage(t *testing.T) {
 			t.Fatalf("group %s leaked out-of-scope member counts: direct=%d descendant=%d", group.ID, group.DirectDeviceCount, group.DescendantDeviceCount)
 		}
 	}
+	memberSession.AuthorizedDeviceIDs = nil
 	unscopedGroups, err := readGroupsForNativeDevice(ctx, nativeDeviceReadIdentity{tenantID: fixture.tenantA}, fixture.devices[0], 1, 10, "native-device-groups-unscoped")
 	if err != nil {
 		t.Fatal(err)

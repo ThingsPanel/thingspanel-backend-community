@@ -65,7 +65,7 @@ require (
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0
 	github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231073814-871100adaa9f
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231073814-871100adaa9f
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup v0.0.0-20261231095214-cea752f65316
 	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime v0.0.0-20261231073814-871100adaa9f
 	github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation v0.0.0-20261231073814-871100adaa9f

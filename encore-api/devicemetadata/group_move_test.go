@@ -2,13 +2,13 @@ package devicemetadata
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
 	"encore.app/l1-access/authn"
+
 	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
 	"encore.dev/et"
@@ -17,7 +17,7 @@ import (
 
 func TestDecodeMoveDeviceGroupBodyStrictly(t *testing.T) {
 	got, err := decodeMoveDeviceGroupBody([]byte(`{"parentId":null,"expectedResourceVersion":2}`))
-	if err != nil || got.ParentID != nil || got.ExpectedResourceVersion != 2 {
+	if err != nil || got.ParentID != nil || got.ExpectedVersion != 2 {
 		t.Fatalf("valid root move body did not decode: %#v %v", got, err)
 	}
 	for _, body := range []string{`null`, `[]`, `{}`, `{"parentId":null}`, `{"expectedResourceVersion":1}`, `{"parentId":3,"expectedResourceVersion":1}`, `{"parentId":null,"expectedResourceVersion":0}`, `{"parentId":null,"expectedResourceVersion":1.5}`, `{"parentId":null,"expectedResourceVersion":1,"extra":true}`, `{} {}`} {
@@ -80,10 +80,7 @@ func TestMoveDeviceGroupPreservesSubtreeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var moved DeviceGroupResponse
-	if err := json.Unmarshal(first.response, &moved); err != nil {
-		t.Fatal(err)
-	}
+	moved := readCommittedGroup(t, ctx, principal, first)
 	if moved.Data.ID != root.Data.ID || moved.Data.ParentID == nil || *moved.Data.ParentID != newParent.Data.ID || moved.Data.ResourceVersion != root.Data.ResourceVersion+1 {
 		t.Fatalf("move did not preserve group identity/update its parent and version: %#v", moved.Data)
 	}
@@ -91,11 +88,8 @@ func TestMoveDeviceGroupPreservesSubtreeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var replayed DeviceGroupResponse
-	if err := json.Unmarshal(replay.response, &replayed); err != nil {
-		t.Fatal(err)
-	}
-	if !replay.replayed || replayed.Data.ID != moved.Data.ID || replayed.Data.ResourceVersion != moved.Data.ResourceVersion || replayed.Meta.RequestID != "move-request" {
+	replayed := readCommittedGroup(t, ctx, principal, replay)
+	if !replay.Replayed || replayed.Data.ID != moved.Data.ID || replayed.Data.ResourceVersion != moved.Data.ResourceVersion || replayed.Meta.RequestID != "move-request" {
 		t.Fatalf("same-key replay changed persisted response: %#v %#v", replay, replayed)
 	}
 	if _, err := moveDeviceGroupIdempotently(ctx, principal, root.Data.ID, key, &MoveDeviceGroupReq{ParentID: nil, ExpectedResourceVersion: root.Data.ResourceVersion}, "different"); !hasErrCode(err, errs.AlreadyExists) {
@@ -128,10 +122,7 @@ func TestMoveDeviceGroupPreservesSubtreeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-parent move should succeed as a no-op: %v", err)
 	}
-	var noOpResponse DeviceGroupResponse
-	if err := json.Unmarshal(noOp.response, &noOpResponse); err != nil {
-		t.Fatal(err)
-	}
+	noOpResponse := readCommittedGroup(t, ctx, principal, noOp)
 	if noOpResponse.Data.ResourceVersion != moved.Data.ResourceVersion {
 		t.Fatalf("same-parent move incremented resource version: before=%d after=%d", moved.Data.ResourceVersion, noOpResponse.Data.ResourceVersion)
 	}

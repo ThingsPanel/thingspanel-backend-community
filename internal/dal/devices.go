@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +18,8 @@ import (
 
 	"gorm.io/gen"
 
+	groupstore "github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroupstore"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 	"github.com/sirupsen/logrus"
 )
 
@@ -105,37 +106,11 @@ func createDevicesWithDefaultRootGroupTx(tx *query.Query, devices []*model.Devic
 	if err := lockNewDeviceConfigurations(tx, devices); err != nil {
 		return err
 	}
-	tenantID := devices[0].TenantID
 	if err := tx.Device.Create(devices...); err != nil {
 		return err
 	}
-
-	if tenantID == "" {
-		return nil
-	}
-
-	groupID, err := GetAutoBindRootDeviceGroupID(tx, tenantID)
-	if err != nil || groupID == "" {
-		return err
-	}
-
-	relations := make([]*model.RGroupDevice, 0, len(devices))
-	for _, device := range devices {
-		if device == nil || device.ID == "" || device.TenantID != tenantID {
-			continue
-		}
-		relations = append(relations, &model.RGroupDevice{
-			GroupID:  groupID,
-			DeviceID: device.ID,
-			TenantID: tenantID,
-		})
-	}
-
-	if len(relations) == 0 {
-		return nil
-	}
-
-	return tx.RGroupDevice.Create(relations...)
+	db := tx.Group.WithContext(context.Background()).UnderlyingDB().Session(&gorm.Session{NewDB: true})
+	return groupstore.BindDefaultRoot(groupStore(db), devices, func(d *model.Device) (string, string) { return d.TenantID, d.ID })
 }
 
 // UpdateDevice is used by activation: write only activation's intended fields,
@@ -616,15 +591,22 @@ func GetDeviceListByPage(req *model.GetDeviceListByPageReq, tenant_id string, al
 		builder = builder.Where(q.TenantID.Eq(tenant_id))
 	}
 	if hasValue(req.GroupId) {
-		groupIds, err := GetGroupChildrenIds(strings.TrimSpace(*req.GroupId))
-		if err != nil {
-			logrus.Error(err)
-			return count, deviceList, err
-		}
-		ids, err := GetDeviceIdsByGroupIds(groupIds)
-		if err != nil {
-			logrus.Error(err)
-			return count, deviceList, err
+		var ids []string
+		if allTenants {
+			groups, err := GetGroupChildrenIds(strings.TrimSpace(*req.GroupId))
+			if err != nil {
+				return count, deviceList, err
+			}
+			ids, err = GetDeviceIdsByGroupIds(groups)
+			if err != nil {
+				return count, deviceList, err
+			}
+		} else {
+			var err error
+			ids, err = groupDeviceIDs(tenant_id, strings.TrimSpace(*req.GroupId))
+			if err != nil {
+				return count, deviceList, err
+			}
 		}
 		ids = append(ids, strings.TrimSpace(*req.GroupId))
 		if len(ids) == 0 {
