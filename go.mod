@@ -133,11 +133,13 @@ require (
 
 require (
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231063215-75a2609792c5
-	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231063215-75a2609792c5
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231063215-75a2609792c5
-	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel v0.0.0-20261231063215-75a2609792c5
-	github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry v0.0.0-20261231063215-75a2609792c5
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/platformmanagement v0.0.0-20261231075229-121b6fe3f2fd
+	github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry v0.0.0-20261231075229-121b6fe3f2fd
 	github.com/alicebob/miniredis/v2 v2.36.1
 )
 

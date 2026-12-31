@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 // MySQL does not implement PostgreSQL's RETURN NULL trigger suppression. These

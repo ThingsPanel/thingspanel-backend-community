@@ -29,6 +29,7 @@ var (
 )
 
 type User struct {
+	DirectSession bool      `json:"-"`
 	SessionExpiry time.Time `json:"-"`
 	ActorVersion  int64     `json:"-"`
 	Delegated     bool      `json:"-"`
@@ -59,14 +60,15 @@ type Accounts interface {
 	Bindings(context.Context, User) ([]Binding, error)
 }
 type Claims struct {
-	ActorVersion int64  `json:"actor_version,omitempty"`
-	Delegated    bool   `json:"delegated,omitempty"`
-	ActorID      string `json:"actor_id,omitempty"`
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Authority    string `json:"authority"`
-	TenantID     string `json:"tenant_id"`
-	Version      int64  `json:"auth_version"`
+	DirectSession bool   `json:"direct_session,omitempty"`
+	ActorVersion  int64  `json:"actor_version,omitempty"`
+	Delegated     bool   `json:"delegated,omitempty"`
+	ActorID       string `json:"actor_id,omitempty"`
+	ID            string `json:"id"`
+	Email         string `json:"email"`
+	Authority     string `json:"authority"`
+	TenantID      string `json:"tenant_id"`
+	Version       int64  `json:"auth_version"`
 	jwt.RegisteredClaims
 }
 type Session struct {
@@ -183,7 +185,7 @@ func (s *Service) issue(ctx context.Context, u User, source string) (Session, er
 		return Session{}, ErrUnavailable
 	}
 	now := time.Now()
-	c := Claims{ActorVersion: u.ActorVersion, Delegated: u.Delegated, ActorID: u.ActorID, ID: current.ID, Email: current.Email, Authority: current.Authority, TenantID: current.TenantID, Version: current.Version, RegisteredClaims: jwt.RegisteredClaims{ID: id, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(s.TTL))}}
+	c := Claims{DirectSession: !u.Delegated && u.ActorID == "" && (source == "" || u.DirectSession), ActorVersion: u.ActorVersion, Delegated: u.Delegated, ActorID: u.ActorID, ID: current.ID, Email: current.Email, Authority: current.Authority, TenantID: current.TenantID, Version: current.Version, RegisteredClaims: jwt.RegisteredClaims{ID: id, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(s.TTL))}}
 	raw, e := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(s.Key)
 	if e != nil {
 		return Session{}, ErrUnavailable
@@ -265,6 +267,7 @@ func (s *Service) Check(ctx context.Context, raw string) (User, error) {
 	if n != 1 {
 		return User{}, ErrUnauthorized
 	}
+	u.DirectSession = c.DirectSession
 	u.SessionExpiry = c.ExpiresAt.Time
 	u.ActorVersion = c.ActorVersion
 	u.Delegated = c.Delegated

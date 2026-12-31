@@ -10,7 +10,7 @@ import (
 type OpenAPIKey struct{}
 
 func (*OpenAPIKey) InitOpenAPIKey(Router *endpoint.Scope) {
-	openAPIRouter := Router.Group("open/keys")
+	openAPIRouter := Router.Group("open/keys", api.RequirePluginManagerSession)
 	{
 		// OpenAPI密钥管理
 		openAPIRouter.POST("", api.Controllers.OpenAPIKeyApi.CreateOpenAPIKey)      // 创建密钥

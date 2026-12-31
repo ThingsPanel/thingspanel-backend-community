@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	platform "github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess"
 	"net/http"
 	"os"
 	"time"
@@ -57,6 +58,10 @@ func JWTAuth() endpoint.Handler {
 
 // isValidJWT 验证JWT token
 func isValidJWT(c *endpoint.Call, token string) bool {
+	if global.REDIS == nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorResponse{Code: ErrCodeInvalidToken, Message: "session unavailable"})
+		return false
+	}
 	requestID := c.GetString("X-Request-ID")
 
 	// 验证 Redis 中的 token
@@ -84,7 +89,19 @@ func isValidJWT(c *endpoint.Call, token string) bool {
 		return false
 	}
 
-	if !NativeAccountCurrent(c.Request.Context(), claims) {
+	if len(c.Request.Header.Values("x-token")) != 1 || len(c.Request.Header.Values("x-api-key")) != 0 || c.GetHeader("X-App-Id") == "TICKET" {
+		claims.DirectSession = false
+	}
+	if global.DB == nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorResponse{Code: ErrCodeInvalidToken, Message: "account unavailable"})
+		return false
+	}
+	db, dbErr := global.DB.DB()
+	if dbErr != nil || platform.CurrentAccount(c.Request.Context(), db, claims.ID, claims.TenantID, claims.Authority) != nil {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeInvalidToken, Message: "account unavailable"})
+		return false
+	}
+	if !dal.SessionCurrent(c.Request.Context(), claims) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeInvalidToken, Message: "session unavailable"})
 		return false
 	}
@@ -146,10 +163,15 @@ func OpenAPIKeyAuth(c *endpoint.Call) bool {
 		return false
 	}
 
+	user, err := dal.GetUsersById(createdID)
+	if err != nil || user == nil || user.Status == nil || *user.Status != "N" || user.Authority == nil || tenantID == "" || (*user.Authority != "SYS_ADMIN" && (*user.Authority != "TENANT_ADMIN" || user.TenantID == nil || *user.TenantID != tenantID)) {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Code: ErrCodeInvalidAPIKey, Message: "account unavailable", RequestID: requestID})
+		return false
+	}
 	// 设置 claims 到上下文
 	claims := utils.UserClaims{
 		TenantID:  tenantID,
-		Authority: "TENANT_ADMIN",
+		Authority: "TENANT_ADMIN", // A system-issued key is scoped to its target tenant.
 		ID:        createdID,
 	}
 	c.Set("claims", &claims)

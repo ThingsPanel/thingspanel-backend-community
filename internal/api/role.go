@@ -22,6 +22,10 @@ func (*RoleApi) CreateRole(c *endpoint.Call) {
 
 	userClaims := c.MustGet("claims").(*utils.UserClaims)
 
+	if !service.OwnsRoles(c.MustGet("claims").(*utils.UserClaims)) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
 	err := service.GroupApp.Role.CreateRole(&req, userClaims)
 	if err != nil {
 		c.Error(err)
@@ -44,6 +48,10 @@ func (*RoleApi) UpdateRole(c *endpoint.Call) {
 		return
 	}
 
+	if !service.OwnsRoles(c.MustGet("claims").(*utils.UserClaims), req.Id) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
 	data, err := service.GroupApp.Role.UpdateRole(&req)
 	if err != nil {
 		c.Error(err)
@@ -56,6 +64,10 @@ func (*RoleApi) UpdateRole(c *endpoint.Call) {
 // DeleteRole 删除角色管理
 // @Router   /api/v1/role/{id} [delete]
 func (*RoleApi) DeleteRole(c *endpoint.Call) {
+	if !service.OwnsRoles(c.MustGet("claims").(*utils.UserClaims), c.Param("id")) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
 	id := c.Param("id")
 
 	// 需要角色没有被用户使用

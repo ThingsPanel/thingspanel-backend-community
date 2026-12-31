@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 	"encore.dev/beta/errs"
 )
 

@@ -1,10 +1,10 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/platformmanagement"
 	dal "project/internal/dal"
 	model "project/internal/model"
 	"project/pkg/errcode"
-	"project/pkg/utils"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -51,52 +51,24 @@ func (*DataPolicy) CleanSystemDataByCron() error {
 
 	now := time.Now()
 	for _, v := range data {
-		// 判断是否开启（1-启用 2-停止）
-		if v.Enabled == "2" {
+		cutoff, due := platformmanagement.Cutoff(now, v.Enabled, v.DataType, v.RetentionDay, v.LastCleanupTime)
+		if !due {
 			continue
 		}
-
-		// 判断今天是否清理过
-		if utils.IsToday(*v.LastCleanupTime) {
-			continue
+		switch v.DataType {
+		case platformmanagement.Telemetry:
+			err = cleanupPlatformTelemetry(cutoff.UnixMilli())
+		case platformmanagement.OperationLogs:
+			err = dal.DeleteOperationLogsByTime(cutoff)
 		}
-
-		if v.DataType == "1" {
-			daysAgeInt64 := utils.MillisecondsTimestampDaysAgo(int(v.RetentionDay))
-			daysAgeTime := utils.DaysAgo(int(v.RetentionDay))
-			err := dal.History.DeleteTelemetrDataByTime(daysAgeInt64)
-			if err != nil {
-				return err
-			}
-			// 更新数据库
-			var datapolicy = model.DataPolicy{}
-			datapolicy.ID = v.ID
-			datapolicy.LastCleanupTime = &now
-			datapolicy.LastCleanupDataTime = &daysAgeTime
-			err = dal.UpdateDataPolicy(&datapolicy)
-			if err != nil {
-				return err
-			}
-
-		} else if v.DataType == "2" {
-			// 清理操作日志（operation_logs）
-			// 清理x天前的内容
-			daysAge := utils.DaysAgo(int(v.RetentionDay))
-			err := dal.DeleteOperationLogsByTime(daysAge)
-			if err != nil {
-				return err
-			}
-			// 更新数据库
-			var datapolicy = model.DataPolicy{}
-			datapolicy.ID = v.ID
-			datapolicy.LastCleanupTime = &now
-			datapolicy.LastCleanupDataTime = &daysAge
-			err = dal.UpdateDataPolicy(&datapolicy)
-			if err != nil {
-				return err
-			}
+		if err != nil {
+			return err
 		}
-
+		if err := dal.UpdateDataPolicy(&model.DataPolicy{
+			ID: v.ID, LastCleanupTime: &now, LastCleanupDataTime: &cutoff,
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

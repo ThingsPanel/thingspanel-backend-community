@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 	"encore.app/marketinstall/store"
 )
 

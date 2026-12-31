@@ -1,4 +1,6 @@
-package app
+package app_test
+
+import . "github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 
 import (
 	"encoding/json"

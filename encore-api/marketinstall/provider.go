@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 type httpProvider struct {

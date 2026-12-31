@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"project/internal/dal"
 
 	"project/pkg/global"
 	"project/pkg/utils"
@@ -52,15 +53,8 @@ func communitySessionActive(ctx context.Context, token string, claims *utils.Use
 	if os.Getenv("TP_AUTH_OWNER") == "encore" {
 		return nativeAccountCurrent(ctx, claims)
 	}
-	if global.DB == nil {
-		return false, errors.New("account database unavailable")
-	}
-	var count int64
-	err = global.DB.WithContext(ctx).Table("users").
-		Where("id = ? AND status = 'N' AND authority = ? AND COALESCE(tenant_id, '') = ?", claims.ID, claims.Authority, claims.TenantID).
-		Count(&count).Error
-	if err != nil || count != 1 {
-		return false, err
+	if !dal.SessionCurrent(ctx, claims) {
+		return false, nil
 	}
 	return refreshJWTSession(ctx, token, claims.ExpiresAt)
 }

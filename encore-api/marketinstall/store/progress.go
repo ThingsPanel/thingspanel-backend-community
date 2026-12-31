@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 func requireTrue(row scanner) error {

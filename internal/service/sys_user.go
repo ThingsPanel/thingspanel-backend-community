@@ -33,6 +33,9 @@ type User struct{}
 
 // @description  创建用户
 func (u *User) CreateUser(createUserReq *model.CreateUserReq, claims *utils.UserClaims) error {
+	if !claims.IsDirect() || !CanAssignAccount(claims, "", createUserReq.RoleIDs) {
+		return errcode.New(errcode.CodeNoPermission)
+	}
 	// 检查手机号是否重复
 	if exists, err := dal.CheckPhoneNumberExists(createUserReq.PhoneNumber); err != nil {
 		return err
@@ -71,21 +74,10 @@ func (u *User) CreateUser(createUserReq *model.CreateUserReq, claims *utils.User
 	case "SYS_ADMIN": // 系统管理员创建租户管理员
 		user.Authority = StringPtr("TENANT_ADMIN")
 		user.TenantID = StringPtr(strings.Split(uuid.New(), "-")[0])
-	case "TENANT_ADMIN": // 租户管理员创建租户用户
-		user.Authority = StringPtr("TENANT_USER")
-		a, err := u.GetUserById(claims.ID)
-		if err != nil {
-			logrus.Error(err)
-			return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-				"error":    err.Error(),
-				"admin_id": claims.ID,
-			})
-		}
-		user.TenantID = a.TenantID
 	default:
 		// 权限不足
 		return errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
-			"required_role": "SYS_ADMIN or TENANT_ADMIN",
+			"required_role": "SYS_ADMIN",
 			"current_role":  claims.Authority,
 		})
 	}
@@ -147,7 +139,7 @@ func (u *User) CreateUser(createUserReq *model.CreateUserReq, claims *utils.User
 // @description  用户登录
 func (u *User) Login(ctx context.Context, loginReq *model.LoginReq) (*model.LoginRsp, error) {
 	// 通过邮箱获取用户信息
-	user, err := dal.GetUsersByEmail(loginReq.Email)
+	user, version, err := dal.LoginAccount(ctx, loginReq.Email)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 用户不存在,返回用户模块的业务错误
@@ -166,6 +158,9 @@ func (u *User) Login(ctx context.Context, loginReq *model.LoginReq) (*model.Logi
 		loginReq.Password = passwords
 	}
 	// 对比密码
+	if user.Authority == nil || user.Status == nil {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
 	if !utils.BcryptCheck(loginReq.Password, user.Password) {
 		return nil, errcode.New(errcode.CodeInvalidAuth)
 	}
@@ -175,7 +170,7 @@ func (u *User) Login(ctx context.Context, loginReq *model.LoginReq) (*model.Logi
 		return nil, errcode.New(errcode.CodeUserDisabled)
 	}
 
-	logrsp, err := u.UserLoginAfter(user)
+	logrsp, err := u.issueLogin(user, version)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +186,17 @@ func (u *User) Login(ctx context.Context, loginReq *model.LoginReq) (*model.Logi
 
 // UserLoginAfter
 // @description 用户登录后token获取保存
-func (*User) UserLoginAfter(user *model.User) (*model.LoginRsp, error) {
+func (u *User) UserLoginAfter(user *model.User) (*model.LoginRsp, error) {
+	if user == nil || user.Authority == nil {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
+	v, err := dal.SessionVersion(context.Background(), user.ID, accountTenant(user.TenantID), *user.Authority)
+	if err != nil {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
+	return u.issueLogin(user, v)
+}
+func (*User) issueLogin(user *model.User, version int64) (*model.LoginRsp, error) {
 	if os.Getenv("TP_AUTH_OWNER") == "encore" {
 		return nil, errors.New("legacy session writer is retired")
 	}
@@ -205,11 +210,12 @@ func (*User) UserLoginAfter(user *model.User) (*model.LoginRsp, error) {
 	// 生成token
 	jwt := utils.NewJWT([]byte(key))
 	claims := utils.UserClaims{
+		DirectSession: true, AuthVersion: version,
 		ID:         user.ID,
 		Email:      user.Email,
 		Authority:  *user.Authority,
 		CreateTime: time.Now().UTC(),
-		TenantID:   *user.TenantID,
+		TenantID:   accountTenant(user.TenantID),
 	}
 	token, err := jwt.GenerateToken(claims)
 	if err != nil {
@@ -281,6 +287,12 @@ func (*User) Logout(token string) error {
 
 // @description 刷新token
 func (*User) RefreshToken(userClaims *utils.UserClaims) (*model.LoginRsp, error) {
+	if userClaims == nil || userClaims.ExpiresAt <= time.Now().Unix() || !dal.SessionCurrent(context.Background(), userClaims) {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
+	if global.REDIS == nil {
+		return nil, errcode.New(errcode.CodeTokenSaveError)
+	}
 	if os.Getenv("TP_AUTH_OWNER") == "encore" {
 		return nil, errors.New("legacy session writer is retired")
 	}
@@ -302,19 +314,25 @@ func (*User) RefreshToken(userClaims *utils.UserClaims) (*model.LoginRsp, error)
 	key := viper.GetString("jwt.key")
 	// 生成token
 	jwt := utils.NewJWT([]byte(key))
+	if user.ID != userClaims.ID || user.Authority == nil || *user.Authority != userClaims.Authority || accountTenant(user.TenantID) != userClaims.TenantID {
+		return nil, errcode.New(errcode.CodeNoPermission)
+	}
 	claims := utils.UserClaims{
+		DirectSession: userClaims.IsDirect(), Delegated: userClaims.Delegated, ActorID: userClaims.ActorID, ActorVersion: userClaims.ActorVersion, AuthVersion: userClaims.AuthVersion,
 		ID:         user.ID,
 		Email:      user.Email,
 		Authority:  *user.Authority,
 		CreateTime: time.Now().UTC(),
-		TenantID:   *user.TenantID,
+		TenantID:   accountTenant(user.TenantID),
 	}
 	token, err := jwt.GenerateToken(claims)
 	if err != nil {
 		return nil, errcode.New(errcode.CodeTokenGenerateError)
 	}
 
-	global.REDIS.Set(context.Background(), token, "1", 24*7*time.Hour)
+	if err := global.REDIS.Set(context.Background(), token, "1", 24*7*time.Hour).Err(); err != nil {
+		return nil, errcode.New(errcode.CodeTokenSaveError)
+	}
 
 	loginRsp := &model.LoginRsp{
 		Token:     &token,
@@ -497,6 +515,9 @@ func (*User) GetTenantStatistics(ctx context.Context, claims *utils.UserClaims) 
 
 // @description  修改用户信息
 func (*User) UpdateUser(updateUserReq *model.UpdateUserReq, claims *utils.UserClaims) error {
+	if !claims.IsDirect() || updateUserReq.ID == "" || !CanAssignAccount(claims, updateUserReq.ID, updateUserReq.RoleIDs) {
+		return errcode.New(errcode.CodeNoPermission)
+	}
 	// 检查手机号是否重复
 	if updateUserReq.PhoneNumber != nil && *updateUserReq.PhoneNumber != "" {
 		if exists, err := dal.CheckPhoneNumberExists(*updateUserReq.PhoneNumber, updateUserReq.ID); err != nil {
@@ -591,6 +612,9 @@ func (*User) UpdateUser(updateUserReq *model.UpdateUserReq, claims *utils.UserCl
 
 // @description  删除用户
 func (*User) DeleteUser(id string, claims *utils.UserClaims) error {
+	if !claims.IsDirect() || id == "" || !CanAssignAccount(claims, id, nil) {
+		return errcode.New(errcode.CodeNoPermission)
+	}
 	// 获取用户信息
 	user, err := dal.GetUsersById(id)
 	if err != nil {
@@ -683,6 +707,10 @@ func (*User) GetUserDetail(claims *utils.UserClaims) (interface{}, error) {
 
 // @description 修改用户信息（只能修改自己）
 func (*User) UpdateUserInfo(ctx context.Context, updateUserReq *model.UpdateUserInfoReq, claims *utils.UserClaims) error {
+	if claims == nil || updateUserReq.ID != claims.ID || (updateUserReq.Password != nil && !claims.IsDirect()) {
+		return errcode.New(errcode.CodeNoPermission)
+	}
+
 	user, err := dal.GetUsersById(claims.ID)
 	if err != nil {
 		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
@@ -700,7 +728,7 @@ func (*User) UpdateUserInfo(ctx context.Context, updateUserReq *model.UpdateUser
 	}
 
 	// 是否加密配置
-	if logic.UserIsEncrypt(ctx) {
+	if updateUserReq.Password != nil && logic.UserIsEncrypt(ctx) {
 		password, err := initialize.DecryptPassword(*updateUserReq.Password)
 		if err != nil {
 			return errcode.WithData(errcode.CodeDecryptError, map[string]interface{}{
@@ -728,13 +756,16 @@ func (*User) UpdateUserInfo(ctx context.Context, updateUserReq *model.UpdateUser
 
 // @description SuperAdmin Become Other admin
 func (*User) TransformUser(transformUserReq *model.TransformUserReq, claims *utils.UserClaims) (*model.LoginRsp, error) {
+	if !claims.IsDirect() {
+		return nil, errcode.New(errcode.CodeNoPermission)
+	}
 	if os.Getenv("TP_AUTH_OWNER") == "encore" {
 		return nil, errors.New("legacy session writer is retired")
 	}
 	// 权限检查
 	if claims.Authority != "SYS_ADMIN" && claims.Authority != "TENANT_ADMIN" {
 		return nil, errcode.WithVars(errcode.CodeNoPermission, map[string]interface{}{
-			"required_authority": "SYS_ADMIN or TENANT_ADMIN",
+			"required_authority": "SYS_ADMIN",
 			"current_authority":  claims.Authority,
 		})
 	}
@@ -773,12 +804,20 @@ func (*User) TransformUser(transformUserReq *model.TransformUserReq, claims *uti
 	}
 
 	// 生成用户Claims
-	becomeUserClaims := utils.UserClaims{
+	if becomeUser.Authority == nil || !dal.SessionCurrent(context.Background(), claims) {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
+	version, versionErr := dal.SessionVersion(context.Background(), becomeUser.ID, accountTenant(becomeUser.TenantID), *becomeUser.Authority)
+	if versionErr != nil {
+		return nil, errcode.New(errcode.CodeInvalidAuth)
+	}
+	becomeUserClaims := utils.UserClaims{AuthVersion: version, ActorVersion: claims.AuthVersion,
+		Delegated: true, ActorID: claims.ID,
 		ID:         becomeUser.ID,
 		Email:      becomeUser.Email,
 		Authority:  *becomeUser.Authority,
 		CreateTime: time.Now().UTC(),
-		TenantID:   *becomeUser.TenantID,
+		TenantID:   accountTenant(becomeUser.TenantID),
 	}
 
 	// 生成token
@@ -1106,6 +1145,9 @@ func (u *User) GetTenantInfo(tenantID string) (*model.User, error) {
 
 // @description 更新用户地址信息
 func (u *User) UpdateUserAddress(userID string, updateAddressReq *model.UpdateUserAddressReq, claims *utils.UserClaims) error {
+	if claims == nil || userID == "" || (claims.ID != userID && !CanAssignAccount(claims, userID, nil)) {
+		return errcode.New(errcode.CodeNoPermission)
+	}
 	// 首先验证用户是否存在
 	user, err := dal.GetUsersById(userID)
 	if err != nil {

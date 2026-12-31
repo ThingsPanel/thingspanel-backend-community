@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 // Preserve a red run before the read-back fix. With CLIENT_FOUND_ROWS a

@@ -282,7 +282,7 @@ func validateToken(token string) (*utils.UserClaims, error) {
 		return nil, errors.New("invalid token")
 	}
 
-	if !middleware.NativeAccountCurrent(context.Background(), claims) {
+	if !dal.SessionCurrent(context.Background(), claims) {
 		return nil, errors.New("session unavailable")
 	}
 	if os.Getenv("TP_AUTH_OWNER") != "encore" {

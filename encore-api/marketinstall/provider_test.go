@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 func TestMarketInstallProviderUsesFixedAuthenticatedContract(t *testing.T) {

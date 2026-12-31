@@ -4,6 +4,7 @@ import (
 	model "project/internal/model"
 	service "project/internal/service"
 	"project/pkg/errcode"
+	"project/pkg/utils"
 
 	"project/pkg/endpoint"
 )
@@ -17,6 +18,11 @@ var casbinService = service.GroupApp.Casbin
 func (*CasbinApi) AddFunctionToRole(c *endpoint.Call) {
 	var req model.FunctionsRoleValidate
 	if !BindAndValidate(c, &req) {
+		return
+	}
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if !service.OwnsRoles(actor, req.RoleID) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
 		return
 	}
 
@@ -60,6 +66,11 @@ func (*CasbinApi) UpdateFunctionFromRole(c *endpoint.Call) {
 	if !BindAndValidate(c, &req) {
 		return
 	}
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if !service.OwnsRoles(actor, req.RoleID) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
 
 	if req.RoleID == "" && req.FunctionsIDs == nil {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -97,6 +108,12 @@ func (*CasbinApi) UpdateFunctionFromRole(c *endpoint.Call) {
 // @Router   /api/v1/casbin/function/{id} [delete]
 func (*CasbinApi) DeleteFunctionFromRole(c *endpoint.Call) {
 	id := c.Param("id")
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if !service.OwnsRoles(actor, id) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
+
 	ok := casbinService.RemoveRoleAndFunction(id)
 	if !ok {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -113,6 +130,11 @@ func (*CasbinApi) DeleteFunctionFromRole(c *endpoint.Call) {
 func (*CasbinApi) AddRoleToUser(c *endpoint.Call) {
 	var req model.RolesUserValidate
 	if !BindAndValidate(c, &req) {
+		return
+	}
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if req.UserID == "" || !service.CanAssignAccount(actor, req.UserID, req.RolesIDs) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
 		return
 	}
 
@@ -158,6 +180,11 @@ func (*CasbinApi) UpdateRolesFromUser(c *endpoint.Call) {
 	if !BindAndValidate(c, &req) {
 		return
 	}
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if req.UserID == "" || !service.CanAssignAccount(actor, req.UserID, req.RolesIDs) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
 
 	if req.UserID == "" && req.RolesIDs == nil {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{
@@ -184,6 +211,12 @@ func (*CasbinApi) UpdateRolesFromUser(c *endpoint.Call) {
 // @Router   /api/v1/casbin/user/{id} [delete]
 func (*CasbinApi) DeleteRolesFromUser(c *endpoint.Call) {
 	id := c.Param("id")
+	actor := c.MustGet("claims").(*utils.UserClaims)
+	if !service.CanAssignAccount(actor, id, nil) {
+		c.Error(errcode.New(errcode.CodeNoPermission))
+		return
+	}
+
 	ok := casbinService.RemoveUserAndRole(id)
 	if !ok {
 		c.Error(errcode.WithData(errcode.CodeParamError, map[string]interface{}{

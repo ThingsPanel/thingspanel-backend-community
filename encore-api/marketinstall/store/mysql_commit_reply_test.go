@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 	"encore.app/marketinstall/store"
 	"encore.app/pkg/ownermigration"
 	"github.com/go-sql-driver/mysql"

@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 type Store struct {

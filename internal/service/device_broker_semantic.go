@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"project/internal/dal"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,7 +103,7 @@ func ValidateBrokerSubject(ctx context.Context, claims *utils.UserClaims, token 
 		return ErrBrokerSemanticUnauthorized
 	}
 	parsed, err := utils.NewJWT([]byte(key)).ParseToken(token)
-	if err != nil || parsed == nil || parsed.ID != claims.ID || strings.TrimSpace(parsed.TenantID) != strings.TrimSpace(claims.TenantID) || strings.ToUpper(strings.TrimSpace(parsed.Authority)) != authority {
+	if err != nil || !dal.SessionCurrent(ctx, parsed) || parsed.ID != claims.ID || strings.TrimSpace(parsed.TenantID) != strings.TrimSpace(claims.TenantID) || strings.ToUpper(strings.TrimSpace(parsed.Authority)) != authority {
 		return ErrBrokerSemanticUnauthorized
 	}
 	active, err := global.REDIS.Get(ctx, token).Result()

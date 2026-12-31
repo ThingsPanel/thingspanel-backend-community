@@ -1,7 +1,8 @@
 package api
 
 import (
-	model "project/internal/model"
+	"net/http"
+
 	service "project/internal/service"
 
 	"project/pkg/endpoint"
@@ -9,21 +10,11 @@ import (
 
 type LogoApi struct{}
 
-// UpdateLogo 更新常规设置设置
-// @Router   /api/v1/logo [put]
+// UpdateLogo preserves the route but denies custom branding in Community.
+// @Router /api/v1/logo [put]
+// @Failure 403 {object} map[string]interface{}
 func (LogoApi) UpdateLogo(c *endpoint.Call) {
-	var req model.UpdateLogoReq
-	if !BindAndValidate(c, &req) {
-		return
-	}
-
-	err := service.GroupApp.Logo.UpdateLogo(&req)
-	if err != nil {
-		c.Error(err)
-		return
-	}
-
-	c.Set("data", nil)
+	c.AbortWithStatusJSON(http.StatusForbidden, map[string]any{"code": http.StatusForbidden, "message": "Community branding is read-only"})
 }
 
 // GetLogoListByPage 常规设置设置查询

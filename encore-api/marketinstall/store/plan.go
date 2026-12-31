@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 )
 
 // PlanEncodingV1 identifies the existing v1 hash's JSON-number lexemes. It does

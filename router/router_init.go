@@ -254,18 +254,18 @@ func RouterInit() *endpoint.Catalog {
 
 			apps.Model.DeviceConfig.Init(v1) // 设备配置
 
-			v1.POST("plugin/runtime/identity", pluginidentity.IssuePluginRuntimeIdentity)
-			v1.POST("plugin/runtime/identity/revoke", pluginidentity.RevokePluginRuntimeIdentity)
+			v1.POST("plugin/runtime/identity", pluginidentity.RequirePluginManagerSession, pluginidentity.IssuePluginRuntimeIdentity)
+			v1.POST("plugin/runtime/identity/revoke", pluginidentity.RequirePluginManagerSession, pluginidentity.RevokePluginRuntimeIdentity)
 			// Plugin one-click installation (platform administrator; tenants configure their own service access points)
-			v1.GET("plugin/catalog", pluginidentity.PluginInstallCatalog)
-			v1.GET("plugin/installs", pluginidentity.PluginInstallList)
-			v1.POST("plugin/installs", pluginidentity.PluginInstallCreate)
-			v1.GET("plugin/installs/:id", pluginidentity.PluginInstallGet)
-			v1.PUT("plugin/installs/:id/config", pluginidentity.PluginInstallConfig)
-			v1.POST("plugin/installs/:id/enable", pluginidentity.PluginInstallEnable)
-			v1.POST("plugin/installs/:id/disable", pluginidentity.PluginInstallDisable)
-			v1.POST("plugin/installs/:id/retry", pluginidentity.PluginInstallRetry)
-			v1.DELETE("plugin/installs/:id", pluginidentity.PluginInstallUninstall)
+			v1.GET("plugin/catalog", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallCatalog)
+			v1.GET("plugin/installs", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallList)
+			v1.POST("plugin/installs", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallCreate)
+			v1.GET("plugin/installs/:id", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallGet)
+			v1.PUT("plugin/installs/:id/config", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallConfig)
+			v1.POST("plugin/installs/:id/enable", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallEnable)
+			v1.POST("plugin/installs/:id/disable", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallDisable)
+			v1.POST("plugin/installs/:id/retry", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallRetry)
+			v1.DELETE("plugin/installs/:id", pluginidentity.RequirePluginManagerSession, pluginidentity.PluginInstallUninstall)
 
 			apps.Model.DataScript.Init(v1) // 数据处理脚本
 

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"encore.app/marketinstall/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/resourceintegration/market"
 	modelapp "github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/app"
 	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"

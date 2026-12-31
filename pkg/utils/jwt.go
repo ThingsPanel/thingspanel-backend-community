@@ -13,6 +13,8 @@ type JWT struct {
 }
 
 type UserClaims struct {
+	DirectSession bool `json:"direct_session,omitempty"`
+
 	Delegated    bool      `json:"delegated,omitempty"`
 	ActorID      string    `json:"actor_id,omitempty"`
 	ActorVersion int64     `json:"actor_version,omitempty"`
@@ -53,4 +55,9 @@ func (j *JWT) ParseToken(token string) (*UserClaims, error) {
 		return claims, nil
 	}
 	return nil, errors.New("invalid token claims")
+}
+
+// IsDirect is false for ticket, API key, delegated and pre-provenance sessions.
+func (c *UserClaims) IsDirect() bool {
+	return c != nil && c.DirectSession && !c.Delegated && c.ActorID == "" && c.ActorVersion == 0
 }
