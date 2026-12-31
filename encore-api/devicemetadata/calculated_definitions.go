@@ -10,7 +10,7 @@ import (
 
 	"encore.app/internal/authz"
 	"encore.app/l1-access/authn"
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"
 )
 

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"
 )
 

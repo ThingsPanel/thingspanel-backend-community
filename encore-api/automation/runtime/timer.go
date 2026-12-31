@@ -7,6 +7,7 @@ import (
 
 	"encore.app/automation/domain"
 	"encore.app/automation/store"
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
 // TickResult summarises one scheduler pass, which is what the readiness and
@@ -138,6 +139,9 @@ func (r *Runtime) Tick(ctx context.Context) (TickResult, error) {
 	return out, nil
 }
 func (r *Runtime) firePending(ctx context.Context, p *store.Pending, now time.Time) string {
+	if alarms.IsAlarmWindow(p.ScopeKey) {
+		return r.fireAlarmWindow(ctx, p, now)
+	}
 	// Input-progress barrier (V31). A deadline must not be decided while a
 	// sample received before the deadline is still unprocessed: otherwise a
 	// 4:59 "normal" reading could be overtaken by the 5:00 timer.

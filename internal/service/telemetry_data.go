@@ -2,15 +2,14 @@ package service
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence"
 	"project/initialize"
 	dal "project/internal/dal"
 	"project/internal/downlink"
@@ -313,26 +312,7 @@ func (*TelemetryData) GetCurrentTelemetrDetailData(device_id string) (interface{
 		return nil, err
 	}
 
-	dataMap := make(map[string]interface{})
-
-	dataMap["device_id"] = data.DeviceID
-	dataMap["key"] = data.Key
-	dataMap["ts"] = data.T
-	dataMap["tenant_id"] = data.TenantID
-
-	if data.BoolV != nil {
-		dataMap["value"] = data.BoolV
-	}
-
-	if data.NumberV != nil {
-		dataMap["value"] = data.NumberV
-	}
-
-	if data.StringV != nil {
-		dataMap["value"] = data.StringV
-	}
-
-	return dataMap, err
+	return deviceevidence.CurrentTelemetry((*deviceevidence.Telemetry)(data)), nil
 }
 
 func (*TelemetryData) GetTelemetrHistoryDataByPage(req *model.GetTelemetryHistoryDataByPageReq) (interface{}, error) {
@@ -622,270 +602,28 @@ func (*TelemetryData) GetTelemetrSetLogsDataListByPage(req *model.GetTelemetrySe
 
 ```
 */
+func telemetryStatistics() deviceevidence.Statistics {
+	return deviceevidence.Statistics{
+		Raw:       dal.History.GetTelemetrStatisticData,
+		Aggregate: dal.History.GetTelemetrStatisticaAgregationData,
+		Windows:   dal.StatisticAggregateWindowMillisecond,
+		Now:       time.Now,
+		ExportDir: "./files/excel/telemetry/",
+		Exported:  func(path string) { logrus.Info("CSV文件已创建:", path) },
+		Failure:   func(code int) error { return errcode.New(code) },
+		WithVars:  func(code int, vars map[string]any) error { return errcode.WithVars(code, vars) },
+		Database: func(message string) error {
+			return errcode.WithData(errcode.CodeDBError, map[string]any{"sql_error": message})
+		},
+	}
+}
+
 func (*TelemetryData) GetTelemetrServeStatisticData(req *model.GetTelemetryStatisticReq) (any, error) {
-	// 处理时间范围
-	if err := processTimeRange(req); err != nil {
-		return nil, err
-	}
-
-	// 获取数据
-	rspData, err := fetchTelemetryData(req)
-	if err != nil {
-		return nil, err
-	}
-
-	// 如果不需要导出且无数据，返回空切片
-	if !req.IsExport {
-		if len(rspData) == 0 {
-			return []map[string]interface{}{}, nil
-		}
-		return rspData, nil
-	}
-
-	// 处理导出逻辑
-	data, err := exportToCSV(req, rspData)
-	if err != nil {
-		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
-	}
-	return data, nil
+	return telemetryStatistics().Read((*deviceevidence.StatisticRequest)(req))
 }
 
-// 处理时间范围
 func processTimeRange(req *model.GetTelemetryStatisticReq) error {
-	if req.TimeRange == "custom" {
-		if req.StartTime == 0 || req.EndTime == 0 || req.StartTime > req.EndTime {
-			return errcode.New(207002) // 时间范围无效
-		}
-		return validateNonAggregateTimeRange(req)
-	}
-
-	timeRanges := map[string]time.Duration{
-		"last_5m":  5 * time.Minute,
-		"last_15m": 15 * time.Minute,
-		"last_30m": 30 * time.Minute,
-		"last_1h":  time.Hour,
-		"last_3h":  3 * time.Hour,
-		"last_6h":  6 * time.Hour,
-		"last_12h": 12 * time.Hour,
-		"last_24h": 24 * time.Hour,
-		"last_3d":  72 * time.Hour,
-		"last_7d":  7 * 24 * time.Hour,
-		"last_15d": 15 * 24 * time.Hour,
-		"last_30d": 30 * 24 * time.Hour,
-		"last_60d": 60 * 24 * time.Hour,
-		"last_90d": 90 * 24 * time.Hour,
-		"last_6m":  180 * 24 * time.Hour,
-		"last_1y":  365 * 24 * time.Hour,
-	}
-
-	duration, ok := timeRanges[req.TimeRange]
-	if !ok {
-		return errcode.WithVars(207003, map[string]interface{}{
-			"time_range": req.TimeRange,
-		})
-	}
-
-	now := time.Now()
-	req.EndTime = now.UnixNano() / 1e6
-	req.StartTime = now.Add(-duration).UnixNano() / 1e6
-	return validateNonAggregateTimeRange(req)
-}
-
-// validateNonAggregateTimeRange must run after preset ranges are resolved.
-// Otherwise last_30d + no_aggregate is checked while both timestamps are
-// still zero and can issue an oversized raw-data RPC that exceeds gRPC's 4 MiB limit.
-func validateNonAggregateTimeRange(req *model.GetTelemetryStatisticReq) error {
-	if req.AggregateWindow == "no_aggregate" && req.EndTime-req.StartTime > 24*time.Hour.Milliseconds() {
-		return errcode.New(207001)
-	}
-	return nil
-}
-
-// 获取遥测数据
-func fetchTelemetryData(req *model.GetTelemetryStatisticReq) ([]map[string]interface{}, error) {
-	if req.AggregateWindow == "no_aggregate" {
-		data, err := dal.History.GetTelemetrStatisticData(req.DeviceId, req.Key, req.StartTime, req.EndTime)
-		if err != nil {
-			return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-				"sql_error": err.Error(),
-			})
-		}
-		return data, nil
-	}
-
-	if err := validateAggregateWindow(req.StartTime, req.EndTime, req.AggregateWindow); err != nil {
-		return nil, err
-	}
-
-	if req.AggregateFunction == "" {
-		req.AggregateFunction = "avg"
-	}
-
-	return dal.History.GetTelemetrStatisticaAgregationData(
-		req.DeviceId,
-		req.Key,
-		req.StartTime,
-		req.EndTime,
-		dal.StatisticAggregateWindowMillisecond[req.AggregateWindow],
-		req.AggregateFunction,
-	)
-}
-
-func exportToCSV(req *model.GetTelemetryStatisticReq, data []map[string]interface{}) (map[string]interface{}, error) {
-	// 检查数据是否为空
-	if len(data) == 0 {
-		return nil, errcode.New(202100) // 导出数据不能为空
-	}
-
-	// 创建导出目录
-	exportDir := "./files/excel/telemetry/"
-	if err := os.MkdirAll(exportDir, os.ModePerm); err != nil {
-		return nil, errcode.WithVars(202101, map[string]interface{}{
-			"error": err.Error(),
-		})
-	}
-
-	// 生成文件名和路径
-	fileName := fmt.Sprintf("%s_%s_%d_%d.csv", req.DeviceId, req.Key, req.StartTime, req.EndTime)
-	filePath := filepath.Join(exportDir, fileName)
-
-	// 创建文件
-	file, err := os.Create(filePath)
-	if err != nil {
-		return nil, errcode.WithVars(202102, map[string]interface{}{
-			"error": err.Error(),
-		})
-	}
-
-	// 确保文件最终会被关闭和同步
-	defer func() {
-		syncErr := file.Sync()
-		closeErr := file.Close()
-		if err == nil {
-			err = syncErr
-		}
-		if err == nil {
-			err = closeErr
-		}
-	}()
-
-	writer := csv.NewWriter(file)
-	defer writer.Flush()
-
-	// 写入表头
-	if err := writer.Write([]string{"时间戳", "数值"}); err != nil {
-		return nil, errcode.WithVars(202103, map[string]interface{}{
-			"error": err.Error(),
-		})
-	}
-
-	// 写入数据
-	for _, row := range data {
-		timestamp, ok := row["x"].(int64)
-		if !ok {
-			return nil, errcode.New(202105) // 无效的时间戳格式
-		}
-
-		value, ok := row["y"].(float64)
-		if !ok {
-			return nil, errcode.New(202106) // 无效的数值格式
-		}
-
-		// 格式化时间
-		t := time.Unix(0, timestamp*int64(time.Millisecond))
-		formattedTime := t.Format("2006-01-02 15:04:05.000")
-
-		if err := writer.Write([]string{formattedTime, fmt.Sprintf("%.3f", value)}); err != nil {
-			return nil, errcode.WithVars(202104, map[string]interface{}{
-				"error": err.Error(),
-			})
-		}
-	}
-
-	logrus.Info("CSV文件已创建:", filePath)
-
-	return map[string]interface{}{
-		"file_name": fileName,
-		"file_path": filePath,
-	}, nil
-}
-
-// AggregateRule 定义聚合规则结构
-type AggregateRule struct {
-	Days         int    // 天数
-	MinInterval  string // 最小允许的聚合间隔
-	FriendlyDesc string // 友好描述
-}
-
-// validateAggregateWindow 校验聚合窗口设置
-func validateAggregateWindow(startTime, endTime int64, aggregateWindow string) error {
-	// 计算天数
-	days := int((endTime - startTime) / (24 * 60 * 60 * 1000))
-
-	// 定义规则（从大到小排序）
-	rules := []AggregateRule{
-		{365, "7d", "一年"},
-		{180, "1d", "6个月"},
-		{90, "6h", "90天"},
-		{60, "3h", "60天"},
-		{30, "1h", "30天"},
-		{15, "30m", "15天"},
-		{7, "10m", "7天"},
-		{3, "5m", "3天"},
-		{1, "2m", "1天"},
-	}
-
-	// 检查规则
-	for _, rule := range rules {
-		if days > rule.Days && !isValidInterval(aggregateWindow, rule.MinInterval) {
-			return errcode.WithVars(207004, map[string]interface{}{
-				"time_range":         rule.FriendlyDesc,
-				"min_interval":       rule.MinInterval,
-				"current_time_range": fmt.Sprintf("%s 至 %s（%d天）", formatTime(startTime), formatTime(endTime), days),
-				"aggregate_window":   aggregateWindow,
-			})
-		}
-	}
-
-	return nil
-}
-
-// isValidInterval 检查聚合间隔是否符合最小要求
-func isValidInterval(current, minInterval string) bool {
-	// 定义间隔的排序权重
-	weights := map[string]int{
-		"30s": 1,
-		"1m":  2,
-		"2m":  3,
-		"5m":  4,
-		"10m": 5,
-		"30m": 6,
-		"1h":  7,
-		"3h":  8,
-		"6h":  9,
-		"1d":  10,
-		"7d":  11,
-		"1mo": 12,
-	}
-
-	currentWeight, exists := weights[current]
-	if !exists {
-		return false
-	}
-
-	minWeight, exists := weights[minInterval]
-	if !exists {
-		return false
-	}
-
-	return currentWeight >= minWeight
-}
-
-// formatTime 格式化时间戳为可读字符串
-func formatTime(timestamp int64) string {
-	return time.Unix(timestamp/1000, 0).Format("2006-01-02 15:04:05")
+	return telemetryStatistics().ResolveRange((*deviceevidence.StatisticRequest)(req))
 }
 
 // TelemetryPutMessage 处理遥测数据下发

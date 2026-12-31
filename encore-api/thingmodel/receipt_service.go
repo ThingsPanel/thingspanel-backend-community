@@ -3,7 +3,7 @@ package thingmodel
 import (
 	"context"
 
-	"encore.app/thingmodel/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/app"
 )
 
 type ReceiptQueryRequest struct {
@@ -25,7 +25,7 @@ func (s *Service) QueryCommandReceipt(ctx context.Context, operation, key string
 	if req != nil {
 		expectedHash = req.ExpectedPayloadHash
 	}
-	observation, err := app.ReadReceipt(ctx, postgresRepository{}, principal, operation, key, expectedHash)
+	observation, err := app.ReadReceipt(ctx, newPostgresRepository(), principal, operation, key, expectedHash)
 	if err != nil {
 		return nil, apiError(err)
 	}

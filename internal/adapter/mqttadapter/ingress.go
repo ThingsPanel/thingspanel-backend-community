@@ -1,6 +1,7 @@
 package mqttadapter
 
 import (
+	frameid "github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -213,6 +214,19 @@ func (a *Adapter) HandleIngressMessage(topic string, body []byte, retained bool)
 		metadata["delegated_route"] = env.Metadata.Delegation
 	}
 	payload := env.Values
+	if kind == "gateway_telemetry" && wireTopic == "gateway/telemetry" && env.Metadata.Delegation == nil {
+		m := env.Metadata
+		frame, e := frameid.ParseGatewayDelivery(m.TenantID, env.DeviceID, m.BrokerCell, m.IngestionID, payload)
+		if e != nil {
+			return a.rejectTrustedIngress(topic, body, env, "invalid_gateway_event", e)
+		}
+		if frame != nil {
+			metadata["gateway_frame"] = frame
+			if frame.HasSourceEvent() {
+				metadata["gateway_frame_key"] = frame.Key()
+			}
+		}
+	}
 	switch kind {
 	case uplink.MessageTypeCommandResponse, uplink.MessageTypeGatewayCommandResponse:
 		// Resolve by authenticated device and tenant. message_id alone is correlation,

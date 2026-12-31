@@ -1,13 +1,14 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime/simulator"
+
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"encore.app/pkg/dbx"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -25,17 +26,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Controlled device simulator (DM-RT-019). Settings, sessions and run records
-// live here. The native sender publishes as the device to the configured
-// broker. A run is synchronous, so it is capped at
-// simulatorMaxSyncMessages and sends back to back without honouring
-// intervalSeconds; the profile still stores the interval for later pacing.
-
-const (
-	simulatorMaxSyncMessages = 20
-	simulatorDefaultTTL      = 300
-	simulatorProfileETagFmt  = `"sim-profile-%d"`
-)
+type SimulationRun = simulator.SimulationRun
+type SimulationSession = simulator.SimulationSession
 
 type SimulatorProfile struct {
 	DeviceID        string         `json:"deviceId"`
@@ -47,34 +39,9 @@ type SimulatorProfile struct {
 	MessageLimit    int            `json:"messageLimit"`
 }
 
-type SimulationSession struct {
-	ID        string `json:"id"`
-	DeviceID  string `json:"deviceId"`
-	ExpiresAt string `json:"expiresAt"`
-	State     string `json:"state"`
-}
-
-type SimulationRun struct {
-	ID        string          `json:"id"`
-	DeviceID  string          `json:"deviceId"`
-	State     string          `json:"state"`
-	Sent      int             `json:"sent"`
-	Failed    int             `json:"failed"`
-	CreatedAt string          `json:"createdAt"`
-	Error     json.RawMessage `json:"error"`
-}
-
 type simulatorEnvelope struct {
 	Data any         `json:"data"`
 	Meta RequestMeta `json:"meta"`
-}
-
-type updateSimulatorProfileInput struct {
-	Kind            string         `json:"kind"`
-	Payload         map[string]any `json:"payload"`
-	TopicPurpose    string         `json:"topicPurpose"`
-	IntervalSeconds *int           `json:"intervalSeconds"`
-	MessageLimit    *int           `json:"messageLimit"`
 }
 
 func decodeStrict(body []byte, dst any) error {
@@ -89,26 +56,16 @@ func decodeStrict(body []byte, dst any) error {
 	return nil
 }
 
-func decodeUpdateSimulatorProfile(body []byte) (updateSimulatorProfileInput, error) {
-	var in updateSimulatorProfileInput
+func decodeUpdateSimulatorProfile(body []byte) (simulator.ProfileInput, error) {
+	var in simulator.ProfileInput
 	if err := decodeStrict(body, &in); err != nil {
 		return in, err
 	}
-	oneOf := func(v string) bool { return v == "telemetry" || v == "attribute" || v == "event" }
-	switch {
-	case !oneOf(in.Kind) || in.TopicPurpose != in.Kind:
-		return in, invalidStructure("kind and topicPurpose must match and be telemetry, attribute or event")
-	case in.Payload == nil:
-		return in, invalidStructure("payload must be an object")
-	case in.IntervalSeconds == nil || *in.IntervalSeconds < 1 || *in.IntervalSeconds > 3600:
-		return in, invalidStructure("intervalSeconds must be 1 to 3600")
-	case in.MessageLimit == nil || *in.MessageLimit < 1 || *in.MessageLimit > 1000:
-		return in, invalidStructure("messageLimit must be 1 to 1000")
+	if err := simulator.Native.Validate(in); err != nil {
+		return in, invalidStructure(err.Error())
 	}
 	return in, nil
 }
-
-func simulatorETag(version int64) string { return fmt.Sprintf(simulatorProfileETagFmt, version) }
 
 func simulatorBody(data any, requestID string) (json.RawMessage, error) {
 	return json.Marshal(simulatorEnvelope{Data: data, Meta: RequestMeta{RequestID: requestID}})
@@ -167,7 +124,7 @@ func readSimulatorProfile(ctx context.Context, identity nativeDeviceReadIdentity
 	if err != nil {
 		return nil, err
 	}
-	return &metadataWriteResponse{Status: http.StatusOK, Body: body, ETag: simulatorETag(profile.ResourceVersion), RequestID: requestID}, nil
+	return &metadataWriteResponse{Status: http.StatusOK, Body: body, ETag: simulator.ETag(profile.ResourceVersion), RequestID: requestID}, nil
 }
 
 func updateSimulatorProfile(ctx context.Context, identity nativeDeviceWriteIdentity, deviceID, key, ifMatch string, body []byte, requestID string) (*metadataWriteResponse, error) {
@@ -204,31 +161,31 @@ func updateSimulatorProfile(ctx context.Context, identity nativeDeviceWriteIdent
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
 		// A missing profile has version 0, so the first save sends If-Match "sim-profile-0".
-		if simulatorETag(current) != ifMatch {
+		if simulator.ETag(current) != ifMatch {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "simulator profile has changed; read it again before saving"}
 		}
 		next := current + 1
 		if current == 0 {
 			_, err = tx.Exec(ctx, `INSERT INTO device_simulator_profiles(tenant_id,device_id,resource_version,kind,payload,topic_purpose,interval_seconds,message_limit,updated_by)
 				VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)`, identity.tenantID, deviceID, next, input.Kind, payload, input.TopicPurpose,
-				*input.IntervalSeconds, *input.MessageLimit, identity.subjectID)
+				input.IntervalSeconds, input.MessageLimit, identity.subjectID)
 		} else {
 			_, err = tx.Exec(ctx, `UPDATE device_simulator_profiles SET resource_version=$3,kind=$4,payload=$5::jsonb,topic_purpose=$6,
 				interval_seconds=$7,message_limit=$8,updated_by=$9,updated_at=NOW() WHERE tenant_id=$1 AND device_id=$2`,
-				identity.tenantID, deviceID, next, input.Kind, payload, input.TopicPurpose, *input.IntervalSeconds, *input.MessageLimit, identity.subjectID)
+				identity.tenantID, deviceID, next, input.Kind, payload, input.TopicPurpose, input.IntervalSeconds, input.MessageLimit, identity.subjectID)
 		}
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
 		profile := SimulatorProfile{DeviceID: deviceID, ResourceVersion: next, Kind: input.Kind, Payload: input.Payload,
-			TopicPurpose: input.TopicPurpose, IntervalSeconds: *input.IntervalSeconds, MessageLimit: *input.MessageLimit}
+			TopicPurpose: input.TopicPurpose, IntervalSeconds: input.IntervalSeconds, MessageLimit: input.MessageLimit}
 		encoded, err := simulatorBody(profile, requestID)
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
 		changes, _ := json.Marshal(map[string]any{"kind": input.Kind, "topicPurpose": input.TopicPurpose,
-			"intervalSeconds": *input.IntervalSeconds, "messageLimit": *input.MessageLimit})
-		return metadataWriteResponse{Status: http.StatusOK, Body: encoded, ETag: simulatorETag(next), RequestID: requestID},
+			"intervalSeconds": input.IntervalSeconds, "messageLimit": input.MessageLimit})
+		return metadataWriteResponse{Status: http.StatusOK, Body: encoded, ETag: simulator.ETag(next), RequestID: requestID},
 			metadataWriteAudit{ResourceKind: "device_simulator_profile", ResourceID: deviceID, BeforeVersion: &current, AfterVersion: &next, RedactedChanges: changes}, nil
 	})
 	return result, mapNativeDeviceWriteError(err)
@@ -247,11 +204,11 @@ func createSimulationSession(ctx context.Context, identity nativeDeviceWriteIden
 	if err := decodeStrict(body, &input); err != nil {
 		return nil, err
 	}
-	ttl := simulatorDefaultTTL
+	ttl := simulator.DefaultTTL
 	if input.TTLSeconds != nil {
 		ttl = *input.TTLSeconds
 	}
-	if input.ProfileVersion == nil || *input.ProfileVersion < 1 || ttl < 60 || ttl > 3600 {
+	if input.ProfileVersion == nil || !simulator.ValidSession(*input.ProfileVersion, ttl) {
 		return nil, invalidStructure("profileVersion is required and ttlSeconds must be 60 to 3600")
 	}
 	canonical, err := canonicalNativeWriteBody(body)
@@ -340,8 +297,8 @@ func runDeviceSimulation(ctx context.Context, identity nativeDeviceWriteIdentity
 	if count < 1 || count > 1000 {
 		return nil, invalidStructure("messageCount must be 1 to 1000")
 	}
-	if count > simulatorMaxSyncMessages {
-		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "runs are synchronous and limited to " + strconv.Itoa(simulatorMaxSyncMessages) + " messages"}
+	if count > simulator.MaxSyncMessages {
+		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "runs are synchronous and limited to " + strconv.Itoa(simulator.MaxSyncMessages) + " messages"}
 	}
 	canonical, err := canonicalNativeWriteBody(body)
 	if err != nil {
@@ -364,7 +321,7 @@ func runDeviceSimulation(ctx context.Context, identity nativeDeviceWriteIdentity
 		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if state != "ready" || !expires.After(time.Now()) {
+		if simulator.SessionState(state != "ready", expires, time.Now()) != "ready" {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "simulation session is closed or expired"}
 		}
 		profile, err := loadSimulatorProfile(ctx, tx, identity.tenantID, deviceID)
@@ -374,36 +331,13 @@ func runDeviceSimulation(ctx context.Context, identity nativeDeviceWriteIdentity
 		if profile.ResourceVersion != version {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "the profile changed after this session was created; create a new session"}
 		}
-		if count > profile.MessageLimit {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: "messageCount exceeds the profile messageLimit"}
-		}
-		if profile.TopicPurpose != profile.Kind {
-			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: "profile kind and topic purpose must match"}
+		if err := simulator.Native.CheckRun(profile.Kind, profile.TopicPurpose, count, profile.MessageLimit); err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
 		}
 		data, _ := json.Marshal(profile.Payload)
-		sent, failed := 0, 0
-		var firstFailure string
-		for i := 0; i < count; i++ {
-			if err := activeSimulationSender.Send(ctx, identity.tenantID, deviceID, profile.Kind, string(data)); err != nil {
-				failed++
-				if firstFailure == "" {
-					firstFailure = "RUNTIME_REJECTED"
-					if !errors.Is(err, errSimulationRejected) {
-						firstFailure = "RUNTIME_UNAVAILABLE"
-					}
-				}
-				continue
-			}
-			sent++
-		}
-		runState := "succeeded"
-		var problem []byte
-		if failed > 0 {
-			runState = "failed"
-			problem, _ = json.Marshal(map[string]any{"type": "about:blank", "title": "Simulated messages were not all accepted",
-				"status": 502, "detail": strconv.Itoa(failed) + " of " + strconv.Itoa(count) + " messages were not accepted by the runtime.",
-				"instance": "/api/v2/devices/" + deviceID + "/simulation-runs", "code": firstFailure, "requestId": requestID})
-		}
+		sent, failed, runState, problem := simulator.SendAll(count, deviceID, requestID, errSimulationRejected, func() error {
+			return activeSimulationSender.Send(ctx, identity.tenantID, deviceID, profile.Kind, string(data))
+		})
 		runID := uuid.NewString()
 		created := time.Now().UTC()
 		if _, err := tx.Exec(ctx, `INSERT INTO device_simulation_runs(id,tenant_id,device_id,session_id,state,sent,failed,error,created_at,created_by)

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"encore.app/thingmodel/app"
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 )
 
 // Transport types follow the frozen v2 command contract. They are deliberately

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -936,9 +937,7 @@ func (*Device) CreateSonDevice(ctx context.Context, param *model.CreateSonDevice
 
 // 获取凭证表单
 func (d *Device) DeviceConnectForm(ctx context.Context, param *model.DeviceConnectFormReq) (any, error) {
-	var voucherType string
-	var deviceType string
-	var protocolType string
+	var config *devicemodel.Connection
 	// 获取设备信息
 	device, err := dal.GetDeviceByID(param.DeviceID)
 	if err != nil {
@@ -957,73 +956,29 @@ func (d *Device) DeviceConnectForm(ctx context.Context, param *model.DeviceConne
 				"sql_error": err.Error(),
 			})
 		}
-		if deviceConfig.DeviceType == strconv.Itoa(constant.GATEWAY_SON_DEVICE) {
-			// 子设备没有凭证表单
-			return nil, nil
-		}
-		// 可以没有凭证类型
-		if deviceConfig.VoucherType != nil {
-			voucherType = *deviceConfig.VoucherType
-		}
-		deviceType = deviceConfig.DeviceType
-		if deviceConfig.ProtocolType != nil {
-			protocolType = *deviceConfig.ProtocolType
-		} else {
-			return nil, errcode.WithData(errcode.CodeSystemError, map[string]interface{}{
-				"msg": "device_config protocol_type is null",
-			})
-		}
-
-	} else {
-		// 默认设备
-		voucherType = "BASIC"
-		deviceType = "1"
-		protocolType = "MQTT"
+		config = &devicemodel.Connection{DeviceType: deviceConfig.DeviceType, VoucherType: deviceConfig.VoucherType, ProtocolType: deviceConfig.ProtocolType}
 	}
-	data, err := d.GetVoucherTypeForm(voucherType, deviceType, protocolType)
-	if err != nil {
-		logrus.Error(ctx, "get voucher type form failed:", err)
-		return nil, errcode.WithData(errcode.CodeSystemError, map[string]interface{}{
-			"msg": "get voucher type form failed",
-		})
-	}
-
-	return data, nil
+	return devicemodel.ConnectionForm(config, strconv.Itoa(constant.GATEWAY_SON_DEVICE), func(voucher, kind, protocol string) (any, error) {
+		data, err := d.GetVoucherTypeForm(voucher, kind, protocol)
+		if err != nil {
+			logrus.Error(ctx, "get voucher type form failed:", err)
+		}
+		return data, err
+	}, fieldError(errcode.CodeSystemError, "msg"))
 }
 
 // 获取凭证类型表单
 func (*Device) GetVoucherTypeForm(voucherType string, deviceType string, protocolType string) (interface{}, error) {
-	// 没有设备配置，返回默认表单
-	p1 := &model.DeviceConnectFormRes{
-		DataKey:     "username",
-		Label:       "MQTT Username",
-		Placeholder: "MQTT Username",
-		Type:        "input",
-		Validate: model.DeviceConnectFormValidateRes{
-			Message:  "The username cannot be empty",
-			Required: true,
-			Type:     "string",
-		},
-	}
-	p2 := &model.DeviceConnectFormRes{
-		DataKey:     "password",
-		Label:       "MQTT Password",
-		Placeholder: "MQTT password",
-		Type:        "input",
-		Validate: model.DeviceConnectFormValidateRes{
-			Required: true,
-			Type:     "string",
-		},
-	}
 	if protocolType == "MQTT" {
-		if voucherType == "BASIC" {
-			return []*model.DeviceConnectFormRes{p1, p2}, nil
-		} else if voucherType == "ACCESSTOKEN" {
-			p1.Label = "MQTT Username(Password is empty)"
-			return []*model.DeviceConnectFormRes{p1}, nil
-		} else {
-			return nil, fmt.Errorf("voucher type is error: %s", voucherType)
+		fields, err := devicemodel.MQTTFields(voucherType)
+		if err != nil {
+			return nil, err
 		}
+		result := make([]*model.DeviceConnectFormRes, 0, len(fields))
+		for _, field := range fields {
+			result = append(result, &model.DeviceConnectFormRes{DataKey: field.DataKey, Label: field.Label, Placeholder: field.Placeholder, Type: field.Type, Validate: model.DeviceConnectFormValidateRes(field.Validate)})
+		}
+		return result, nil
 	}
 	// 去协议插件获取凭证表单
 	logrus.Debug("去服务插件获取凭证表单")
@@ -1388,49 +1343,18 @@ func (*Device) GetDeviceOnlineStatus(device_id string) (map[string]int, error) {
 }
 
 func (*Device) GatewayRegister(req model.GatewayRegisterReq) (model.GatewayRegisterRes, error) {
-	var (
-		device *model.Device
-		err    error
-	)
-	device, err = dal.GetDeviceByDeviceNumber(req.GatewayId)
-	if err == nil {
-		var voucher model.DeviceVoucher
-		_ = json.Unmarshal([]byte(device.Voucher), &voucher)
-
-		return model.GatewayRegisterRes{
-			MqttUsername: voucher.Username,
-			MqttPassword: voucher.Password,
-			MqttClientId: device.ID,
-		}, nil
-	} else {
-		device = &model.Device{}
-	}
-
-	// device model.Device
-	result := model.GatewayRegisterRes{
-		MqttUsername: uuid.New()[0:22],
-		MqttPassword: uuid.New()[0:7],
-		MqttClientId: uuid.New(),
-	}
-	t := time.Now().UTC()
-
-	device.ID = result.MqttClientId
-	device.Name = &req.Model
-	deviceConfigId := dal.GetDeviceConfigIdByName(req.Model)
-	if deviceConfigId == nil || *deviceConfigId == "" {
-		deviceConfigId = nil
-	}
-	device.DeviceConfigID = deviceConfigId
-	logrus.Info(device.DeviceConfigID)
-	device.Voucher = `{"username":"` + result.MqttUsername + `","password":"` + result.MqttPassword + `"}`
-	device.TenantID = req.TenantId
-	device.CreatedAt = &t
-	device.UpdateAt = &t
-	device.DeviceNumber = req.GatewayId
-	device.IsOnline = 1
-	device.ActivateFlag = "active"
-	device.IsEnabled = "enabled"
-	return result, dal.CreateDevice(device)
+	creds, err := devicemodel.RegisterGateway(req.GatewayId, req.TenantId, req.Model, func(number string) (string, string, bool) {
+		device, err := dal.GetDeviceByDeviceNumber(number)
+		if err != nil {
+			return "", "", false
+		}
+		return device.ID, device.Voucher, true
+	}, dal.GetDeviceConfigIdByName, uuid.New, func(g devicemodel.GatewayRegistration) error {
+		logrus.Info(g.ConfigID)
+		return dal.CreateDevice(&model.Device{ID: g.ID, DeviceNumber: g.Number, TenantID: g.Tenant, Name: &g.Name, DeviceConfigID: g.ConfigID, Voucher: g.Voucher,
+			CreatedAt: &g.CreatedAt, UpdateAt: &g.CreatedAt, IsOnline: g.Online, ActivateFlag: g.Activation, IsEnabled: g.Enabled})
+	})
+	return model.GatewayRegisterRes{MqttUsername: creds.Username, MqttPassword: creds.Password, MqttClientId: creds.ClientID}, err
 }
 
 func (*Device) GatewayDeviceRegister(req model.DeviceRegisterReq) (model.DeviceRegisterRes, error) {

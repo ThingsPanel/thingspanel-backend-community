@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime"
+
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -113,17 +115,7 @@ func runtimeUpstreamError(err error) error {
 
 // ---- runtime-state ----
 
-type NativeRuntimeState struct {
-	DeviceID                       string             `json:"deviceId"`
-	Connectivity                   string             `json:"connectivity"`
-	ObservedAt                     *string            `json:"observedAt"`
-	LastSeenAt                     *string            `json:"lastSeenAt"`
-	Reason                         *string            `json:"reason"`
-	DesiredConfigurationGeneration int64              `json:"desiredConfigurationGeneration"`
-	AppliedConfigurationGeneration *int64             `json:"appliedConfigurationGeneration"`
-	AppliedTemplateID              *string            `json:"appliedTemplateId"`
-	AppliedModelBinding            *ThingModelBinding `json:"appliedModelBinding"`
-}
+type NativeRuntimeState = deviceruntime.RuntimeState[ThingModelBinding]
 
 type NativeRuntimeStateResponse struct {
 	Data NativeRuntimeState `json:"data"`
@@ -166,34 +158,18 @@ func readNativeRuntimeState(ctx context.Context, identity nativeDeviceReadIdenti
 	} else if err != nil {
 		return nil, err
 	}
-	state := NativeRuntimeState{
-		DeviceID:                       deviceID,
-		Connectivity:                   connectivity,
-		DesiredConfigurationGeneration: binding.Data.ConfigurationGeneration,
-		Reason:                         stringPointer("Current broker state evidence; device observation time and applied generation are unavailable"),
-	}
-	if unregistered {
-		state.Reason = stringPointer("runtime_unregistered")
-	} else if unsupported {
-		state.Reason = stringPointer("Current broker profile does not support connectivity evidence")
-	} else if connectivity == "unknown" {
-		state.Reason = stringPointer("Current broker state evidence is stale or indeterminate")
-	}
+	var applied bool
 	if !unregistered && binding.Data.TemplateID != nil {
-		var applied bool
 		err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM device_runtime_outbox
 			WHERE tenant_id=$1 AND device_id=$2 AND kind='device_activation'
 			AND generation=$3 AND state='applied')`, identity.tenantID, deviceID, binding.Data.ConfigurationGeneration).Scan(&applied)
 		if err != nil {
 			return nil, runtimeUpstreamError(err)
 		}
-		if applied {
-			state.AppliedConfigurationGeneration = &binding.Data.ConfigurationGeneration
-			state.AppliedTemplateID = binding.Data.TemplateID
-			if connectivity != "unknown" {
-				state.Reason = nil
-			}
-		}
+	}
+	state := deviceruntime.BrokerRuntimeState[ThingModelBinding](deviceID, connectivity, unregistered, binding.Data.ConfigurationGeneration, binding.Data.TemplateID, applied)
+	if unsupported {
+		state.Reason = stringPointer("Current broker profile does not support connectivity evidence")
 	}
 	return &NativeRuntimeStateResponse{Data: state, Meta: RequestMeta{RequestID: requestID}}, nil
 }

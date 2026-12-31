@@ -1,15 +1,17 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"encore.app/devicemetadata/accessconfig"
 	"encore.app/pkg/dbx"
 	"encore.app/platformconfig/store"
 	"errors"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"github.com/google/uuid"
 	"net/http"
 	"os"
@@ -22,44 +24,9 @@ import (
 
 // nativeSetGatewayMembershipInput is the validated SetGatewayMembership
 // request: both fields null detaches the device, both non-null (re)attaches it.
-type nativeSetGatewayMembershipInput struct {
-	GatewayID        *string
-	SubdeviceAddress *string
-}
+type nativeSetGatewayMembershipInput = devicemanagement.NativeSetGatewayMembershipInput
 
-func decodeNativeSetGatewayMembership(body []byte) (nativeSetGatewayMembershipInput, error) {
-	var out nativeSetGatewayMembershipInput
-	fields, err := strictJSONObject(body)
-	if err != nil {
-		return out, err
-	}
-	if err := rejectUnknown(fields, setOf("gatewayId", "subdeviceAddress")); err != nil {
-		return out, err
-	}
-	var gatewayID, address NativeDeviceField[string]
-	rawGateway, ok := fields["gatewayId"]
-	if !ok {
-		return out, invalid("gatewayId", "required")
-	}
-	if err := decodeNullableString(rawGateway, "gatewayId", 36, true, &gatewayID); err != nil {
-		return out, err
-	}
-	rawAddress, ok := fields["subdeviceAddress"]
-	if !ok {
-		return out, invalid("subdeviceAddress", "required")
-	}
-	if err := decodeNullableString(rawAddress, "subdeviceAddress", 128, false, &address); err != nil {
-		return out, err
-	}
-	if nonNull(gatewayID) != nonNull(address) {
-		return out, invalid("gatewayId", "gatewayId and subdeviceAddress must both be non-null or both be null")
-	}
-	if nonNull(gatewayID) {
-		out.GatewayID = &gatewayID.Value
-		out.SubdeviceAddress = &address.Value
-	}
-	return out, nil
-}
+var decodeNativeSetGatewayMembership = devicemanagement.DecodeNativeSetGatewayMembership
 
 func nativeGatewayMembershipETag(membership NativeGatewayMembership) (string, error) {
 	encoded, err := json.Marshal(membership)
@@ -74,7 +41,7 @@ func nativeGatewayMembershipETag(membership NativeGatewayMembership) (string, er
 // readNativeGatewayMembership so its ETag is the If-Match validator a client
 // obtained from GET /gateway-membership.
 func loadNativeGatewayMembershipEncoreTx(ctx context.Context, tx dbx.Tx, tenantID string, device *NativeDevice) (NativeGatewayMembership, error) {
-	if device.ResourceVersion < 1 || device.ResourceVersion > 9007199254740991 {
+	if device.ResourceVersion < 1 || device.ResourceVersion > devicemanagement.MaxResourceVersion {
 		return NativeGatewayMembership{}, &errs.Error{Code: errs.Unavailable, Message: "device resource version is outside the supported range"}
 	}
 	result := NativeGatewayMembership{SubdeviceID: device.ID, ResourceVersion: device.ResourceVersion}
@@ -233,7 +200,7 @@ func applyGatewayMembership(ctx context.Context, tx dbx.Tx, identity nativeDevic
 		}, nil
 	}
 
-	if before >= 9007199254740991 {
+	if before >= devicemanagement.MaxResourceVersion {
 		return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device version is exhausted")
 	}
 	switch {

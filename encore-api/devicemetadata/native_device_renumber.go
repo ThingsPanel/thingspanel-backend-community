@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,42 +22,9 @@ import (
 // owner is told through the outbox; the operation stays pending until it reports
 // back (DM-RT-007) and is never marked succeeded here.
 
-type nativeRenumberInput struct {
-	DeviceNumber          string
-	ExpectedDeviceVersion int64
-	Reason                string
-}
+type nativeRenumberInput = devicemanagement.NativeRenumberInput
 
-func decodeNativeRenumberDevice(body []byte) (nativeRenumberInput, error) {
-	var out nativeRenumberInput
-	fields, err := strictJSONObject(body)
-	if err != nil {
-		return out, err
-	}
-	if err := rejectUnknown(fields, setOf("deviceNumber", "expectedDeviceVersion", "reason")); err != nil {
-		return out, err
-	}
-	if err := requiredDeviceNumber(fields, &out.DeviceNumber); err != nil {
-		return out, err
-	}
-	raw, ok := fields["expectedDeviceVersion"]
-	if !ok {
-		return out, invalid("expectedDeviceVersion", "is required")
-	}
-	if out.ExpectedDeviceVersion, err = decodeExpectedDeviceVersion(raw); err != nil {
-		return out, err
-	}
-	if _, ok := fields["reason"]; !ok {
-		return out, invalid("reason", "is required")
-	}
-	if err := decodeString(fields["reason"], "reason", &out.Reason); err != nil {
-		return out, err
-	}
-	if n := len([]rune(out.Reason)); n < 1 || n > 512 || !validAccessTemplateText(out.Reason, 1, 512, true) {
-		return out, invalid("reason", "must be 1 to 512 printable characters")
-	}
-	return out, nil
-}
+var decodeNativeRenumberDevice = devicemanagement.DecodeNativeRenumberDevice
 
 func renumberNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentity, deviceID, key string, body []byte, requestID string) (*metadataWriteResponse, error) {
 	if !identity.permits(deviceID) {
@@ -94,7 +63,7 @@ func renumberNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentit
 		if oldNumber == input.DeviceNumber {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "device already has this number"}
 		}
-		if version >= 9007199254740991 {
+		if version >= devicemanagement.MaxResourceVersion {
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "device version is exhausted"}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE devices SET device_number=$4,resource_version=resource_version+1,updated_by=$5,updated_at=NOW()

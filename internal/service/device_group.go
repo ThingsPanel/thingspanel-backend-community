@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/directory"
 	"time"
 
 	dal "project/internal/dal"
@@ -89,46 +90,20 @@ func (*DeviceGroup) DeleteDeviceGroup(id string, claims *utils.UserClaims) error
 }
 
 func (*DeviceGroup) UpdateDeviceGroup(req model.UpdateDeviceGroupReq, claims *utils.UserClaims) error {
-	// 验证分组是否冲突
-	if req.Id == req.ParentId {
-		return errcode.WithVars(errcode.CodeParamError, map[string]interface{}{
-			"error":     "group_id_conflict",
-			"message":   "old group id is same as new group id",
-			"group_id":  req.Id,
-			"parent_id": req.ParentId,
-		})
-	}
-
-	if _, err := dal.GetDeviceGroupDetail(req.Id, claims.TenantID); err != nil {
-		return errcode.New(errcode.CodeNoPermission)
-	}
-	if req.ParentId != "0" {
-		if _, err := dal.GetDeviceGroupDetail(req.ParentId, claims.TenantID); err != nil {
-			return errcode.New(errcode.CodeNoPermission)
+	update := directory.GroupUpdate{ID: req.Id, ParentID: req.ParentId, TenantID: claims.TenantID, Name: req.Name, Remark: req.Remark, Description: req.Description}
+	return update.Apply(func(id, tenant string) bool {
+		_, err := dal.GetDeviceGroupDetail(id, tenant)
+		return err == nil
+	}, func(g directory.GroupUpdate, at time.Time) error {
+		err := dal.UpdateDeviceGroup(&model.Group{ID: g.ID, ParentID: &g.ParentID, UpdatedAt: at, Name: g.Name, Remark: g.Remark, Description: g.Description, TenantID: g.TenantID})
+		if err != nil {
+			return errcode.WithData(errcode.CodeDBError, map[string]any{"error": err.Error(), "group_id": g.ID, "tenant_id": g.TenantID})
 		}
-	}
-
-	// 构建更新对象
-	var deviceGroup = model.Group{
-		ID:          req.Id,
-		ParentID:    &req.ParentId,
-		UpdatedAt:   time.Now(),
-		Name:        req.Name,
-		Remark:      req.Remark,
-		Description: req.Description,
-		TenantID:    claims.TenantID,
-	}
-
-	// 更新数据库
-	if err := dal.UpdateDeviceGroup(&deviceGroup); err != nil {
-		return errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"error":     err.Error(),
-			"group_id":  req.Id,
-			"tenant_id": claims.TenantID,
-		})
-	}
-
-	return nil
+		return nil
+	}, func() error {
+		return errcode.WithVars(errcode.CodeParamError, map[string]any{"error": "group_id_conflict", "message": "old group id is same as new group id", "group_id": req.Id, "parent_id": req.ParentId})
+	},
+		func() error { return errcode.New(errcode.CodeNoPermission) })
 }
 
 func (*DeviceGroup) GetDeviceGroupListByPage(req model.GetDeviceGroupsListByPageReq, userClaims *utils.UserClaims) (interface{}, error) {

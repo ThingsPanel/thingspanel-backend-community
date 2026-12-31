@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"project/initialize"
 	"project/internal/query"
 	protocolplugin "project/internal/service/protocol_plugin"
-	"project/pkg/common"
 	"project/pkg/constant"
 	"project/pkg/errcode"
 
@@ -252,14 +252,7 @@ func (*DeviceConfig) GetDeviceConfigListByPage(req *model.GetDeviceConfigListByP
 			"sql_error": err.Error(),
 		})
 	}
-	deviceconfigListRsp := make(map[string]interface{})
-	deviceconfigListRsp["total"] = total
-	if total == int64(0) {
-		list = make([]*map[string]interface{}, 0)
-	}
-	deviceconfigListRsp["list"] = list
-
-	return deviceconfigListRsp, err
+	return devicemodel.ConfigPage(total, list), nil
 }
 
 func (*DeviceConfig) GetDeviceConfigListMenu(req *model.GetDeviceConfigListMenuReq, claims *utils.UserClaims) (any, error) {
@@ -301,62 +294,35 @@ func (*DeviceConfig) BatchUpdateDeviceConfig(req *model.BatchUpdateDeviceConfigR
 }
 
 func (*DeviceConfig) GetDeviceConfigConnect(ctx context.Context, deviceID string, lang string) (res *model.DeviceConfigConnectRes, err error) {
-	var (
-		db     = dal.DeviceQuery{}
-		device = query.Device
-
-		db1          = dal.DeviceConfigQuery{}
-		deviceConfig = query.DeviceConfig
-	)
-	deviceInfo, err := db.First(ctx, device.ID.Eq(deviceID))
+	labels, err := devicemodel.ConfigConnection(ctx, deviceID, lang, func(ctx context.Context, id string) (*string, error) {
+		db := dal.DeviceQuery{}
+		d, err := db.First(ctx, query.Device.ID.Eq(id))
+		if err != nil {
+			logrus.Error(ctx, "[DeviceConfig][GetDeviceConfigConnect] device failed:", err)
+			return nil, errcode.WithData(errcode.CodeDBError, map[string]any{"sql_error": err.Error()})
+		}
+		return d.DeviceConfigID, nil
+	}, func(ctx context.Context, id, protocol string) error {
+		db := dal.DeviceConfigQuery{}
+		q := query.DeviceConfig
+		_, err := db.First(ctx, q.ID.Eq(id), q.ProtocolType.Eq(protocol))
+		if err != nil {
+			logrus.Error(ctx, "[DeviceConfig][GetDeviceConfigConnect]deviceConfig failed:", err)
+			return errcode.WithData(errcode.CodeDBError, map[string]any{"sql_error": err.Error()})
+		}
+		return nil
+	}, errcode.WithData(errcode.CodeSystemError, map[string]any{"msg": "return not found"}))
 	if err != nil {
-		logrus.Error(ctx, "[DeviceConfig][GetDeviceConfigConnect] device failed:", err)
-		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
+		return nil, err
 	}
-	if deviceInfo.DeviceConfigID == nil || common.CheckEmpty(*deviceInfo.DeviceConfigID) {
-		return nil, errcode.WithData(errcode.CodeSystemError, map[string]interface{}{
-			"msg": "return not found",
-		})
-	}
-
-	_, err = db1.First(ctx, deviceConfig.ID.Eq(*deviceInfo.DeviceConfigID), deviceConfig.ProtocolType.Eq("MQTT"))
-	if err != nil {
-		logrus.Error(ctx, "[DeviceConfig][GetDeviceConfigConnect]deviceConfig failed:", err)
-		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
-			"sql_error": err.Error(),
-		})
-	}
-
-	basicLabel := "账号密码认证"
-	tokenLabel := "账号认证（无密码）"
-	if lang != "" && (strings.Contains(lang, "en") || strings.Contains(lang, "En")) {
-		basicLabel = "Username & Password"
-		tokenLabel = "Username (No Password)"
-	}
-
-	res = &model.DeviceConfigConnectRes{
-		Basic:       basicLabel,
-		AccessToken: tokenLabel,
-	}
-	return
+	return &model.DeviceConfigConnectRes{Basic: labels.Basic, AccessToken: labels.AccessToken}, nil
 }
 
 // 获取凭证类型表单
 func (*DeviceConfig) GetVoucherTypeForm(deviceType string, protocolType string, lang string) (data interface{}, err error) {
 	// 判断协议类型是否来自协议插件
 	if protocolType == "MQTT" {
-		basicAuth := "账号密码认证"
-		tokenAuth := "账号认证（无密码）"
-		if lang != "" && (strings.Contains(lang, "en") || strings.Contains(lang, "En")) {
-			basicAuth = "Username & Password"
-			tokenAuth = "Username (No Password)"
-		}
-		data = map[string]interface{}{
-			basicAuth: "BASIC",
-			tokenAuth: "ACCESSTOKEN",
-		}
+		data = devicemodel.MQTTAuthTypes(lang)
 		return
 	}
 	var pd ServicePlugin

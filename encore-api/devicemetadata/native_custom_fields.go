@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"encore.dev/beta/errs"
 )
 

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"encore.app/marketinstall/app"
-	modelapp "encore.app/thingmodel/app"
-	"encore.app/thingmodel/core"
+	modelapp "github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"
 )
 
@@ -66,7 +66,7 @@ func (s *Service) InstallProvider(ctx context.Context, req *InstallProviderReque
 		return installReadback(ctx, principal, req.StepRequest)
 	}
 	if req.Mode == "query" {
-		observed, err := modelapp.ReadReceipt(ctx, postgresRepository{}, principal, req.Step.Action, req.IdempotencyKey, "")
+		observed, err := modelapp.ReadReceipt(ctx, newPostgresRepository(), principal, req.Step.Action, req.IdempotencyKey, "")
 		if err != nil {
 			return nil, apiError(err)
 		}
@@ -127,7 +127,7 @@ func installationPriorCommand(ctx context.Context, p core.Principal, req app.Ste
 	if action == "publish" {
 		p.Capabilities = append(p.Capabilities, string(core.CapabilityPublish))
 	}
-	observed, err := modelapp.ReadReceipt(ctx, postgresRepository{}, p, action, key, "")
+	observed, err := modelapp.ReadReceipt(ctx, newPostgresRepository(), p, action, key, "")
 	if err != nil {
 		return modelapp.Result{}, err
 	}

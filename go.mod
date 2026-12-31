@@ -1,6 +1,6 @@
 module project
 
-go 1.23.0
+go 1.24.0
 
 toolchain go1.23.8
 
@@ -133,6 +133,11 @@ require (
 
 require (
 	github.com/ThingsPanel/thingspanel-backend-community/pkg/relational v0.0.0
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand v0.0.0-20261231063215-75a2609792c5
+	github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence v0.0.0-20261231063215-75a2609792c5
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement v0.0.0-20261231063215-75a2609792c5
+	github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel v0.0.0-20261231063215-75a2609792c5
+	github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry v0.0.0-20261231063215-75a2609792c5
 	github.com/alicebob/miniredis/v2 v2.36.1
 )
 

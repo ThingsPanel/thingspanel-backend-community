@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -19,82 +21,11 @@ import (
 // stays pending until that owner reports back (DM-RT-007). Secrets never appear
 // in these requests, responses, audit rows or outbox documents.
 
-type nativeRotateCredentialInput struct {
-	ReplacementCredentialID string
-	OverlapSeconds          int
-	ExpectedDeviceVersion   int64
-}
+type nativeRotateCredentialInput = devicemanagement.NativeRotateCredentialInput
+type nativeRevokeCredentialInput = devicemanagement.NativeRevokeCredentialInput
 
-type nativeRevokeCredentialInput struct {
-	ExpectedDeviceVersion int64
-	Reason                string
-}
-
-func decodeNativeRotateCredential(body []byte) (nativeRotateCredentialInput, error) {
-	var out nativeRotateCredentialInput
-	fields, err := strictJSONObject(body)
-	if err != nil {
-		return out, err
-	}
-	if err := rejectUnknown(fields, setOf("replacementCredentialId", "overlapSeconds", "expectedDeviceVersion")); err != nil {
-		return out, err
-	}
-	for _, name := range []string{"replacementCredentialId", "overlapSeconds", "expectedDeviceVersion"} {
-		if _, ok := fields[name]; !ok {
-			return out, invalid(name, "is required")
-		}
-	}
-	var replacement string
-	if err := decodeString(fields["replacementCredentialId"], "replacementCredentialId", &replacement); err != nil {
-		return out, err
-	}
-	if out.ReplacementCredentialID, err = nativeReadUUID(replacement); err != nil {
-		return out, invalid("replacementCredentialId", "must be a UUID")
-	}
-	var overlap int64
-	if err := json.Unmarshal(fields["overlapSeconds"], &overlap); err != nil || overlap < 0 || overlap > 3600 {
-		return out, invalid("overlapSeconds", "must be an integer between 0 and 3600")
-	}
-	out.OverlapSeconds = int(overlap)
-	if out.ExpectedDeviceVersion, err = decodeExpectedDeviceVersion(fields["expectedDeviceVersion"]); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func decodeNativeRevokeCredential(body []byte) (nativeRevokeCredentialInput, error) {
-	var out nativeRevokeCredentialInput
-	fields, err := strictJSONObject(body)
-	if err != nil {
-		return out, err
-	}
-	if err := rejectUnknown(fields, setOf("expectedDeviceVersion", "reason")); err != nil {
-		return out, err
-	}
-	for _, name := range []string{"expectedDeviceVersion", "reason"} {
-		if _, ok := fields[name]; !ok {
-			return out, invalid(name, "is required")
-		}
-	}
-	if out.ExpectedDeviceVersion, err = decodeExpectedDeviceVersion(fields["expectedDeviceVersion"]); err != nil {
-		return out, err
-	}
-	if err := decodeString(fields["reason"], "reason", &out.Reason); err != nil {
-		return out, err
-	}
-	if n := len([]rune(out.Reason)); n < 1 || n > 512 || !validAccessTemplateText(out.Reason, 1, 512, true) {
-		return out, invalid("reason", "must be 1 to 512 printable characters")
-	}
-	return out, nil
-}
-
-func decodeExpectedDeviceVersion(raw json.RawMessage) (int64, error) {
-	var version int64
-	if err := json.Unmarshal(raw, &version); err != nil || version < 1 || version > 9007199254740991 {
-		return 0, invalid("expectedDeviceVersion", "must be a positive integer")
-	}
-	return version, nil
-}
+var decodeNativeRotateCredential = devicemanagement.DecodeNativeRotateCredential
+var decodeNativeRevokeCredential = devicemanagement.DecodeNativeRevokeCredential
 
 // lockDeviceForCredentialChangeTx locks the live device and enforces the
 // caller's expected version; a stale version is a precondition failure.

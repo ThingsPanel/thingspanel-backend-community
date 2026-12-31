@@ -5,14 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strconv"
-	"strings"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/directory"
 
 	"encore.app/internal/tenantidentity"
 	"encore.app/l1-access/authn"
 	"encore.dev/beta/errs"
 	"encore.dev/storage/sqldb"
-	"github.com/google/uuid"
 )
 
 const automationDirectoryMaxResults = 10000
@@ -207,90 +205,29 @@ func containsAutomationID(ids []string, target string) bool {
 }
 
 func canonicalAutomationTenant(raw string) (string, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil || id == uuid.Nil || len(raw) != 36 || id.String() != raw {
-		return "", &errs.Error{Code: errs.InvalidArgument, Message: "tenantId must be a canonical UUID"}
-	}
-	return id.String(), nil
+	return canonicalAutomationUUID(raw, "tenantId")
 }
-
 func canonicalAutomationUUID(raw, field string) (string, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil || id == uuid.Nil || len(raw) != 36 || id.String() != raw {
-		return "", &errs.Error{Code: errs.InvalidArgument, Message: field + " must be a canonical UUID"}
+	id, err := directory.CanonicalUUID(raw, field)
+	if err != nil {
+		return "", &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
 	}
-	return id.String(), nil
+	return id, nil
 }
-
 func automationDirectoryQuery(tenantID string, req ResolveAutomationDirectoryRequest, scopeIDs []string) (string, []any, error) {
-	args := []any{tenantID}
-	where := []string{"d.tenant_id=$1", "d.deleted_at IS NULL"}
-	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
-	addIDs := func(ids []string, column string) (string, error) {
-		if len(ids) > 1000 {
-			return "", &errs.Error{Code: errs.InvalidArgument, Message: "directory selector accepts at most 1000 ids"}
-		}
-		canonical := make([]string, 0, len(ids))
-		for _, raw := range ids {
-			id, err := canonicalAutomationUUID(raw, "selector id")
-			if err != nil {
-				return "", err
-			}
-			canonical = append(canonical, id)
-		}
-		return column + "=ANY(" + arg(canonical) + "::uuid[])", nil
+	switch req.DeviceKind {
+	case "1":
+		req.DeviceKind = "standalone"
+	case "2":
+		req.DeviceKind = "gateway"
+	case "3":
+		req.DeviceKind = "subdevice"
 	}
-	switch req.Selector {
-	case "ids":
-		p, err := addIDs(req.IDs, "d.id")
-		if err != nil {
-			return "", nil, err
-		}
-		where = append(where, p)
-	case "templates":
-		p, err := addIDs(req.IDs, "b.template_id")
-		if err != nil {
-			return "", nil, err
-		}
-		where = append(where, p)
-	case "labels":
-		if len(req.Labels) == 0 || len(req.Labels) > 100 {
-			return "", nil, &errs.Error{Code: errs.InvalidArgument, Message: "labels selector requires 1 to 100 labels"}
-		}
-		predicates := make([]string, 0, len(req.Labels))
-		for _, token := range req.Labels {
-			parts := strings.SplitN(token, "=", 2)
-			if len(parts) != 2 || strings.TrimSpace(parts[0]) != parts[0] || parts[0] == "" {
-				return "", nil, &errs.Error{Code: errs.InvalidArgument, Message: "labels must be exact key=value tokens"}
-			}
-			encoded, _ := json.Marshal(map[string]string{parts[0]: parts[1]})
-			predicates = append(predicates, "d.labels @> "+arg(string(encoded))+"::jsonb")
-		}
-		joiner := " AND "
-		if !req.MatchAll {
-			joiner = " OR "
-		}
-		where = append(where, "("+strings.Join(predicates, joiner)+")")
-	case "kind":
-		kind := req.DeviceKind
-		switch kind {
-		case "1":
-			kind = "standalone"
-		case "2":
-			kind = "gateway"
-		case "3":
-			kind = "subdevice"
-		}
-		if kind != "standalone" && kind != "gateway" && kind != "subdevice" {
-			return "", nil, &errs.Error{Code: errs.InvalidArgument, Message: "deviceKind must be standalone, gateway, or subdevice"}
-		}
-		where = append(where, "d.device_kind="+arg(kind))
-	default:
-		return "", nil, &errs.Error{Code: errs.InvalidArgument, Message: "unsupported directory selector"}
+
+	where, args, err := directory.Filter(tenantID, directory.Selector(req), scopeIDs)
+	if err != nil {
+		return "", nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
 	}
-	if len(scopeIDs) > 0 {
-		where = append(where, "d.id=ANY("+arg(scopeIDs)+"::uuid[])")
-	}
-	query := `SELECT d.id::text,d.tenant_id::text,d.name,b.template_id::text,d.device_kind,d.labels FROM devices d LEFT JOIN device_access_bindings b ON b.tenant_id=d.tenant_id AND b.device_id=d.id WHERE ` + strings.Join(where, " AND ") + ` ORDER BY d.id LIMIT 10001`
+	query := `SELECT d.id::text,d.tenant_id::text,d.name,b.template_id::text,d.device_kind,d.labels FROM devices d LEFT JOIN device_access_bindings b ON b.tenant_id=d.tenant_id AND b.device_id=d.id WHERE ` + where + ` ORDER BY d.id LIMIT 10001`
 	return query, args, nil
 }

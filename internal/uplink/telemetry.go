@@ -1,6 +1,7 @@
 package uplink
 
 import (
+	frameid "github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -483,6 +484,13 @@ func (f *TelemetryUplink) processDirectDeviceMessage(device *model.Device, paylo
 				return
 			}
 			stored.BrokerRoute.ReceiptID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("broker-telemetry-v1\x00"+device.TenantID+"\x00"+device.ID+"\x00"+brokerCell+"\x00"+ingestionID)).String()
+		}
+		if frame, ok := originalMsg.Metadata["gateway_frame"].(*frameid.GatewayFrame); ok {
+			stored.BrokerRoute.Frame = frame
+			if frame.HasSourceEvent() {
+				key := frame.Key()
+				stored.BrokerRoute.ReceiptID = uuid.NewSHA1(uuid.NameSpaceOID, append(key[:], device.ID...)).String()
+			}
 		}
 		stored.AfterCommit = func() {
 			if global.REDIS != nil {

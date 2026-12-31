@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"encore.app/pkg/dbx"
-	"sort"
 	"strings"
 
 	"encore.dev/beta/errs"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicegroup"
 	"github.com/google/uuid"
 )
 
@@ -28,28 +28,14 @@ func resolveNativeInitialGroupsTx(ctx context.Context, tx dbx.Tx, tenantID strin
 		return nil, &errs.Error{Code: errs.PermissionDenied, Message: "group membership write permission is required"}
 	}
 
-	canonical := make([]string, 0, len(requested.Value))
+	var canonical []string
 	if requested.Present {
-		if len(requested.Value) > 100 {
-			return nil, invalidGroupQuery("initialGroupIds contains more than 100 items")
+		ids, err := devicegroup.NormalizeRegistrationGroups(requested.Value)
+		if err != nil {
+			return nil, invalidGroupQuery(err.Error())
 		}
-		seen := make(map[string]struct{}, len(requested.Value))
-		for _, rawID := range requested.Value {
-			id, err := nativeReadUUID(rawID)
-			if err != nil {
-				return nil, invalidGroupQuery("initialGroupIds contains an invalid UUID")
-			}
-			if _, exists := seen[id]; exists {
-				return nil, invalidGroupQuery("initialGroupIds must not contain duplicate UUIDs")
-			}
-			seen[id] = struct{}{}
-			canonical = append(canonical, id)
-		}
-		if len(canonical) == 0 {
-			return []string{}, nil
-		}
+		canonical = ids
 	}
-	sort.Strings(canonical)
 	if err := validateNativeInitialGroupsSQLScope(tx, tenantID); err != nil {
 		return nil, err
 	}

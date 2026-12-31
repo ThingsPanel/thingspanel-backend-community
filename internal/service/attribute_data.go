@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/deviceevidence"
 	"project/initialize"
 	dal "project/internal/dal"
 	"project/internal/downlink"
@@ -33,35 +34,7 @@ func (*AttributeData) GetAttributeDataList(device_id string) (interface{}, error
 		return nil, err
 	}
 
-	var easyData []map[string]interface{}
-	for _, v := range data {
-		d := make(map[string]interface{})
-		d["id"] = v["id"]
-		d["device_id"] = device_id
-		d["ts"] = v["ts"]
-		d["key"] = v["key"]
-		d["data_name"] = v["data_name"]
-		d["unit"] = v["unit"]
-		if v["string_v"] != nil {
-			d["value"] = v["string_v"]
-		}
-
-		if v["bool_v"] != nil {
-			d["value"] = v["bool_v"]
-		}
-
-		if v["number_v"] != nil {
-			d["value"] = v["number_v"]
-		}
-
-		if v["read_write_flag"] != nil {
-			d["read_write_flag"] = v["read_write_flag"]
-		}
-
-		easyData = append(easyData, d)
-	}
-
-	return easyData, nil
+	return deviceevidence.AttributeRows(device_id, data), nil
 }
 
 func (*AttributeData) DeleteAttributeDataAuthorized(ctx context.Context, id string, claims *utils.UserClaims) error {
@@ -117,21 +90,7 @@ func (*AttributeData) GetAttributeDataByKey(req model.GetDataListByKeyReq) (inte
 		})
 	}
 
-	dataMap["id"] = data.ID
-	dataMap["key"] = data.Key
-	dataMap["device_id"] = data.DeviceID
-	dataMap["ts"] = data.T
-	if data.BoolV != nil {
-		dataMap["value"] = data.BoolV
-	} else if data.NumberV != nil {
-		dataMap["value"] = data.NumberV
-	} else if data.StringV != nil {
-		dataMap["value"] = *data.StringV
-	} else {
-		dataMap["value"] = nil
-	}
-
-	return dataMap, nil
+	return deviceevidence.AttributeByKey((*deviceevidence.Attribute)(data)), nil
 }
 
 // SetDownlinkBus 设置 downlink Bus（在 Application 初始化时调用）

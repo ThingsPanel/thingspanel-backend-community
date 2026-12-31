@@ -2,6 +2,8 @@
 // service boundary and its contract tests. Persistence models stay separate.
 package contract
 
+import "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification/delivery/wire"
+
 // Envelope is the successful business v2 response envelope. The HTTP status
 // code remains independent; create and accepted operations use 201/202 while
 // Code remains 200 as required by the public contract.
@@ -38,20 +40,9 @@ type ReceiptAck struct {
 
 // AcceptedData means the notification intent was committed for durable
 // processing. It does not mean a provider accepted or delivered it.
-type AcceptedData struct {
-	Accepted       bool     `json:"accepted"`
-	NotificationID string   `json:"notificationId"`
-	DeliveryIDs    []string `json:"deliveryIds"`
-	IntakeStatus   string   `json:"intakeStatus"`
-	BlockedReason  string   `json:"blockedReason,omitempty"`
-}
+type AcceptedData = wire.AcceptedData
 
-type NotificationListData struct {
-	Items    []NotificationView `json:"items"`
-	Page     int                `json:"page"`
-	PageSize int                `json:"pageSize"`
-	Total    int64              `json:"total"`
-}
+type NotificationListData = wire.NotificationListData[NotificationView]
 
 type PluginGrantPage struct {
 	Items    []PluginGrantView `json:"items"`

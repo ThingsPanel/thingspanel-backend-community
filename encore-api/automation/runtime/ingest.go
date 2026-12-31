@@ -185,6 +185,9 @@ func (r *Runtime) evaluateRule(ctx context.Context, rule *store.Rule, e *store.I
 		EventID:    e.EventID,
 		Params:     e.Params,
 	}
+	if timedAlarm(def) {
+		return r.observeAlarm(ctx, rule, sample, causeOf(e), now)
+	}
 	res := r.EvaluateSample(ctx, rule, e.DeviceID, &sample, now)
 	scope := ScopeKey(&def, rule.ID, e.DeviceID)
 
