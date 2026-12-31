@@ -10,8 +10,8 @@ github.com/PuerkitoBio/purell v1.1.1 h1:WEQqlqaGbrPkxLJWfBwQmfEAE1Z7ONdDLqrN38tN
 github.com/PuerkitoBio/purell v1.1.1/go.mod h1:c11w/QuzBsJSee3cPx9rAFu61PvFxuPbtSwDGJws/X0=
 github.com/PuerkitoBio/urlesc v0.0.0-20170810143723-de5bf2ad4578 h1:d+Bc7a5rLufV/sSk/8dngufqelfh6jnri85riMAaF/M=
 github.com/PuerkitoBio/urlesc v0.0.0-20170810143723-de5bf2ad4578/go.mod h1:uGdkoq3SwY9Y+13GIhn11/XLaGBb4BfwItxLd5jeuXE=
-github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231075822-7e3c6363b71a h1:lZmq7l4loXXVqIfEvm/cFrakYZhYCyo1el2dQvdb7nc=
-github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231075822-7e3c6363b71a/go.mod h1:Rci8WBgO4x7z0eRwSvGkJ7gqTOWzwfQU79BIyacO0rU=
+github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231080628-3e3151c4947d h1:q0M/tg0JxJmi2JvmDSasJbGI1uqYA94y5aKfRtwrn0s=
+github.com/ThingsPanel/thingspanel-common-components/pkg/platformaccess v0.0.0-20261231080628-3e3151c4947d/go.mod h1:Rci8WBgO4x7z0eRwSvGkJ7gqTOWzwfQU79BIyacO0rU=
 github.com/agiledragon/gomonkey/v2 v2.2.0 h1:QJWqpdEhGV/JJy70sZ/LDnhbSlMrqHAWHcNOjz1kyuI=
 github.com/agiledragon/gomonkey/v2 v2.2.0/go.mod h1:ap1AmDzcVOAz1YpeJ3TCzIgstoaWLA6jbbgxfB4w2iY=
 github.com/alicebob/miniredis/v2 v2.36.1 h1:Dvc5oAnNOr7BIfPn7tF269U8DvRW1dBG2D5n0WrfYMI=
