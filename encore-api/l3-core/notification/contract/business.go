@@ -1,16 +1,18 @@
 package contract
 
-import "encoding/json"
+import (
+	"encoding/json"
 
-type Channel string
-
-const (
-	ChannelEmail   Channel = "email"
-	ChannelSMS     Channel = "sms"
-	ChannelVoice   Channel = "voice"
-	ChannelIM      Channel = "im"
-	ChannelWebhook Channel = "webhook"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification/delivery/wire"
 )
+
+type Channel = wire.Channel
+
+const ChannelEmail = wire.ChannelEmail
+const ChannelSMS = wire.ChannelSMS
+const ChannelVoice = wire.ChannelVoice
+const ChannelIM = wire.ChannelIM
+const ChannelWebhook = wire.ChannelWebhook
 
 type DispatchStatus string
 
@@ -32,7 +34,7 @@ const (
 	DeliveryUnknown     DeliveryStatus = "unknown"
 )
 
-type IntakeStatus string
+type IntakeStatus = wire.IntakeStatus
 
 const (
 	IntakeReady   IntakeStatus = "ready"
@@ -44,10 +46,7 @@ type SourceRef struct {
 	ID   string `json:"id"`
 }
 
-type Recipient struct {
-	Kind    string `json:"kind"`
-	Address string `json:"address"`
-}
+type Recipient = wire.Recipient
 
 // Content uses Kind as a tagged union discriminator. Validation must ensure
 // only the matching payload is present and reject explicit nulls.

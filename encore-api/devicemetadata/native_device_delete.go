@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -65,26 +67,16 @@ func requestNativeDeviceDeletion(
 			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceStaleValidator("device has changed; fetch it again before deleting")
 		}
 
-		var hasChildren bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (
-				SELECT 1 FROM gateway_memberships gm
-				JOIN devices child ON child.tenant_id=gm.tenant_id AND child.id=gm.child_device_id
-				WHERE gm.tenant_id=$1 AND gm.gateway_device_id=$2 AND child.deleted_at IS NULL)`,
-			identity.tenantID, deviceID).Scan(&hasChildren); err != nil {
+		conflict, err := devicemanagement.CheckDeletion(identity.tenantID, deviceID, operationKindDeviceDeletion, func(query string, args ...any) (bool, error) {
+			var found bool
+			err := tx.QueryRow(ctx, query, args...).Scan(&found)
+			return found, err
+		})
+		if err != nil {
 			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if hasChildren {
-			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("device still has sub-devices; detach or delete them first")
-		}
-		var pending bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (
-				SELECT 1 FROM metadata_operations
-				WHERE tenant_id=$1 AND kind=$3 AND resource_kind='device' AND resource_id=$2 AND state IN ('pending','running'))`,
-			identity.tenantID, deviceID, operationKindDeviceDeletion).Scan(&pending); err != nil {
-			return metadataWriteResponse{}, metadataWriteAudit{}, err
-		}
-		if pending {
-			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict("a deletion of this device is already pending")
+		if conflict != "" {
+			return metadataWriteResponse{}, metadataWriteAudit{}, nativeDeviceConflict(conflict)
 		}
 
 		before := device.ResourceVersion

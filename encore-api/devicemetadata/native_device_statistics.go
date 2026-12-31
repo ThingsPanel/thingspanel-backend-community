@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"encore.dev/beta/errs"
+
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 )
 
 type NativeDeviceStatistics struct {
@@ -84,9 +86,9 @@ func readNativeDeviceStatistics(ctx context.Context, identity nativeDeviceReadId
 	}
 	filter := nativeDeviceBaseFilter(identity)
 	addNativeDeviceFilters(&filter, query)
-	ungrouped := "NOT EXISTS(SELECT 1 FROM device_group_members m JOIN device_groups g ON g.tenant_id=m.tenant_id AND g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id AND g.deleted_at IS NULL)"
+	ungrouped := devicemanagement.Ungrouped
 
-	rows, err := tx.QueryContext(ctx, filter.cte+`SELECT d.id::text,d.administrative_state,d.activation_state,b.runtime_namespace,b.runtime_external_id,`+ungrouped+nativeDeviceFromSQL+filter.predicate(), filter.args...)
+	rows, err := tx.QueryContext(ctx, filter.CTE+`SELECT d.id::text,d.administrative_state,d.activation_state,b.runtime_namespace,b.runtime_external_id,`+ungrouped+nativeDeviceFromSQL+filter.Predicate(), filter.Args...)
 	if err != nil {
 		return nil, wrapDBErr(err, "read statistics candidates failed")
 	}

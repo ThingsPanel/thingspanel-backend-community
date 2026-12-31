@@ -25,7 +25,12 @@ const serviceTestTenant = "test-tenant"
 // svc wires the service to this test's runtime. Tests in this package reach the
 // service methods directly instead of going through HTTP, because the point here
 // is the contract between the template and the rule it creates — not the router.
-func (e *testEnv) svc() *Service { return &Service{rt: e.rt} }
+func (e *testEnv) svc() *Service {
+	const user = "test-service-admin"
+	et.OverrideAuthInfo(auth.UID(user), &authn.Data{UserID: user, TenantID: serviceTestTenant, Roles: []string{"TENANT_ADMIN"}})
+	e.t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+	return &Service{rt: e.rt}
+}
 
 // The service used to return a fabricated tenant outside an authenticated
 // request. Set a real Encore test principal only at the call sites that require

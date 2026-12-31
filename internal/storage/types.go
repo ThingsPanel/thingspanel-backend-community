@@ -1,6 +1,7 @@
 package storage
 
 import (
+	frameid "github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry"
 	"encoding/json"
 	"project/internal/brokercontract"
 	"time"
@@ -32,6 +33,7 @@ type Message struct {
 // never in device JSON. Ordinary telemetry remains best effort until the batch
 // commits; this snapshot fences the final write against transport migration.
 type TrustedTelemetryRoute struct {
+	Frame             *frameid.GatewayFrame
 	Delegation        *brokercontract.Delegation
 	ReceiptID         string
 	TransportDeviceID string

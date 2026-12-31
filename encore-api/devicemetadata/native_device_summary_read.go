@@ -50,16 +50,16 @@ func loadSummaryDevices(ctx context.Context, identity nativeDeviceReadIdentity, 
 		return nil, wrapDBErr(err, "read device summaries failed")
 	}
 	defer tx.Rollback()
-	filter := nativeDeviceReadFilter{args: []any{identity.tenantID}}
+	filter := nativeDeviceReadFilter{Args: []any{identity.tenantID}}
 	placeholders := make([]string, 0, len(ids))
 	for _, id := range ids {
-		placeholders = append(placeholders, filter.argument(id))
+		placeholders = append(placeholders, filter.Bind(id))
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT d.id::text,b.runtime_namespace,b.runtime_external_id
 FROM devices d
 LEFT JOIN device_access_bindings b ON b.tenant_id=d.tenant_id AND b.device_id=d.id
-WHERE d.tenant_id=$1 AND d.deleted_at IS NULL AND d.id IN (`+strings.Join(placeholders, ",")+`)`, filter.args...)
+WHERE d.tenant_id=$1 AND d.deleted_at IS NULL AND d.id IN (`+strings.Join(placeholders, ",")+`)`, filter.Args...)
 	if err != nil {
 		return nil, wrapDBErr(err, "read device summaries failed")
 	}

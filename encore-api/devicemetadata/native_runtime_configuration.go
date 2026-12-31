@@ -10,7 +10,7 @@ import (
 	"io"
 	"strings"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"encore.app/pkg/dbx"
 )
 

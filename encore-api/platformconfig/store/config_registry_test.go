@@ -15,7 +15,7 @@ func TestConfigRegistry(t *testing.T) {
 	}
 	_, err = pool.Exec(`CREATE TABLE device_templates(id text primary key,tenant_id text);
  INSERT INTO device_templates VALUES ('model','a');
- CREATE TABLE device_configs(id text primary key,tenant_id text,name text,device_template_id text,protocol_type text,device_type text,voucher_type text,device_conn_type text,protocol_config json,additional_info json,description text,remark text,created_at timestamptz,updated_at timestamptz,template_secret text,auto_register smallint,native_binding_revision integer not null default 0,native_thing_model_id text,native_thing_model_snapshot_id text,native_thing_model_revision bigint);`)
+ CREATE TABLE device_configs(id text primary key,tenant_id text,name text,device_template_id text,protocol_type text,device_type text,voucher_type text,device_conn_type text,protocol_config json,additional_info json,description text,remark text,created_at timestamptz,updated_at timestamptz,template_secret text,auto_register smallint not null default 0,native_binding_revision integer not null default 0,native_thing_model_id text,native_thing_model_snapshot_id text,native_thing_model_revision bigint);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +32,10 @@ func TestConfigRegistry(t *testing.T) {
 	}
 	if out.Name != "one" || out.ID == "" || out.ID == model {
 		t.Fatal(out)
+	}
+	var disabled bool
+	if err = pool.QueryRowContext(ctx, `SELECT template_secret IS NULL AND auto_register = 0 FROM device_configs WHERE id = $1`, out.ID).Scan(&disabled); err != nil || !disabled {
+		t.Fatalf("community registration must leave legacy credentials disabled: %v", err)
 	}
 	if _, err = s.RegisteredConfig(ctx, "b", out.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)

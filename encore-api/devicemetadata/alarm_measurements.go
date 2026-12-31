@@ -1,6 +1,6 @@
 package devicemetadata
 
-import "encoding/json"
+import "github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/directory"
 
 type AutomationMeasurement struct {
 	Key  string
@@ -9,20 +9,13 @@ type AutomationMeasurement struct {
 }
 
 func alarmMeasurements(raw []byte) []AutomationMeasurement {
-	var doc struct {
-		Fields []struct {
-			Kind, Identifier, Unit string
-			Name                   struct{ Default string }
-		}
-	}
-	if json.Unmarshal(raw, &doc) != nil {
+	items := directory.Measurements(raw)
+	if items == nil {
 		return nil
 	}
-	var result []AutomationMeasurement
-	for _, f := range doc.Fields {
-		if f.Kind == "TELEMETRY" {
-			result = append(result, AutomationMeasurement{f.Identifier, f.Name.Default, f.Unit})
-		}
+	result := make([]AutomationMeasurement, len(items))
+	for i, v := range items {
+		result[i] = AutomationMeasurement(v)
 	}
 	return result
 }

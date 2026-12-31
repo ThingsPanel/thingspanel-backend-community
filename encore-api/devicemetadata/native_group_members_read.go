@@ -10,6 +10,8 @@ import (
 
 	"encore.dev"
 	"encore.dev/beta/errs"
+
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 )
 
 type NativeGroupMember struct {
@@ -65,21 +67,16 @@ func readNativeGroupMemberPage(ctx context.Context, identity nativeDeviceReadIde
 		return nil, err
 	}
 	f := nativeDeviceBaseFilter(identity)
-	origin := f.argument(groupID)
-	f.cte = nativeGroupSelectionCTE(origin, query.includeDescendants)
-	f.where = append(f.where, "EXISTS(SELECT 1 FROM device_group_members m JOIN selected_groups g ON g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id)")
-	if search := query.values.Get("search"); search != "" {
-		p := f.argument(search)
-		f.where = append(f.where, "(strpos(d.name,"+p+")>0 OR strpos(d.device_number,"+p+")>0)")
-	}
+	origin := f.SelectGroup(groupID, query.includeDescendants, false)
+	f.Search(query.values.Get("search"))
 	page := NativeGroupMemberPage{Items: []NativeGroupMember{}, Page: query.page, PageSize: query.pageSize}
-	if err := tx.QueryRowContext(ctx, f.cte+"SELECT count(*) "+nativeDeviceFromSQL+f.predicate(), f.args...).Scan(&page.Total); err != nil {
+	if err := tx.QueryRowContext(ctx, f.CTE+"SELECT count(*) "+nativeDeviceFromSQL+f.Predicate(), f.Args...).Scan(&page.Total); err != nil {
 		return nil, wrapDBErr(err, "count group members failed")
 	}
 	extra := `, EXISTS(SELECT 1 FROM device_group_members direct WHERE direct.tenant_id=d.tenant_id AND direct.device_id=d.id AND direct.group_id=` + origin + `::uuid),
 		(SELECT jsonb_agg(m.group_id::text ORDER BY m.group_id::text) FROM device_group_members m JOIN selected_groups g ON g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id)`
-	limit, offset := f.argument(query.pageSize), f.argument((query.page-1)*query.pageSize)
-	rows, err := tx.QueryContext(ctx, f.cte+"SELECT "+nativeDeviceSelectFields+extra+nativeDeviceFromSQL+f.predicate()+" ORDER BY d.created_at DESC,d.id DESC LIMIT "+limit+" OFFSET "+offset, f.args...)
+	suffix := f.Pagination(query.page, query.pageSize)
+	rows, err := tx.QueryContext(ctx, f.CTE+"SELECT "+nativeDeviceSelectFields+extra+nativeDeviceFromSQL+f.Predicate()+" ORDER BY "+devicemanagement.OrderBy("")+suffix, f.Args...)
 	if err != nil {
 		return nil, wrapDBErr(err, "list group members failed")
 	}

@@ -12,7 +12,7 @@ import (
 	"encore.dev"
 	"encore.dev/beta/errs"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 )
 
 type NativeValidationIssue struct {

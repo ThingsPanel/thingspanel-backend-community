@@ -292,6 +292,7 @@ func TestAnAlarmAndItsNotificationAreCommittedTogether(t *testing.T) {
 	e := newEnv(t)
 	n := &scriptedNotifier{results: []ports.NotificationResult{{
 		State: ports.NotificationAccepted, NotificationID: "n-alarm",
+		Message: "ready", DeliveryIDs: []string{"d-alarm"},
 	}}}
 	e.withNotifier(n)
 

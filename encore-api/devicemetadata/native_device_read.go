@@ -3,10 +3,8 @@ package devicemetadata
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,6 +14,8 @@ import (
 	"encore.dev"
 	"encore.dev/beta/errs"
 	"github.com/google/uuid"
+
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 )
 
 type nativeDeviceReadIdentity struct {
@@ -175,97 +175,28 @@ func decodeNativeDeviceListQuery(values url.Values) (nativeDeviceListQuery, erro
 	return out, nil
 }
 
-type nativeDeviceReadFilter struct {
-	where []string
-	args  []any
-	cte   string
-}
+type nativeDeviceReadFilter = devicemanagement.Filter
 
-func (f *nativeDeviceReadFilter) argument(value any) string {
-	f.args = append(f.args, value)
-	return "$" + strconv.Itoa(len(f.args))
-}
-func (f *nativeDeviceReadFilter) predicate() string {
-	return " WHERE " + strings.Join(f.where, " AND ")
-}
 func nativeDeviceBaseFilter(identity nativeDeviceReadIdentity) nativeDeviceReadFilter {
-	f := nativeDeviceReadFilter{where: []string{"d.tenant_id=$1", "d.deleted_at IS NULL"}, args: []any{identity.tenantID}}
+	f := nativeDeviceReadFilter{Where: []string{"d.tenant_id=$1", "d.deleted_at IS NULL"}, Args: []any{identity.tenantID}}
 	if len(identity.deviceIDs) > 0 {
-		f.where = append(f.where, "d.id=ANY(string_to_array("+f.argument(strings.Join(identity.deviceIDs, ","))+",',')::uuid[])")
+		f.Where = append(f.Where, "d.id=ANY(string_to_array("+f.Bind(strings.Join(identity.deviceIDs, ","))+",',')::uuid[])")
 	}
 	return f
 }
 
 func nativeGroupSelectionCTE(groupPlaceholder string, descendants bool) string {
-	if !descendants {
-		return "WITH selected_groups AS (SELECT id FROM device_groups WHERE tenant_id=$1 AND deleted_at IS NULL AND id=" + groupPlaceholder + "::uuid) "
-	}
-	// UNION deduplicates visited IDs, so a corrupt historical cycle cannot make
-	// an unbounded recursive walk. All hierarchy rows remain tenant/live scoped.
-	return "WITH RECURSIVE selected_groups(id) AS (SELECT id FROM device_groups WHERE tenant_id=$1 AND deleted_at IS NULL AND id=" + groupPlaceholder + "::uuid UNION SELECT g.id FROM device_groups g JOIN selected_groups p ON g.parent_id=p.id WHERE g.tenant_id=$1 AND g.deleted_at IS NULL) "
+	return devicemanagement.GroupSelectionCTE(groupPlaceholder, descendants)
 }
 
 func addNativeDeviceFilters(filter *nativeDeviceReadFilter, query nativeDeviceListQuery) {
-	v := query.values
-	for _, field := range []struct{ key, column string }{
-		{"deviceNumber", "d.device_number"}, {"deviceKind", "d.device_kind"}, {"productId", "d.product_id"}, {"gatewayId", "gm.gateway_device_id"},
-		{"administrativeState", "d.administrative_state"}, {"activationState", "d.activation_state"}, {"batchNumber", "d.batch_number"}, {"templateId", "b.template_id"}, {"modelId", "t.thing_model_id"},
-	} {
-		if v.Has(field.key) {
-			filter.where = append(filter.where, field.column+"="+filter.argument(v.Get(field.key)))
-		}
-	}
-	if search := v.Get("search"); search != "" {
-		p := filter.argument(search)
-		filter.where = append(filter.where, "(strpos(d.name,"+p+")>0 OR strpos(d.device_number,"+p+")>0)")
-	}
-	if label := v.Get("label"); label != "" {
-		parts := strings.SplitN(label, "=", 2)
-		encoded, _ := json.Marshal(map[string]string{parts[0]: parts[1]})
-		filter.where = append(filter.where, "d.labels @> "+filter.argument(string(encoded))+"::jsonb")
-	}
-	if v.Get("groupScope") == "ungrouped" {
-		filter.where = append(filter.where, "NOT EXISTS(SELECT 1 FROM device_group_members m JOIN device_groups g ON g.tenant_id=m.tenant_id AND g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id AND g.deleted_at IS NULL)")
-	}
-	if group := v.Get("groupId"); group != "" {
-		filter.cte = nativeGroupSelectionCTE(filter.argument(group), query.includeDescendants)
-		filter.where = append(filter.where, "EXISTS(SELECT 1 FROM device_group_members m JOIN selected_groups g ON g.id=m.group_id WHERE m.tenant_id=d.tenant_id AND m.device_id=d.id)")
-	}
-	if query.hasTemplate != nil {
-		if *query.hasTemplate {
-			filter.where = append(filter.where, "b.template_id IS NOT NULL")
-		} else {
-			filter.where = append(filter.where, "b.template_id IS NULL")
-		}
-	}
-	if v.Get("gatewayScope") == "bound" {
-		filter.where = append(filter.where, "gm.child_device_id IS NOT NULL")
-	}
-	if v.Get("gatewayScope") == "unbound" {
-		filter.where = append(filter.where, "gm.child_device_id IS NULL")
-	}
-	access := "COALESCE(t.configuration->'access',b.direct_access->'access')"
-	for _, field := range []struct{ key, property string }{{"protocol", "protocol"}, {"serviceInstanceId", "serviceInstanceId"}, {"providerId", "providerId"}} {
-		if v.Has(field.key) {
-			expr := "(" + access + "->>'" + field.property + "')"
-			if field.key == "providerId" {
-				expr = "lower(" + expr + ")"
-			}
-			filter.where = append(filter.where, expr+"="+filter.argument(v.Get(field.key)))
-		}
-	}
-	if v.Get("accessWay") == "service" {
-		filter.where = append(filter.where, "("+access+"->>'mode')='service_connector'")
-	}
-	if v.Get("accessWay") == "protocol" {
-		filter.where = append(filter.where, "("+access+"->>'mode') IN ('direct','protocol_connector','gateway')")
-	}
+	filter.Apply(query.values, query.includeDescendants, query.hasTemplate)
 }
 
 func requireNativeDeviceReadiness(ctx context.Context, tx *sql.Tx, identity nativeDeviceReadIdentity) error {
 	filter := nativeDeviceBaseFilter(identity)
 	var incomplete bool
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 "+nativeDeviceFromSQL+filter.predicate()+` AND (d.device_number IS NULL OR d.name IS NULL OR d.device_kind IS NULL OR d.activation_state IS NULL OR d.created_by IS NULL OR d.updated_by IS NULL OR b.device_id IS NULL))`, filter.args...).Scan(&incomplete)
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 "+nativeDeviceFromSQL+filter.Predicate()+` AND (d.device_number IS NULL OR d.name IS NULL OR d.device_kind IS NULL OR d.activation_state IS NULL OR d.created_by IS NULL OR d.updated_by IS NULL OR b.device_id IS NULL))`, filter.Args...).Scan(&incomplete)
 	if err != nil {
 		return wrapDBErr(err, "device readiness check failed")
 	}
@@ -344,22 +275,18 @@ func readNativeDevicePageForGateway(ctx context.Context, identity nativeDeviceRe
 	f := nativeDeviceBaseFilter(identity)
 	addNativeDeviceFilters(&f, query)
 	page := NativeDevicePage{Items: []NativeDevice{}, Page: query.page, PageSize: query.pageSize}
-	if err := tx.QueryRowContext(ctx, f.cte+"SELECT count(*) "+nativeDeviceFromSQL+f.predicate(), f.args...).Scan(&page.Total); err != nil {
+	if err := tx.QueryRowContext(ctx, f.CTE+"SELECT count(*) "+nativeDeviceFromSQL+f.Predicate(), f.Args...).Scan(&page.Total); err != nil {
 		return nil, wrapDBErr(err, "count devices failed")
 	}
-	order := map[string]string{"createdAt": "d.created_at ASC,d.id ASC", "-createdAt": "d.created_at DESC,d.id DESC", "name": "d.name ASC,d.id ASC", "-name": "d.name DESC,d.id ASC", "deviceNumber": "d.device_number ASC,d.id ASC", "-deviceNumber": "d.device_number DESC,d.id ASC"}[query.values.Get("sort")]
-	if order == "" {
-		order = "d.created_at DESC,d.id DESC"
-	}
+	order := devicemanagement.OrderBy(query.values.Get("sort"))
 	suffix := ""
 	filtered := hasDeviceSummaryFilters(query)
 	if !filtered {
-		limit, offset := f.argument(query.pageSize), f.argument((query.page-1)*query.pageSize)
-		suffix = " LIMIT " + limit + " OFFSET " + offset
+		suffix = f.Pagination(query.page, query.pageSize)
 	} else {
 		page.Total = 0
 	}
-	rows, err := tx.QueryContext(ctx, f.cte+"SELECT "+nativeDeviceSelectFields+nativeDeviceFromSQL+f.predicate()+" ORDER BY "+order+suffix, f.args...)
+	rows, err := tx.QueryContext(ctx, f.CTE+"SELECT "+nativeDeviceSelectFields+nativeDeviceFromSQL+f.Predicate()+" ORDER BY "+order+suffix, f.Args...)
 	if err != nil {
 		return nil, wrapDBErr(err, "list devices failed")
 	}

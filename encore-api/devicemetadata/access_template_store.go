@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"encore.dev/beta/errs"
 	"encore.dev/storage/sqldb"
 	"github.com/google/uuid"

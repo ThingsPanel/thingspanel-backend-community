@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification/delivery"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -30,7 +31,7 @@ func (s *InstancePluginSender) Send(ctx context.Context, request contract.Plugin
 }
 
 func uncertainPluginSubmission(deliveryID string) contract.PluginSendResultV1 {
-	return contract.PluginSendResultV1{DeliveryID: deliveryID, Outcome: "unknown", ReceiptExpected: false, Error: &contract.PluginDeliveryErrorV1{Code: "submission_uncertain", Message: "Submission outcome is unknown; automatic retry is disabled.", Retryable: false}}
+	return delivery.Uncertain(deliveryID)
 }
 
 // SendInstance performs one HTTP submission. Disable connection reuse and HTTP/2

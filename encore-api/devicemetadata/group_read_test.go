@@ -69,6 +69,7 @@ func TestGroupPrincipalForReadUsesSharedPolicyAndRejectsUndelegatedRoles(t *test
 }
 
 func TestGroupReadRawRejectsMalformedQueryWithProblemResponse(t *testing.T) {
+	data := &authn.Data{UserID: uuid.NewString(), TenantID: uuid.NewString(), Roles: []string{"TENANT_ADMIN"}}
 	tests := []struct {
 		name    string
 		path    string
@@ -107,7 +108,6 @@ func TestGroupReadRawRejectsMalformedQueryWithProblemResponse(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			data := &authn.Data{UserID: testActorID(), TenantID: testTenantID(), Roles: []string{"TENANT_ADMIN"}}
 			et.OverrideAuthInfo(auth.UID(data.UserID), data)
 			t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
 			if tenant, err := groupPrincipalForRead(); err != nil || tenant != data.TenantID {

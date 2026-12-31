@@ -2,9 +2,9 @@ package dal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
 	"sort"
 	"strings"
 	"time"
@@ -1218,31 +1218,8 @@ func GetDeviceListByProtocolType(req model.GetDevicesByProtocolPluginReq, device
 				SubDivices:   []model.SubDeviceConfigForProtocolPlugin{},
 			}
 
-			// 处理config字段
-			if temp.Config != nil && *temp.Config != "" {
-				var config map[string]interface{}
-				if err := json.Unmarshal([]byte(*temp.Config), &config); err != nil {
-					logrus.Error("解析config JSON失败:", err)
-					devicesRsp.List[i].Config = make(map[string]interface{})
-				} else {
-					devicesRsp.List[i].Config = config
-				}
-			} else {
-				devicesRsp.List[i].Config = make(map[string]interface{})
-			}
+			devicesRsp.List[i].Config, devicesRsp.List[i].ProtocolConfigTemplate = devicemanagement.ProtocolConfig(temp.Config, temp.ProtocolConfigTemplate, logrus.Error)
 
-			// 处理protocol_config_template字段
-			if temp.ProtocolConfigTemplate != nil && *temp.ProtocolConfigTemplate != "" {
-				var protocolConfigTemplate map[string]interface{}
-				if err := json.Unmarshal([]byte(*temp.ProtocolConfigTemplate), &protocolConfigTemplate); err != nil {
-					logrus.Error("解析protocol_config_template JSON失败:", err)
-					devicesRsp.List[i].ProtocolConfigTemplate = make(map[string]interface{})
-				} else {
-					devicesRsp.List[i].ProtocolConfigTemplate = protocolConfigTemplate
-				}
-			} else {
-				devicesRsp.List[i].ProtocolConfigTemplate = make(map[string]interface{})
-			}
 		}
 
 		return nil

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"encore.app/automation/ports"
 	"encore.app/automation/store"
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
 // dispatchOne performs the outbound call for one intent and records the exact
@@ -96,6 +98,18 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		return false, "failed", "", reason, r.store.MarkOutbox(ctx, item.ID, "failed", "", reason, r.Now())
 	}
 
+	nativeAlarm := item.RunID == "" && item.StepID == "" && item.Generation == 0 && strings.HasPrefix(item.ScopeKey, "alarm:")
+	attempt := alarms.NativeAttempt{TenantID: item.TenantID, EventID: item.ID, ActionID: item.IdempotencyKey,
+		Attempt: item.Attempt, UseDefault: p.PolicyID == "", ExpiresAt: expires}
+	if nativeAlarm && !r.store.MySQL {
+		if item.State != "dispatched" || item.Attempt < 1 {
+			return false, "", "", "", alarms.ErrDispatchStale
+		}
+		if !r.Now().Before(expires) {
+			result, err := attempt.Finish(ctx, r.store.DB, r.Now(), alarms.Intake{State: "acceptance_unknown"}, nil)
+			return false, result.State, "", result.Reason, err
+		}
+	}
 	res, err := r.notif.Submit(ctx, ports.NotificationRequest{
 		TenantID: item.TenantID, PolicyID: p.PolicyID, UseDefault: p.UseDefault, GroupRevision: p.GroupRevision,
 		Subject: p.Subject, Text: p.Text, Variables: p.Vars,
@@ -106,6 +120,23 @@ func (r *Runtime) dispatchNotification(ctx context.Context, item *store.OutboxIt
 		res.State = ports.NotificationAcceptanceUnknown
 	}
 
+	if nativeAlarm {
+		receipt := alarms.NativeIntake(res.State, res.Message, res.NotificationID, res.DeliveryIDs)
+		if !r.store.MySQL {
+			result, saveErr := attempt.Finish(ctx, r.store.DB, r.Now(), receipt, err)
+			return saveErr == nil && result.State == "handed_off", result.State, res.NotificationID, result.Reason, saveErr
+		}
+		if receipt.IntakeStatus == "blocked" && receipt.BlockedReason != "no_default" {
+			body, _ := json.Marshal(map[string]string{
+				"reason": "notification_blocked", "intake_status": "blocked", "notification_id": receipt.NotificationID,
+			})
+			err := r.store.MarkOutboxWithDetail(ctx, item.ID, "failed", receipt.NotificationID, "notification_blocked", body, r.Now())
+			return false, "blocked", receipt.NotificationID, "notification_blocked", err
+		}
+		if receipt.State == ports.NotificationAccepted && (err != nil || !receipt.Ready(item.TenantID, item.IdempotencyKey)) {
+			return false, "unresolved", "", "incomplete_intake", r.store.MarkOutbox(ctx, item.ID, "unresolved", "", "incomplete_intake", r.Now())
+		}
+	}
 	switch res.State {
 	case ports.NotificationAccepted:
 		// handed_off is deliberately not "delivered": the core owns the message

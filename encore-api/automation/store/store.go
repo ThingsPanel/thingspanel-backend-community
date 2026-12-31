@@ -181,6 +181,9 @@ func (s *Store) writeRuleRevision(ctx context.Context, tx *sql.Tx, r *Rule, expe
         VALUES ($1,$2,$3,$4)`, r.ID, nextRev, string(def), r.DefinitionHash); err != nil {
 		return err
 	}
+	if err := s.cancelRuleFiresTx(ctx, tx, r.TenantID, r.ID); err != nil {
+		return err
+	}
 	r.Revision = nextRev
 	r.Version = expectedVersion + 1
 	return nil
@@ -188,31 +191,21 @@ func (s *Store) writeRuleRevision(ctx context.Context, tx *sql.Tx, r *Rule, expe
 
 // SetEnabled flips the enabled flag with an optimistic check.
 func (s *Store) SetEnabled(ctx context.Context, tenantID, ruleID string, enabled bool, expectedVersion int) (int, error) {
-	res, err := s.DB.ExecContext(ctx, `
+	err := s.changeRuleState(ctx, tenantID, ruleID, !enabled, ErrConflict, `
         UPDATE auto_rules SET enabled=$3, version=version+1, updated_at=now()
          WHERE id=$1 AND tenant_id=$2 AND version=$4 AND deleted_at IS NULL`,
 		ruleID, tenantID, enabled, expectedVersion)
 	if err != nil {
 		return 0, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return 0, ErrConflict
-	}
 	return expectedVersion + 1, nil
 }
 
 // DeleteRule soft deletes and disables the rule.
 func (s *Store) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
-	res, err := s.DB.ExecContext(ctx, `
+	return s.changeRuleState(ctx, tenantID, ruleID, true, ErrNotFound, `
         UPDATE auto_rules SET deleted_at=now(), enabled=false, version=version+1
          WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL`, ruleID, tenantID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 const ruleColumns = `id, tenant_id, name, kind, enabled, revision, definition, definition_hash,

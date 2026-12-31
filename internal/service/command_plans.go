@@ -1,9 +1,9 @@
 package service
 
 import (
-	"bytes"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand"
+
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +21,7 @@ import (
 	"project/pkg/utils"
 )
 
-const plannedCommandIntent = "device.command.plan"
+const plannedCommandIntent = devicecommand.PlanIntent
 
 type CommandPlanPreview struct {
 	PlanID                string              `json:"plan_id"`
@@ -33,39 +33,16 @@ type CommandPlanPreview struct {
 	AuthorizationRequired bool                `json:"authorization_required"`
 }
 
-type CommandPlanUse struct {
-	PlanHash        string `json:"plan_hash"`
-	AuthorizationID string `json:"authorization_id,omitempty"`
-	IdempotencyKey  string `json:"idempotency_key,omitempty"`
-}
-
-type commandPlanInput struct {
-	Command        json.RawMessage     `json:"command"`
-	SemanticPins   brokersemantic.Pins `json:"semantic_pins"`
-	SemanticSHA256 string              `json:"semantic_sha256"`
-}
+type CommandPlanUse = devicecommand.PlanUse
+type commandPlanInput = devicecommand.PlanInput[brokersemantic.Pins]
 
 func commandPlansAvailable() bool {
 	return isIngressV1Commands() && viper.GetBool("mqtt.route_fencing") && viper.GetBool("mqtt.command_plans_enabled")
 }
 
-func semanticPlanDigest(desc brokersemantic.Description) (string, error) {
-	raw, err := json.Marshal(desc)
-	if err != nil {
-		return "", err
-	}
-	var canonical any
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&canonical); err != nil {
-		return "", err
-	}
-	raw, err = json.Marshal(canonical)
-	if err != nil {
-		return "", err
-	}
-	digest := sha256.Sum256(raw)
-	return hex.EncodeToString(digest[:]), nil
+var planErrors = devicecommand.PlanErrors{
+	Invalid: brokercommands.ErrInvalid, Rejected: brokercommands.ErrRejected,
+	Fenced: brokercommands.ErrFenced, Conflict: brokercommands.ErrConflict,
 }
 
 // PreviewCommandPlan freezes a deterministic command using the existing
@@ -89,7 +66,7 @@ func (c *CommandData) PreviewCommandPlan(ctx context.Context, claims *utils.User
 	if err := brokersemantic.ValidateCommand(evidence.Description, req.Identify, req.Value); err != nil {
 		return CommandPlanPreview{}, err
 	}
-	semanticSHA, err := semanticPlanDigest(evidence.Description)
+	semanticSHA, err := devicecommand.SemanticDigest(evidence.Description)
 	if err != nil {
 		return CommandPlanPreview{}, err
 	}
@@ -137,27 +114,13 @@ func (c *CommandData) PreviewCommandPlan(ctx context.Context, claims *utils.User
 }
 
 func validateCommandPlanContext(ctx context.Context, tx *gorm.DB, p brokercommands.Plan) error {
-	if p.Intent != plannedCommandIntent {
-		return brokercommands.ErrRejected
-	}
 	row := brokercommands.Row{TenantID: p.TenantID, CallerID: p.CallerID, Intent: manualCommandIntent, DeviceID: p.DeviceID, TargetDeviceID: p.TargetDeviceID, Payload: p.Payload}
-	if err := ValidateDurableCommandCaller(ctx, tx, row); err != nil {
-		return err
-	}
-	if err := ValidateDurableCommandSnapshot(ctx, tx, row); err != nil {
-		return err
-	}
-	stateSHA, err := brokerstate.CommandContext(ctx, tx, p.TenantID, p.DeviceID, p.TargetDeviceID)
-	if errors.Is(err, brokerstate.ErrFenced) {
-		return brokercommands.ErrFenced
-	}
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(stateSHA, p.ContextSHA256) {
-		return brokercommands.ErrFenced
-	}
-	return nil
+	return planErrors.CheckContext(p.Intent, p.ContextSHA256, brokerstate.ErrFenced,
+		func() error { return ValidateDurableCommandCaller(ctx, tx, row) },
+		func() error { return ValidateDurableCommandSnapshot(ctx, tx, row) },
+		func() ([]byte, error) {
+			return brokerstate.CommandContext(ctx, tx, p.TenantID, p.DeviceID, p.TargetDeviceID)
+		})
 }
 
 func validatedPlanUse(ctx context.Context, claims *utils.UserClaims, token, id string, use CommandPlanUse) (brokercommands.Plan, []byte, error) {
@@ -178,88 +141,53 @@ func validatedPlanUse(ctx context.Context, claims *utils.UserClaims, token, id s
 	if err != nil {
 		return plan, nil, err
 	}
-	if !bytes.Equal(hash, plan.PlanSHA256) {
-		return plan, nil, brokercommands.ErrConflict
-	}
-	if plan.Intent != plannedCommandIntent {
-		return plan, nil, brokercommands.ErrRejected
+	if err := planErrors.CheckIdentity(plan.Intent, hash, plan.PlanSHA256); err != nil {
+		return plan, nil, err
 	}
 	return plan, hash, nil
 }
 
-func verifyCurrentPlanSemantics(ctx context.Context, claims *utils.UserClaims, token string, p brokercommands.Plan) error {
-	var input commandPlanInput
-	if err := json.Unmarshal(p.CanonicalRequest, &input); err != nil {
-		return brokercommands.ErrRejected
-	}
-	evidence, err := GroupApp.Device.BrokerSemanticEvidence(ctx, claims, token, p.DeviceID)
-	if err != nil {
-		return err
-	}
-	digest, err := semanticPlanDigest(evidence.Description)
-	if err != nil {
-		return err
-	}
-	if digest != input.SemanticSHA256 || evidence.Description.Pins != input.SemanticPins {
-		return brokercommands.ErrFenced
-	}
-	var command canonicalCommandRequest
-	if err := json.Unmarshal(input.Command, &command); err != nil {
-		return brokercommands.ErrRejected
-	}
-	// Immutable model bytes were already typed-validated at preview. Exact
-	// current semantic digest prevents replacing the published binding here.
-	if command.DeviceID != p.DeviceID {
-		return brokercommands.ErrRejected
-	}
-	return nil
+func runCommandPlan(ctx context.Context, claims *utils.UserClaims, token, id string, use CommandPlanUse, action devicecommand.PlanAction) (string, error) {
+	return devicecommand.RunPlan(ctx, action, planErrors, func(ctx context.Context) (devicecommand.Plan, error) {
+		p, hash, err := validatedPlanUse(ctx, claims, token, id, use)
+		if err != nil {
+			return devicecommand.Plan{}, err
+		}
+		return devicecommand.Plan{ID: p.ID, TenantID: p.TenantID, CallerID: p.CallerID, DeviceID: p.DeviceID, Hash: hash, Submitted: p.CommandID != nil, Payload: p.Payload, CanonicalRequest: p.CanonicalRequest}, nil
+	}, func(ctx context.Context, deviceID string) (brokersemantic.Pins, string, error) {
+		evidence, err := GroupApp.Device.BrokerSemanticEvidence(ctx, claims, token, deviceID)
+		if err != nil {
+			return brokersemantic.Pins{}, "", err
+		}
+		digest, err := devicecommand.SemanticDigest(evidence.Description)
+		return evidence.Description.Pins, digest, err
+	}, func(ctx context.Context, p devicecommand.Plan, command json.RawMessage) (string, error) {
+		store := brokercommands.New(global.DB)
+		if action == devicecommand.AuthorizePlan {
+			return store.AuthorizePlan(ctx, p.TenantID, p.CallerID, p.ID, p.Hash, validateCommandPlanContext)
+		}
+		var prepared brokercommands.PreparedCommand
+		var canonical canonicalCommandRequest
+		if json.Unmarshal(p.Payload, &prepared) != nil || json.Unmarshal(command, &canonical) != nil {
+			return "", brokercommands.ErrRejected
+		}
+		entry := durablePreparation{Prepared: prepared, Identify: canonical.Identify, OperationType: strconv.Itoa(constant.Manual)}
+		row, _, err := store.SubmitPlan(ctx, p.TenantID, p.CallerID, p.ID, p.Hash, use.AuthorizationID, use.IdempotencyKey, validateCommandPlanContext, func(tx *gorm.DB, row brokercommands.Row) error { return persistPreparedCommand(ctx, tx, row, entry) })
+		if err != nil {
+			return "", err
+		}
+		return row.ID, nil
+	})
 }
 
 // AuthorizeCommandPlan belongs only to a human confirmation route; it is never
 // registered in model tools. Models cannot manufacture this server record.
 func (c *CommandData) AuthorizeCommandPlan(ctx context.Context, claims *utils.UserClaims, token, id string, use CommandPlanUse) (string, error) {
-	if ctx == nil {
-		return "", brokercommands.ErrInvalid
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	p, hash, err := validatedPlanUse(ctx, claims, token, id, use)
-	if err != nil {
-		return "", err
-	}
-	if err := verifyCurrentPlanSemantics(ctx, claims, token, p); err != nil {
-		return "", err
-	}
-	return brokercommands.New(global.DB).AuthorizePlan(ctx, p.TenantID, p.CallerID, p.ID, hash, validateCommandPlanContext)
+	return runCommandPlan(ctx, claims, token, id, use, devicecommand.AuthorizePlan)
 }
 
 func (c *CommandData) SubmitCommandPlan(ctx context.Context, claims *utils.UserClaims, token, id string, use CommandPlanUse) (string, error) {
-	if ctx == nil {
-		return "", brokercommands.ErrInvalid
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	p, hash, err := validatedPlanUse(ctx, claims, token, id, use)
-	if err != nil {
-		return "", err
-	}
-	if p.CommandID == nil {
-		if err := verifyCurrentPlanSemantics(ctx, claims, token, p); err != nil {
-			return "", err
-		}
-	}
-	var prepared brokercommands.PreparedCommand
-	var input commandPlanInput
-	var canonical canonicalCommandRequest
-	if json.Unmarshal(p.Payload, &prepared) != nil || json.Unmarshal(p.CanonicalRequest, &input) != nil || json.Unmarshal(input.Command, &canonical) != nil {
-		return "", brokercommands.ErrRejected
-	}
-	entry := durablePreparation{Prepared: prepared, Identify: canonical.Identify, OperationType: strconv.Itoa(constant.Manual)}
-	row, _, err := brokercommands.New(global.DB).SubmitPlan(ctx, p.TenantID, p.CallerID, p.ID, hash, use.AuthorizationID, use.IdempotencyKey, validateCommandPlanContext, func(tx *gorm.DB, row brokercommands.Row) error { return persistPreparedCommand(ctx, tx, row, entry) })
-	if err != nil {
-		return "", err
-	}
-	return row.ID, nil
+	return runCommandPlan(ctx, claims, token, id, use, devicecommand.SubmitPlan)
 }
 
 // validatePlannedCommandFinal executes again in the existing dispatcher under
@@ -275,7 +203,8 @@ func validatePlannedCommandFinal(ctx context.Context, tx *gorm.DB, row brokercom
 		}
 		return err
 	}
-	if p.AuthorizationID == nil || p.RevokedAt != nil || p.CommandID == nil || *p.CommandID != row.ID || !p.ExpiresAt.After(time.Now()) || p.RouteCell != row.RouteCell || p.RouteEpoch != row.RouteEpoch {
+	dispatch := devicecommand.DispatchPlan{AuthorizationID: p.AuthorizationID, RevokedAt: p.RevokedAt, CommandID: p.CommandID, ExpiresAt: p.ExpiresAt, RouteCell: p.RouteCell, RouteEpoch: p.RouteEpoch}
+	if !dispatch.Valid(time.Now(), row.ID, row.RouteCell, row.RouteEpoch) {
 		return brokercommands.ErrRejected
 	}
 	return validateCommandPlanContext(ctx, tx, p)

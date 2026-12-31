@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"encore.app/automation/domain"
+	alarms "github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification"
 )
 
 // ---------------------------------------------------------------------------
@@ -869,6 +871,11 @@ func (s *Store) EnqueueOutbox(ctx context.Context, tx *sql.Tx, o *OutboxItem) (b
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, err
+	}
+	if n == 1 && !s.MySQL && o.Kind == "notification" && o.RunID == "" && o.StepID == "" && o.Generation == 0 && strings.HasPrefix(o.ScopeKey, "alarm:") {
+		if err := alarms.BindNativeTraceTx(ctx, tx, o.TenantID, o.ID, o.IdempotencyKey); err != nil {
+			return false, err
+		}
 	}
 	return n > 0, nil
 }

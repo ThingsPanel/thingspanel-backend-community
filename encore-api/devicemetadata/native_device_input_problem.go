@@ -1,29 +1,15 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 )
 
-// NativeDeviceInputError preserves a stable field path and safe validation
-// reason for translating local request errors into the native Problem shape.
-type NativeDeviceInputError struct {
-	Field      string
-	Reason     string
-	Structural bool
-}
-
-func (e *NativeDeviceInputError) Error() string {
-	if e == nil {
-		return "invalid device input"
-	}
-	if e.Field == "" {
-		return e.Reason
-	}
-	return e.Field + ": " + e.Reason
-}
+type NativeDeviceInputError = devicemanagement.NativeDeviceInputError
 
 type nativeDeviceInputProblem struct {
 	Type      string                         `json:"type"`
