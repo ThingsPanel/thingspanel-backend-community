@@ -9,8 +9,8 @@ import (
 
 	"encore.app/internal/tenantidentity"
 	"encore.app/l1-access/authn"
-	"encore.app/thingmodel/app"
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/app"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"
 	"github.com/google/uuid"
 )

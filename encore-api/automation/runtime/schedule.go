@@ -102,6 +102,9 @@ func SpecOf(sc *store.Schedule) domain.ScheduleSpec {
 // leaves a claimed occurrence that the next pass picks up, which is why the
 // schedule never sits in a fake "already executed" state.
 func (r *Runtime) FireDue(ctx context.Context, limit int) (ScheduleTick, error) {
+	if !r.store.MySQL {
+		return r.fireScheduledScenes(ctx, limit)
+	}
 	if limit <= 0 {
 		limit = ScheduleBatch
 	}

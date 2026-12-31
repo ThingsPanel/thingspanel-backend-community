@@ -61,9 +61,7 @@ func TestWriteNativeDeviceMutationErrorMapsProblemStatusesAndRedacts(t *testing.
 }
 
 func TestNativeDeviceWriteKeyRejectsDuplicateAndEmptyOnCreate(t *testing.T) {
-	defer et.OverrideAuthInfo("", nil)
 	data := &authn.Data{UserID: "native-device-write-key-test", TenantID: uuid.NewString(), Roles: []string{"TENANT_ADMIN"}}
-	et.OverrideAuthInfo(auth.UID(data.UserID), data)
 	for _, tc := range []struct {
 		name   string
 		values []string
@@ -73,6 +71,8 @@ func TestNativeDeviceWriteKeyRejectsDuplicateAndEmptyOnCreate(t *testing.T) {
 		{name: "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			et.OverrideAuthInfo(auth.UID(data.UserID), data)
+			defer et.OverrideAuthInfo("", nil)
 			req := httptest.NewRequest(http.MethodPost, "/api/v2/devices", strings.NewReader(`{"name":"Pump","deviceNumber":"pump-1","deviceKind":"standalone"}`))
 			for _, value := range tc.values {
 				req.Header.Add("Idempotency-Key", value)

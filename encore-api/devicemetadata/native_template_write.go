@@ -7,11 +7,11 @@ import (
 	"errors"
 	"reflect"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"encore.app/fileassets"
 	"encore.app/internal/authz"
 	"encore.app/l1-access/authn"
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev/beta/errs"
 	"github.com/jackc/pgx/v5/pgconn"
 )

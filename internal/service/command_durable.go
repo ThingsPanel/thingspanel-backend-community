@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand"
+
 	"project/internal/brokercommands"
 	"project/internal/downlink"
 	"project/internal/model"
@@ -143,37 +145,25 @@ func prepareDurableDownlink(ctx context.Context, db *gorm.DB, message *downlink.
 			}
 			deviceType = snapshotWireDeviceType(snapshot)
 		}
-		if snapshot.Plugin == nil && snapshot.Devices[0].DeviceType != deviceType {
-			return fmt.Errorf("%w: command device configuration changed while preparing", brokercommands.ErrFenced)
+		d := devicecommand.Downlink{DeviceType: deviceType, SnapshotType: snapshot.Devices[0].DeviceType, Plugin: snapshot.Plugin != nil,
+			TopicPrefix: message.TopicPrefix, SnapshotPrefix: snapshotTopicPrefix(snapshot), ScriptEnabled: script != nil}
+		if script != nil {
+			d.Script = script.Content
 		}
-		if message.TopicPrefix != snapshotTopicPrefix(snapshot) {
-			return fmt.Errorf("%w: plugin socket prefix changed while preparing", brokercommands.ErrFenced)
-		}
-		transformed, err := transformDurableDownlinkData(commandData, snapshot, deviceType)
+		wire, err := d.Prepare(ctx, brokercommands.ErrFenced, brokercommands.ErrRejected,
+			func() (map[string]any, error) { return transformDurableDownlinkData(commandData, snapshot, deviceType) },
+			func(ctx context.Context, script string, data []byte) (string, error) {
+				return processor.NewLuaExecutor().ExecuteEncode(ctx, script, data)
+			})
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(transformed)
-		if err != nil {
-			return err
-		}
-		prepared.Message.Data = data
+		prepared.Message.Data = wire.Data
+		prepared.Encoded = wire.Encoded
 		prepared.Message.DeviceNumber = snapshot.Devices[len(snapshot.Devices)-1].DeviceNumber
 		prepared.Message.DeviceType = deviceType
 		prepared.ConfigurationSHA256 = fingerprint
 		prepared.MappingVersion = effectiveMappingVersion(snapshot.MappingVersion)
-		if script == nil {
-			prepared.Encoded = append([]byte(nil), prepared.Message.Data...)
-			return nil
-		}
-		if script.Content == nil || *script.Content == "" {
-			return fmt.Errorf("%w: enabled command script has no content", brokercommands.ErrRejected)
-		}
-		encoded, err := processor.NewLuaExecutor().ExecuteEncode(ctx, *script.Content, prepared.Message.Data)
-		if err != nil {
-			return fmt.Errorf("encode command using accepted script: %w", err)
-		}
-		prepared.Encoded = []byte(encoded)
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -254,22 +244,17 @@ type durablePreparation struct {
 type durablePreparationHook func(durablePreparation) (string, error)
 
 func persistPreparedCommand(ctx context.Context, tx *gorm.DB, row brokercommands.Row, entry durablePreparation) error {
-	// Admission of a planned command uses the same authenticated command
-	// permission; its plan is linked atomically by the command owner's hook.
-	authorizationRow := row
-	authorizationRow.Intent = manualCommandIntent
-	if err := ValidateDurableCommandCaller(ctx, tx, authorizationRow); err != nil {
-		return err
-	}
-	fingerprint, _, _, err := readCommandFingerprint(ctx, tx, row.TenantID, row.DeviceID, row.TargetDeviceID, entry.Prepared.Message.DeviceConfigID)
-	if err != nil {
-		return err
-	}
-	if fingerprint != entry.Prepared.ConfigurationSHA256 {
-		return fmt.Errorf("%w: command configuration changed before durable acceptance", brokercommands.ErrFenced)
-	}
-	operationType, identify, data := entry.OperationType, entry.Identify, string(entry.Prepared.Message.Data)
-	return tx.Create(&model.CommandSetLog{ID: row.ID, DeviceID: row.DeviceID, OperationType: &operationType, MessageID: &row.ID, Identify: &identify, Datum: &data, Status: stringPtr("0"), CreatedAt: row.CreatedAt}).Error
+	return devicecommand.Accept(entry.Prepared.ConfigurationSHA256, brokercommands.ErrFenced, func() error {
+		authorizationRow := row
+		authorizationRow.Intent = manualCommandIntent
+		return ValidateDurableCommandCaller(ctx, tx, authorizationRow)
+	}, func() (string, error) {
+		fingerprint, _, _, err := readCommandFingerprint(ctx, tx, row.TenantID, row.DeviceID, row.TargetDeviceID, entry.Prepared.Message.DeviceConfigID)
+		return fingerprint, err
+	}, func() error {
+		operationType, identify, data := entry.OperationType, entry.Identify, string(entry.Prepared.Message.Data)
+		return tx.Create(&model.CommandSetLog{ID: row.ID, DeviceID: row.DeviceID, OperationType: &operationType, MessageID: &row.ID, Identify: &identify, Datum: &data, Status: stringPtr("0"), CreatedAt: row.CreatedAt}).Error
+	})
 }
 
 // ValidateDurableCommandSnapshot rechecks the prepared message fingerprint at

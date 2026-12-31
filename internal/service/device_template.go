@@ -1,9 +1,9 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemodel"
 	"errors"
 	"strings"
-	"time"
 
 	dal "project/internal/dal"
 	model "project/internal/model"
@@ -17,35 +17,18 @@ import (
 
 type DeviceTemplate struct{}
 
+var modelTemplates = devicemodel.Templates{
+	NewID: uuid.New, RequiredName: func() error { return errcode.WithVars(100005, map[string]interface{}{"field": "name"}) },
+	Invalid: mappingError(errcode.CodeParamError),
+}
+
 func (*DeviceTemplate) CreateDeviceTemplate(req model.CreateDeviceTemplateReq, claims *utils.UserClaims) (*model.DeviceTemplate, error) {
 
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return nil, errcode.WithVars(100005, map[string]interface{}{
-			"field": "name",
-		})
+	deviceTemplate, err := modelTemplates.New(devicemodel.CreateDeviceTemplateReq(req), claims.TenantID)
+	if err != nil {
+		return nil, err
 	}
-
-	var deviceTemplate = model.DeviceTemplate{}
-
-	deviceTemplate.ID = uuid.New()
-	deviceTemplate.Name = name
-	deviceTemplate.Author = req.Author
-	deviceTemplate.Version = req.Version
-	deviceTemplate.Description = req.Description
-	deviceTemplate.TenantID = claims.TenantID
-
-	deviceTemplate.Path = req.Path
-	deviceTemplate.Label = req.Label
-	deviceTemplate.Brand = req.Brand
-	deviceTemplate.ModelNumber = req.ModelNumber
-
-	t := time.Now().UTC()
-
-	deviceTemplate.CreatedAt = t
-	deviceTemplate.UpdatedAt = t
-
-	data, err := dal.CreateDeviceTemplate(&deviceTemplate)
+	data, err := dal.CreateDeviceTemplate((*model.DeviceTemplate)(deviceTemplate))
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),
@@ -63,58 +46,14 @@ func (*DeviceTemplate) UpdateDeviceTemplate(req model.UpdateDeviceTemplateReq, c
 		})
 	}
 	// 权限校验
-	if *t.Flag == dal.DEVICE_TEMPLATE_PUBLIC && claims.Authority == dal.TENANT_USER {
+	if t.Flag != nil && *t.Flag == dal.DEVICE_TEMPLATE_PUBLIC && claims.Authority == dal.TENANT_USER {
 		return nil, errcode.New(errcode.CodeOpDenied)
 	}
-	t.ID = req.Id
-	if req.Name != nil {
-		name := strings.TrimSpace(*req.Name)
-		if name == "" {
-			return nil, errcode.WithVars(100005, map[string]interface{}{
-				"field": "name",
-			})
-		}
-		t.Name = name
+	edited, err := modelTemplates.Apply(devicemodel.DeviceTemplate(*t), devicemodel.UpdateDeviceTemplateReq(req))
+	if err != nil {
+		return nil, err
 	}
-	if req.Author != nil {
-		t.Author = req.Author
-	}
-	if req.Version != nil {
-		t.Version = req.Version
-	}
-	if req.Description != nil {
-		t.Description = req.Description
-	}
-	if req.Path != nil {
-		t.Path = req.Path
-	}
-	if req.Label != nil {
-		t.Label = req.Label
-	}
-	if req.Remark != nil {
-		t.Remark = req.Remark
-	}
-	if req.Brand != nil {
-		t.Brand = req.Brand
-	}
-	if req.ModelNumber != nil {
-		t.ModelNumber = req.ModelNumber
-	}
-	if req.WebChartConfig != nil {
-		if !IsJSON(*req.WebChartConfig) {
-			return nil, errcode.NewWithMessage(errcode.CodeParamError, "web_chart_config is not a valid JSON")
-		}
-		t.WebChartConfig = req.WebChartConfig
-	}
-
-	if req.AppChartConfig != nil {
-		if !IsJSON(*req.AppChartConfig) {
-			return nil, errcode.NewWithMessage(errcode.CodeParamError, "app_chart_config is not a valid JSON")
-		}
-		t.AppChartConfig = req.AppChartConfig
-	}
-	t.UpdatedAt = time.Now().UTC()
-	data, err := dal.UpdateDeviceTemplate(t)
+	data, err := dal.UpdateDeviceTemplate((*model.DeviceTemplate)(edited))
 	if err != nil {
 		return nil, errcode.WithData(errcode.CodeDBError, map[string]interface{}{
 			"sql_error": err.Error(),

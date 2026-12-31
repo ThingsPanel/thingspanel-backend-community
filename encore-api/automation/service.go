@@ -24,6 +24,7 @@ import (
 	"encore.app/automation/runtime"
 	"encore.app/automation/store"
 	"encore.app/l1-access/authn"
+	scene "github.com/ThingsPanel/thingspanel-common-components/pkg/sceneautomation"
 )
 
 // db is the automation owner's own database. Every migration lives next to this
@@ -155,6 +156,9 @@ func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*Rule
 	if err := rt.ValidateSceneReferences(ctx, tenantID, rule.ID, def); err != nil {
 		return nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
 	}
+	if err := rt.ValidateAlarmLink(ctx, tenantID, nil, def); err != nil {
+		return nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
+	}
 	if err := rt.Store().CreateRule(ctx, rule); err != nil {
 		return nil, internal(err)
 	}
@@ -194,6 +198,9 @@ func (s *Service) UpdateRule(ctx context.Context, id string, req *UpdateRuleRequ
 		return nil, invalidDefinition(err)
 	}
 	if err := rt.ValidateSceneReferences(ctx, tenantID, id, def); err != nil {
+		return nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
+	}
+	if err := rt.ValidateAlarmLink(ctx, tenantID, existing, def); err != nil {
 		return nil, &errs.Error{Code: errs.InvalidArgument, Message: err.Error()}
 	}
 	name := req.Name
@@ -684,6 +691,10 @@ func (s *Service) ListRuleRuns(ctx context.Context, id string, req *ListRunsRequ
 	if perr != nil {
 		return nil, perr
 	}
+	redact, err := sceneHistory(ctx, rt.Store(), tenantID, id)
+	if err != nil {
+		return nil, err
+	}
 	runs, total, err := rt.Store().ListRunsPaged(ctx, q)
 	if err != nil {
 		return nil, internal(err)
@@ -693,6 +704,10 @@ func (s *Service) ListRuleRuns(ctx context.Context, id string, req *ListRunsRequ
 		Total: total, Limit: q.Limit, Offset: q.Offset,
 	}
 	for _, r := range runs {
+		if redact {
+			out.Runs = append(out.Runs, sceneHistoryRow(r))
+			continue
+		}
 		out.Runs = append(out.Runs, toRunResponse(r, nil, nil, nil))
 	}
 	return out, nil
@@ -765,6 +780,13 @@ func (s *Service) GetRun(ctx context.Context, runId string) (*RunResponse, error
 	run, err := rt.Store().GetRun(ctx, tenantID, runId)
 	if err != nil {
 		return nil, internal(err)
+	}
+	redact, err := sceneHistory(ctx, rt.Store(), tenantID, run.RuleID)
+	if err != nil {
+		return nil, err
+	}
+	if redact {
+		return sceneRunDetail(ctx, rt.Store(), run)
 	}
 	steps, _ := rt.Store().ListSteps(ctx, run.ID)
 	targets, _ := rt.Store().ListTargets(ctx, run.ID)
@@ -1147,8 +1169,17 @@ func (s *Service) CreateSchedule(ctx context.Context, req *ScheduleRequest) (*Sc
 	if strings.TrimSpace(req.RuleID) == "" {
 		return nil, &errs.Error{Code: errs.InvalidArgument, Message: "rule_id 不能为空"}
 	}
+	if !sceneManager(tenantID) {
+		return nil, scheduleError(scene.ErrScheduleDenied)
+	}
+	if !rt.Store().MySQL {
+		return writeSchedule(ctx, rt, tenantID, "", scheduleInput(req))
+	}
 	// The rule must exist in this tenant: a schedule without an owner would
 	// fire into nothing and be impossible to find from the UI.
+	if !scheduleTenantAccess(tenantID, "control") {
+		return nil, scheduleError(scene.ErrScheduleDenied)
+	}
 	if _, err := rt.Store().GetRule(ctx, tenantID, req.RuleID); err != nil {
 		return nil, internal(err)
 	}
@@ -1191,7 +1222,11 @@ func (s *Service) UpdateSchedule(ctx context.Context, id string, req *ScheduleRe
 	if err != nil {
 		return nil, err
 	}
-	current, err := rt.Store().GetSchedule(ctx, tenantID, id)
+	if !rt.Store().MySQL {
+		input := scheduleInput(req)
+		return reviseSchedule(ctx, rt, tenantID, id, &input)
+	}
+	current, err := authorizedSchedule(ctx, rt, tenantID, id, scene.EditSchedules, false)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -1231,7 +1266,7 @@ func (s *Service) GetSchedule(ctx context.Context, id string) (*ScheduleResponse
 	if err != nil {
 		return nil, err
 	}
-	sc, err := rt.Store().GetSchedule(ctx, tenantID, id)
+	sc, err := authorizedSchedule(ctx, rt, tenantID, id, scene.ReadSchedules, false)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -1251,7 +1286,18 @@ func (s *Service) ListSchedules(ctx context.Context, req *ListSchedulesRequest) 
 	if err != nil {
 		return nil, err
 	}
-	list, err := rt.Store().ListSchedules(ctx, tenantID, strings.TrimSpace(req.RuleID), req.Limit)
+	if !sceneManager(tenantID) {
+		return nil, scheduleError(scene.ErrScheduleDenied)
+	}
+	ruleID := strings.TrimSpace(req.RuleID)
+	if !rt.Store().MySQL && ruleID != "" {
+		return readSchedules(ctx, rt, tenantID, ruleID, req.Limit)
+	}
+	// An unfiltered list requires a tenant-wide identity.
+	if !scheduleTenantAccess(tenantID, "read") {
+		return nil, scheduleError(scene.ErrScheduleDenied)
+	}
+	list, err := rt.Store().ListSchedules(ctx, tenantID, ruleID, req.Limit)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -1276,7 +1322,16 @@ func (s *Service) SetScheduleEnabled(ctx context.Context, id string, req *SetEna
 	if err != nil {
 		return nil, err
 	}
-	current, err := rt.Store().GetSchedule(ctx, tenantID, id)
+	if !sceneManager(tenantID) {
+		return nil, scheduleError(scene.ErrScheduleDenied)
+	}
+	if !rt.Store().MySQL {
+		if !req.Enabled {
+			return writeSchedule(ctx, rt, tenantID, id, scene.ScheduleRequest{})
+		}
+		return reviseSchedule(ctx, rt, tenantID, id, nil)
+	}
+	current, err := authorizedSchedule(ctx, rt, tenantID, id, scene.EditSchedules, !req.Enabled)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -1316,6 +1371,19 @@ func (s *Service) DeleteSchedule(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if !rt.Store().MySQL {
+		if !sceneManager(tenantID) {
+			return scheduleError(scene.ErrScheduleDenied)
+		}
+		_, err := rt.Store().ReviseSchedule(ctx, tenantID, id, nil, true, scheduleAccess(rt, true))
+		if err != nil {
+			return scheduleError(err)
+		}
+		return nil
+	}
+	if _, err := authorizedSchedule(ctx, rt, tenantID, id, scene.EditSchedules, true); err != nil {
+		return err
+	}
 	return internal(rt.Store().DeleteSchedule(ctx, tenantID, id))
 }
 
@@ -1332,7 +1400,7 @@ func (s *Service) ListFires(ctx context.Context, id string, req *ListFiresReques
 	if err != nil {
 		return nil, err
 	}
-	if _, err := rt.Store().GetSchedule(ctx, tenantID, id); err != nil {
+	if _, err := authorizedSchedule(ctx, rt, tenantID, id, scene.ReadSchedules, false); err != nil {
 		return nil, internal(err)
 	}
 	fires, err := rt.Store().ListFires(ctx, id, req.Limit)

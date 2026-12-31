@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement"
+
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -9,11 +11,11 @@ import (
 	"errors"
 	"fmt"
 
-	"encore.app/devicemetadata/accessconfig"
 	"encore.app/internal/authz"
 	"encore.app/l1-access/authn"
 	"encore.dev/beta/errs"
 	"encore.dev/storage/sqldb"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -297,30 +299,11 @@ func updateNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentity,
 			return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "device has changed; fetch it again before updating"}
 		}
 		next := *current
-		if input.Name.Present {
-			if !validAccessTemplateText(input.Name.Value, 1, 128, true) {
-				return metadataWriteResponse{}, metadataWriteAudit{}, invalid("name", "must not contain surrounding whitespace or control characters")
-			}
-			next.Name = input.Name.Value
+		fields, err := input.Apply(devicemanagement.DeviceFields{Name: next.Name, Description: next.Description, Labels: next.Labels, Location: next.Location, Tags: next.Tags})
+		if err != nil {
+			return metadataWriteResponse{}, metadataWriteAudit{}, err
 		}
-		if input.Description.Present {
-			next.Description = nil
-			if !input.Description.Null {
-				next.Description = &input.Description.Value
-			}
-		}
-		if input.Labels.Present {
-			next.Labels = input.Labels.Value
-		}
-		if input.Location.Present {
-			next.Location = json.RawMessage(`null`)
-			if !input.Location.Null {
-				next.Location = input.Location.Value
-			}
-		}
-		if input.Tags.Present {
-			next.Tags = input.Tags.Value
-		}
+		next.Name, next.Description, next.Labels, next.Location, next.Tags = fields.Name, fields.Description, fields.Labels, fields.Location, fields.Tags
 		if input.ProductID.Present {
 			product, err := validateNativeProductTx(ctx, tx, identity.tenantID, input.ProductID)
 			if err != nil {
@@ -350,7 +333,7 @@ func updateNativeDevice(ctx context.Context, identity nativeDeviceWriteIdentity,
 		}
 		before := current.ResourceVersion
 		if changed {
-			if before >= 9007199254740991 {
+			if before >= devicemanagement.MaxResourceVersion {
 				return metadataWriteResponse{}, metadataWriteAudit{}, &errs.Error{Code: errs.FailedPrecondition, Message: "device version is exhausted"}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE devices SET name=$4,description=$5,labels=$6::jsonb,location=$7::jsonb,tags=$8::jsonb,custom_fields=$9::jsonb,

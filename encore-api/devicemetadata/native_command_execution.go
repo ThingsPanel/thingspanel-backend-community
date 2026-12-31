@@ -17,7 +17,7 @@ import (
 	"encore.app/internal/communityclient"
 	"encore.app/internal/nativehttp"
 	"encore.app/l1-access/authn"
-	"encore.app/thingmodel/core"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/thingmodel/core"
 	"encore.dev"
 	"encore.dev/beta/errs"
 	"encore.dev/rlog"

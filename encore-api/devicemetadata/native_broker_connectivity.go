@@ -1,6 +1,8 @@
 package devicemetadata
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/deviceruntime"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -33,25 +35,14 @@ func nativeBrokerConnectivity(ctx context.Context, identity nativeDeviceReadIden
 // send the service credential over plaintext off-host or follow redirects.
 func requestBrokerEvidence(ctx context.Context, tenant, device string) (string, error) {
 	raw, err := brokerEvidenceRequest(ctx, "/v1/runtime/evidence", map[string]string{"tenant": tenant, "device": device}, 4096)
-	var e struct {
-		Tenant, Device, Status string
-		Fresh                  *bool
-		AsOf                   time.Time
-	}
 	if err != nil {
 		return "", err
 	}
-	if json.Unmarshal(raw, &e) != nil || e.Tenant != tenant || e.Device != device || e.Fresh == nil || time.Since(e.AsOf) > 10*time.Second || time.Until(e.AsOf) > 5*time.Second {
+	status, ok := deviceruntime.BrokerEvidence(raw, tenant, device, time.Now())
+	if !ok {
 		return "", errBrokerEvidence
 	}
-	switch e.Status {
-	case "online", "offline", "unknown":
-		if !*e.Fresh {
-			return "unknown", nil
-		}
-		return e.Status, nil
-	}
-	return "", errBrokerEvidence
+	return status, nil
 }
 
 func brokerEvidenceRequest(ctx context.Context, path string, payload any, limit int64) ([]byte, error) {

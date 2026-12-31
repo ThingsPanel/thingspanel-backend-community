@@ -1,6 +1,8 @@
 package service
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicecommand"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,38 +195,37 @@ func buildCommandData(identify string, value *string) (map[string]interface{}, e
 
 // resolveDeviceInfo 处理多层网关，返回目标设备、目标设备编号和Topic前缀
 func (c *CommandData) resolveDeviceInfo(device *model.Device, deviceType, protocolType string) (*model.Device, string, string, error) {
-	var targetDevice *model.Device
-	var targetDeviceNumber string
-	var topicPrefix string
+	return commandRouter().Resolve(commandRoutingNode(device), deviceType, protocolType)
+}
 
-	// 根据协议类型和设备类型确定目标设备
-	// MQTT协议：网关/子设备需要查找顶层网关
-	// 非MQTT协议（协议插件）：直接使用设备自己，插件会处理层级关系
-	if protocolType == "MQTT" && (device.ParentID != nil && *device.ParentID != "") {
-		// MQTT 网关/子设备：查找顶层网关
-		topGateway, err := findTopLevelGatewayForCommand(device, deviceType)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("failed to find top level gateway: %w", err)
-		}
-		targetDevice = topGateway
-		targetDeviceNumber = topGateway.DeviceNumber
-	} else {
-		// 直连设备 或 非MQTT协议：使用设备自己
-		targetDevice = device
-		targetDeviceNumber = device.DeviceNumber
+func commandRoutingNode(d *model.Device) devicecommand.Target[*model.Device] {
+	return devicecommand.Target[*model.Device]{Device: d, Number: d.DeviceNumber, ParentID: d.ParentID, ConfigID: d.DeviceConfigID}
+}
+
+func commandRouter() devicecommand.Router[*model.Device] {
+	return devicecommand.Router[*model.Device]{
+		Parent: func(id string) (devicecommand.Target[*model.Device], error) {
+			d, err := initialize.GetDeviceCacheById(id)
+			if err != nil {
+				return devicecommand.Target[*model.Device]{}, err
+			}
+			return commandRoutingNode(d), nil
+		},
+		Gateway: func(id string) (bool, error) {
+			config, err := dal.GetDeviceConfigByID(id)
+			if err != nil {
+				return false, err
+			}
+			return config.DeviceType == strconv.Itoa(constant.GATEWAY_DEVICE), nil
+		},
+		Prefix: func(id string) string {
+			prefix, err := dal.GetServicePluginSubTopicPrefixByDeviceConfigID(id)
+			if err != nil {
+				logrus.WithError(err).Warn("failed to get sub topic prefix from service_plugins")
+			}
+			return prefix
+		},
 	}
-
-	// 检查是否有协议插件前缀（仅非MQTT协议需要）
-	if protocolType != "MQTT" && targetDevice.DeviceConfigID != nil {
-		// 使用 service_plugins 表获取主题前缀
-		var err error
-		topicPrefix, err = dal.GetServicePluginSubTopicPrefixByDeviceConfigID(*targetDevice.DeviceConfigID)
-		if err != nil {
-			logrus.WithError(err).Warn("failed to get sub topic prefix from service_plugins")
-		}
-	}
-
-	return targetDevice, targetDeviceNumber, topicPrefix, nil
 }
 
 // getDeviceConfigID 获取设备配置ID
@@ -316,49 +317,11 @@ func (*CommandData) GetCommonList(ctx context.Context, id, tenantID, communityAu
 
 // findTopLevelGatewayForCommand 递归查找顶层网关（保留原有方法）
 func findTopLevelGatewayForCommand(deviceInfo *model.Device, deviceType string) (*model.Device, error) {
-	currentDevice := deviceInfo
-
-	// 如果是子设备(3)，先找到它的父设备
-	if deviceType == "3" {
-		if deviceInfo.ParentID == nil {
-			return nil, fmt.Errorf("子设备的parentID为空")
-		}
-		parentDevice, err := initialize.GetDeviceCacheById(*deviceInfo.ParentID)
-		if err != nil {
-			return nil, fmt.Errorf("获取父设备信息失败: %v", err)
-		}
-		currentDevice = parentDevice
+	root, err := commandRouter().TopGateway(commandRoutingNode(deviceInfo), deviceType)
+	if err != nil {
+		return nil, err
 	}
-
-	// 递归查找顶层网关（parent_id为空的设备）
-	maxDepth := 10 // 防止无限循环
-	depth := 0
-
-	for currentDevice.ParentID != nil && depth < maxDepth {
-		parentDevice, err := initialize.GetDeviceCacheById(*currentDevice.ParentID)
-		if err != nil {
-			return nil, fmt.Errorf("获取父设备信息失败: %v", err)
-		}
-		currentDevice = parentDevice
-		depth++
-	}
-
-	if depth >= maxDepth {
-		return nil, fmt.Errorf("网关层级过深，超过最大深度限制")
-	}
-
-	// 确保找到的是网关设备（device_type=2）
-	if currentDevice.DeviceConfigID != nil {
-		deviceConfig, err := dal.GetDeviceConfigByID(*currentDevice.DeviceConfigID)
-		if err != nil {
-			return nil, fmt.Errorf("获取设备配置失败: %v", err)
-		}
-		if deviceConfig.DeviceType != strconv.Itoa(constant.GATEWAY_DEVICE) {
-			return nil, fmt.Errorf("顶层设备不是网关类型")
-		}
-	}
-
-	return currentDevice, nil
+	return root.Device, nil
 }
 
 func (c *CommandData) GetCommandSetLogsDataListByPage(req model.GetCommandSetLogsListByPageReq) (map[string]interface{}, error) {

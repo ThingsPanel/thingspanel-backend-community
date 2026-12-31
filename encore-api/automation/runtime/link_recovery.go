@@ -47,6 +47,9 @@ func linkProgram(d domain.Definition, snapshot json.RawMessage) []Instruction {
 	}
 	if d.Recovery != nil && json.Unmarshal(snapshot, &meta) == nil && meta.Edge == TransitionClear {
 		alarm, ok := linkedAlarm(d)
+		if timedAlarm(d) {
+			alarm, ok = d.Steps[0], true
+		}
 		if !ok {
 			return nil
 		}

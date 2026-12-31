@@ -306,8 +306,11 @@ func (s *Store) ClaimFires(ctx context.Context, now time.Time, limit int, owner 
               JOIN auto_rules r ON r.id = f.rule_id
              WHERE f.state IN ('claimed','running')
                AND (f.lease_until IS NULL OR f.lease_until < $1)
-               AND s.deleted_at IS NULL
-               AND r.deleted_at IS NULL
+               AND f.tenant_id=s.tenant_id AND f.rule_id=s.rule_id AND f.tenant_id=r.tenant_id
+               AND (f.run_id IS NULL OR NOT EXISTS (
+                   SELECT 1 FROM auto_runs x WHERE x.id=f.run_id AND x.status IN ('accepted','queued','running')))
+               AND (s.deleted_at IS NULL OR f.run_id IS NOT NULL)
+               AND (r.deleted_at IS NULL OR f.run_id IS NOT NULL)
              ORDER BY f.scheduled_for
              LIMIT $2
              FOR UPDATE OF f SKIP LOCKED

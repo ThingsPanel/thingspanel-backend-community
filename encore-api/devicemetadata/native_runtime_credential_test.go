@@ -148,7 +148,7 @@ func TestCredentialChangeIsPlannedFromStoredSecretsAndAppliedByReceipt(t *testin
 	}
 	// With another live credential, the device falls back to it.
 	spareID := create("secret-spare")
-	if _, err := db.Exec(ctx, `UPDATE device_credentials SET status='active',activated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, spareID); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE device_credentials SET status='active',activated_at=GREATEST(clock_timestamp(),created_at) WHERE tenant_id=$1 AND id=$2`, tenantID, spareID); err != nil {
 		t.Fatal(err)
 	}
 	fallback := planCredentialVoucher(ctx, tenantID, deviceID, credentialChangeDesired{Change: "revocation", CredentialID: newID})

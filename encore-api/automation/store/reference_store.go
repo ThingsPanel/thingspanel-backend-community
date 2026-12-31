@@ -277,20 +277,13 @@ func (s *Store) GhostPending(ctx context.Context, tenantID string, known map[str
 // transitions and detached bindings keep pointing at the same id and stay
 // explainable.
 func (s *Store) DeleteRuleTombstone(ctx context.Context, tenantID, ruleID, reason string) error {
-	res, err := s.DB.ExecContext(ctx, `
+	return s.changeRuleState(ctx, tenantID, ruleID, true, ErrNotFound, `
         UPDATE auto_rules
            SET deleted_at = now(),
                enabled = false,
                version = version + 1,
                delete_reason = NULLIF($3,'')
          WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL`, ruleID, tenantID, reason)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // BindingReference is one "this rule is used by that rule" edge, for the delete

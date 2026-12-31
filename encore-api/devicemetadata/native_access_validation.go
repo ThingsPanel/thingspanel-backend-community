@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"encore.app/devicemetadata/accessconfig"
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/devicemanagement/accessconfig"
 	"encore.app/l3-core/connectorcatalog"
 	"encore.app/l3-core/connectorcatalog/providerschema"
 	"encore.dev/beta/errs"

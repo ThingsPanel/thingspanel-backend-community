@@ -1,6 +1,7 @@
 package storage
 
 import (
+	frameid "github.com/ThingsPanel/thingspanel-common-components/pkg/telemetry"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -139,6 +140,7 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 		return nil, 0, telemetryPointCount(batch), tx.Error
 	}
 	defer tx.Rollback()
+	var frames frameid.FrameBatch
 	err = func(tx *gorm.DB) error {
 		// Use the same tenant admission lock as ingress before sorted binding locks.
 		tenants := map[string]bool{}
@@ -295,6 +297,20 @@ func (w *telemetryWriter) commitTrustedTelemetry(batch []*telemetryBatchItem) (a
 					continue
 				} else if e != nil {
 					return e
+				}
+			}
+			if frame := item.route.Frame; frame != nil {
+				raw, ok := tx.Statement.ConnPool.(*sql.Tx)
+				if !ok {
+					return errors.New("gateway receipt needs the history transaction")
+				}
+				r := item.route
+				pending, err := frames.Pending(ctx, raw, frame, item.tenantID, r.TransportDeviceID, item.deviceID, r.BrokerCell, r.RouteEpoch, r.ReceiptID)
+				if err != nil {
+					return err
+				}
+				if !pending {
+					continue
 				}
 			}
 			accepted = append(accepted, item)

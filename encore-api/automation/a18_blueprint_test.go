@@ -4,7 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"encore.app/l1-access/authn"
+	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
+	"encore.dev/et"
 
 	"encore.app/automation/blueprint"
 	"encore.app/automation/domain"
@@ -13,15 +16,18 @@ import (
 	"encore.app/automation/store"
 )
 
-// serviceTestTenant is the tenant the auth layer hands back outside a real
-// request. Every service-level test in this package shares it, so assertions are
-// written as deltas or filtered by device rather than as global counts.
+// Service tests run under an explicit tenant principal.
 const serviceTestTenant = "test-tenant"
 
 // svc wires the service to this test's runtime. Tests in this package reach the
 // service methods directly instead of going through HTTP, because the point here
 // is the contract between the template and the rule it creates — not the router.
-func (e *testEnv) svc() *Service { return &Service{rt: e.rt} }
+func (e *testEnv) svc() *Service {
+	const user = "test-service-admin"
+	et.OverrideAuthInfo(auth.UID(user), &authn.Data{UserID: user, TenantID: serviceTestTenant, Roles: []string{"TENANT_ADMIN"}})
+	e.t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+	return &Service{rt: e.rt}
+}
 
 // templateDevice registers a device the template can be pointed at.
 //

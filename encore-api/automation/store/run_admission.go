@@ -131,6 +131,9 @@ func (s *Store) AdmitRun(ctx context.Context, run *Run, targets []Target, def do
 			return err
 		}
 		run.Snapshot = encoded
+		if err := bindFireTx(ctx, tx, run); err != nil {
+			return err
+		}
 		if err := s.createRunTx(ctx, tx, run); err != nil {
 			return err
 		}

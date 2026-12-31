@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification/delivery"
 	"context"
 	"database/sql"
 	"errors"
@@ -133,24 +134,10 @@ func (aad SnapshotAAD) validate() error {
 }
 
 func (p defaultRetryPolicy) NextRetry(result contract.PluginSendResultV1, attempts int, now, expiresAt time.Time) (time.Time, bool) {
-	if attempts < 1 || attempts >= maxDeliveryAttempts || result.Outcome != "rejected" || result.Error == nil || !result.Error.Retryable {
-		return time.Time{}, false
-	}
-	delay := time.Duration(1<<(attempts-1)) * time.Second
-	if retryAfter := result.Error.RetryAfterSeconds; retryAfter != nil {
-		providerDelay := time.Duration(*retryAfter) * time.Second
-		if providerDelay > delay {
-			delay = providerDelay
-		}
-	}
-	next := now.Add(delay)
-	if !next.Before(expiresAt) {
-		return time.Time{}, false
-	}
-	return next, true
+	return delivery.DefaultRetry(result, attempts, now, expiresAt)
 }
 
-const maxDeliveryAttempts = 3
+const maxDeliveryAttempts = delivery.MaxAttempts
 
 type defaultRetryPolicy struct{}
 

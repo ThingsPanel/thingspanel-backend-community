@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"github.com/ThingsPanel/thingspanel-common-components/pkg/alarmnotification/delivery"
 	"context"
 	"time"
 
@@ -26,23 +27,9 @@ type SubmissionStore interface {
 	GetNotification(ctx context.Context, tenantID, notificationID string) (contract.NotificationView, error)
 }
 
-type DeliveryClaim struct {
-	TenantID   string
-	DeliveryID string
-	AttemptID  string
-	LeaseToken string
-	ExpiresAt  time.Time
-	Request    contract.PluginSendRequestV1
-}
+type DeliveryClaim = delivery.DeliveryClaim
 
-type DeliveryFinish struct {
-	TenantID   string
-	DeliveryID string
-	AttemptID  string
-	LeaseToken string
-	Result     contract.PluginSendResultV1
-	FinishedAt time.Time
-}
+type DeliveryFinish = delivery.DeliveryFinish
 
 type DeliveryStore interface {
 	// A claim carries a fencing token. Expired in-flight attempts recover to
@@ -81,11 +68,7 @@ type ReceiptStore interface {
 	AcceptReceipt(ctx context.Context, principal ReceiptPrincipal, event contract.PluginReceiptV1, eventDigest string) (contract.ReceiptAck, error)
 }
 
-type PluginSender interface {
-	// Ambiguous network outcomes are represented as outcome=unknown. A plain
-	// error is never by itself authorization to retry a provider submission.
-	Send(ctx context.Context, request contract.PluginSendRequestV1) (contract.PluginSendResultV1, error)
-}
+type PluginSender = delivery.PluginSender
 
 type SourceEventReceiver interface {
 	// Durable intake may return ready or blocked; neither state is provider
