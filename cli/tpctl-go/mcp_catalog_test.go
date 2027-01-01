@@ -318,7 +318,7 @@ func TestCommunityBusinessTransport(t *testing.T) {
 	}{
 		{"encore_notify_contact_create", `{"body":{"name":"Duty","enabled":true},"idempotency_key":"contact-123"}`, true},
 		{"community_service_list", "{}", false},
-		{"community_records_batch_stats", `{"query":{"device_ids":["a","b"],"keys":["temperature"],"time_type":"day","aggregate_method":"avg"}}`, false},
+		{"community_records_batch_stats", `{"query":{"device_ids":["a","b"],"keys":["temperature","relay"],"time_type":"day","aggregate_method":"avg"}}`, false},
 		{"encore_telemetry_count", "{}", false},
 	} {
 		args := []string{"--gateway", "invoke", tc.tool, "--arguments", writeTemp(t, tc.doc)}

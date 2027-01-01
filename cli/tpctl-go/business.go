@@ -56,6 +56,9 @@ func (op businessOp) command() *command {
 				q[k] = in.values[k]
 			}
 		}
+		if op.Name == "records.batch-stats" && len(q["device_ids"]) != len(q["keys"]) {
+			return nil, nil, fmt.Errorf("device_ids 与 keys 须逐项配对，查询同一设备的多个键时重复设备 ID")
+		}
 		for _, key := range requiredQuery(op.Name) {
 			if strings.TrimSpace(in.last(key)) == "" {
 				return nil, nil, fmt.Errorf("缺少查询参数 --%s", key)
@@ -104,6 +107,20 @@ func repeatedValue(name, key string) bool {
 
 func requiredQuery(path string) []string {
 	switch path {
+	case "records.batch-stats":
+		return []string{"device_ids", "keys", "time_type", "aggregate_method"}
+	case "records.telemetry-keys":
+		return []string{"device_id", "keys"}
+	case "records.history":
+		return []string{"device_id", "key", "start_time", "end_time"}
+	case "records.stats":
+		return []string{"device_id", "key", "time_range", "aggregate_window"}
+	case "script.list", "topic.list":
+		return []string{"device_config_id"}
+	case "service.info":
+		return []string{"service_identifier"}
+	case "instance.form":
+		return []string{"service_plugin_id"}
 	case "algorithm.bindings":
 		return []string{"scope", "scope_id"}
 	case "algorithm.logs":

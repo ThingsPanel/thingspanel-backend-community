@@ -25,7 +25,7 @@ func communityBusinessOps() []businessOp {
 		{Name: "records.telemetry-keys", Method: "GET", Path: "/api/v1/telemetry/datas/current/keys", Summary: "查询当前遥测键", Query: []string{"device_id", "keys"}},
 		{Name: "records.history", Method: "GET", Path: "/api/v1/telemetry/datas/history/page", Summary: "按毫秒时间段分页查询历史遥测", Query: []string{"page", "page_size", "device_id", "key", "start_time", "end_time"}},
 		{Name: "records.stats", Method: "GET", Path: "/api/v1/telemetry/datas/statistic", Summary: "按时间窗口聚合遥测", Query: []string{"device_id", "key", "start_time", "end_time", "time_range", "aggregate_window", "aggregate_function"}},
-		{Name: "records.batch-stats", Method: "GET", Path: "/api/v1/telemetry/datas/statistic/batch", Summary: "查询多设备多指标聚合", Query: []string{"device_ids", "keys", "time_type", "limit", "aggregate_method"}},
+		{Name: "records.batch-stats", Method: "GET", Path: "/api/v1/telemetry/datas/statistic/batch", Summary: "按位置配对 device_ids 和 keys，多指标重复设备 ID，再查询聚合", Query: []string{"device_ids", "keys", "time_type", "limit", "aggregate_method"}},
 		{Name: "automation.runtime", Method: "GET", Path: "/api/v1/automation/runtime", Summary: "查询自动化运行模式"},
 		{Name: "northbound.status", Method: "GET", Path: "/api/v1/northbound-source/status", Summary: "读取北向数据源状态"},
 		{Name: "protocol.form", Method: "GET", Path: "/api/v1/protocol_plugin/config_form", Summary: "查询协议配置表单", Query: []string{"protocol_type"}},

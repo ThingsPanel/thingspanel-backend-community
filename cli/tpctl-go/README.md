@@ -179,6 +179,6 @@ tpctl bundles import  --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol
 2. 先启用 MQTT 网关并确认在线。带模板的子设备先创建为未绑定状态。读取 `gateway-membership` 的 ETag，再用 `encore_device_gateway_set` 或 `device bind-gateway` 同时设置 gatewayId 和 subdeviceAddress。确认 activationState 为 active，并核对实际上报。已有设备不得自动解绑。
 3. 用租户管理员创建联系人和接收人组。以 `{"eventType":"alarm","channel":"email","title":"{{subject}}","text":"{{text}} / {{alarmId}}"}` 预览，创建模板时再加 name。发布时传 channel 和 expectedVersion。创建通知组时，recipientSource 用 recipientGroup 并传 recipientGroupId，contentBinding 用 templateVersion 并传 templateVersionId。客户端自动发送版本头。发布策略后将组 ID 写入告警策略的 notify_policy_id，并用自动化规则绑定触发与恢复阈值。
 4. 按 episode 和 transition ID 读取通知回执，再按 deliveryId 查询投递详情。SMTP 的 accepted 表示邮件服务器已接收。deliveryStatus 为 unsupported 时仍需查收件端。测试发送会真的投递，先核对目标。
-5. 命令用当前物模型快照 ID。对照设备应答与最新遥测，区分 acknowledged、failed、timed_out、unknown。计划授权另受服务端功能开关控制。聚合查询的 device_ids、keys 可用字符串数组，历史时间用毫秒。计算字段试算在 samples 与 deviceID 之间选一种输入。
+5. 命令用当前物模型快照 ID。对照设备应答与最新遥测，区分 acknowledged、failed、timed_out、unknown。计划授权另受服务端功能开关控制。聚合查询的 device_ids、keys 按位置一一对应。同设备查多个键时重复设备 ID。历史时间用毫秒。计算字段试算在 samples 与 deviceID 之间选一种输入。
 
 独立 MCP 进程可设置 `THINGSPANEL_ENABLE_COMMUNITY=1` 和可信的 `THINGSPANEL_COMMUNITY_BASE_URL` 启用 v1 扩展。托管进程不开放该扩展。清单共 219 项 Encore 和 144 项社区扩展，包含条件启用的接口。实际可用性取决于部署、插件和账号权限。
