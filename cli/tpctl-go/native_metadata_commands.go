@@ -41,12 +41,16 @@ func nativeMetadataCommands() commandsList {
 		{"native-groups", "/api/v2/device-groups", "groupID", "设备分组"},
 	} {
 		item := r.path + "/:" + r.id
+		deleteSummary := "按 ETag 删除原生" + r.label
+		if r.name == "native-devices" {
+			deleteSummary = "按 ETag 申请删除设备。HTTP 202 仅表示已受理，请用 tpctl operation get <data.id> 查询最终状态"
+		}
 		cs = append(cs,
 			&command{name: r.name + ".list", method: "GET", path: r.path, flags: pageFlags, build: list, summary: "列出原生" + r.label},
 			&command{name: r.name + ".get", method: "GET", path: item, args: []string{r.id}, summary: "读取原生" + r.label + "和 ETag"},
 			&command{name: r.name + ".create", method: "POST", path: r.path, flags: []flagSpec{file}, build: fileBody, sideEffect: true, headerOnlyKey: true, summary: "创建原生" + r.label},
 			&command{name: r.name + ".update", method: "PATCH", path: item, args: []string{r.id}, flags: []flagSpec{file, etag}, build: conditional(true), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: "按 ETag 更新原生" + r.label},
-			&command{name: r.name + ".delete", method: "DELETE", path: item, args: []string{r.id}, flags: []flagSpec{etag}, build: conditional(false), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: "按 ETag 删除原生" + r.label},
+			&command{name: r.name + ".delete", method: "DELETE", path: item, args: []string{r.id}, flags: []flagSpec{etag}, build: conditional(false), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: deleteSummary},
 		)
 	}
 	cs = append(cs,

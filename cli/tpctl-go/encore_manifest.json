@@ -1534,7 +1534,7 @@
       "requires_idempotency": true,
       "idempotency_location": "header",
       "requires_if_match": true,
-      "summary": "删除设备",
+      "summary": "申请删除设备。HTTP 202 仅表示已受理，使用返回的 data.id 调用 encore_metadata_operation 查询最终状态",
       "source_ref": "v1.4.11:encore-api/devicemetadata/native_device_delete.go",
       "availability": "community_main"
     },
