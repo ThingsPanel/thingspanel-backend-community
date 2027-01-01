@@ -222,7 +222,7 @@ func discoveryDetails(e discoveryEntry, c *command, mode string) map[string]any 
 	switch {
 	case c.noIdempotency:
 		idem = "unsupported"
-	case c.sideEffect && c.nativeMetadata:
+	case c.sideEffect && (c.nativeMetadata || (c.mcp != nil && c.mcp.CLIName != "" && c.mcp.Key)):
 		idem = "explicit"
 		argv = append([]string{"--idempotency-key", "REPLACE_WITH_UNIQUE_OPERATION_KEY"}, argv...)
 	case c.sideEffect:
@@ -302,7 +302,9 @@ func discoveryDetails(e discoveryEntry, c *command, mode string) map[string]any 
 	if e.Name == "device.diagnostics" {
 		data["notes"] = "from 与 to 须成对提供，时间范围不超过 31 天。recentFailureLimit 为 1 到 100。"
 	}
-	if e.Optional {
+	if macGateway() && notificationRoute(e.Path) {
+		data["availability"] = "Mac 原生包未部署通知服务"
+	} else if e.Optional {
 		data["availability"] = "部署北向服务后设置 THINGSPANEL_ENABLE_NORTHBOUND=1"
 	}
 	if c.business != nil && c.communityAPI {
@@ -341,7 +343,7 @@ var discoveryBodies = map[string]discoveryBody{
  "deviceParameters":{"type":"object","maxProperties":100},
  "directAccess":{"type":["object","null"]}}}`),
 		json.RawMessage(`{"name":"机房环境仪","deviceKind":"standalone","templateId":"{templateID}","deviceParameters":{"host":"192.168.1.100","port":502,"unitId":1}}`),
-		"Modbus TCP 直连示例。先用 template list 选择已配置寄存器的模板，替换模板 UUID 和租户已授权的地址、端口、站号。templateId 和 directAccess 不能同时非空。gatewayId 与 subdeviceAddress 须成对使用。创建后用 device readings 核验。",
+		"Modbus TCP 直连示例。先用 template list 选择已配置寄存器的模板，替换模板 UUID 和租户已授权的地址、端口、站号。templateId 和 directAccess 不能同时非空。MQTT 子设备先不填网关字段。网关激活后读取 gateway-membership 的 ETag，再用 device bind-gateway 绑定网关和地址，确认 active 后读取遥测。",
 	},
 	"device.update": {
 		json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":128},"labels":{"type":"object"},"customFields":{"type":"object"}}}`),

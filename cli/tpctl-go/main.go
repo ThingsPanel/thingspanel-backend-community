@@ -1755,7 +1755,7 @@ func needsCorePrefix(route string) bool {
 	}
 	resource, _, _ := strings.Cut(strings.TrimPrefix(route, "/api/v2/"), "/")
 	switch resource {
-	case "device-number-validations", "device-statistics", "file-assets", "metadata-downloads", "metadata-operations", "processing-script-tests", "reading-exports":
+	case "telemetry", "gateway-child-registrations", "device-number-validations", "device-statistics", "file-assets", "metadata-downloads", "metadata-operations", "processing-script-tests", "reading-exports":
 		return true
 	}
 	return false

@@ -89,6 +89,18 @@ func loadMCPArguments(in *invocation, g *globalFlags) error {
 		}
 		var value string
 		switch item := v.(type) {
+		case []any:
+			if !repeatedValue(c.name, k) || len(item) == 0 {
+				return fmt.Errorf("该参数不接受此数组")
+			}
+			for _, e := range item {
+				text, ok := e.(string)
+				if !ok || text == "" {
+					return fmt.Errorf("查询数组须为非空字符串列表")
+				}
+				q[k] = append(q[k], text)
+			}
+			continue
 		case string:
 			value = item
 		case bool:
@@ -116,6 +128,10 @@ func loadMCPArguments(in *invocation, g *globalFlags) error {
 		for _, name := range allowed {
 			if v, ok := q[name]; ok {
 				in.values[name] = v
+			} else if name == "page" {
+				in.values[name] = []string{"1"}
+			} else if name == "page_size" {
+				in.values[name] = []string{"20"}
 			}
 		}
 		in.body = body

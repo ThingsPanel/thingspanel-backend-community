@@ -113,6 +113,9 @@ func (c *client) call(method, path string, query url.Values, body any,
 		return nil, &apiError{Code: "usage", Message: err.Error(), ExitCode: exitUsage}
 	}
 	req.Header.Set("Accept", "application/json")
+	if strings.HasPrefix(req.URL.Path, "/api/v2/notification-") {
+		req.Header.Set("X-Notification-Binding-Version", "2")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

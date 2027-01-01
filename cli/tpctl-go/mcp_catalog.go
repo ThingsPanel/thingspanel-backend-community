@@ -15,6 +15,8 @@ import (
 var manifestJSON []byte
 
 type mcpOperation struct {
+	CLIName     string   `json:"cli_name"`
+	Fields      []string `json:"body_fields"`
 	Tool        string   `json:"tool_name"`
 	Method      string   `json:"method"`
 	Path        string   `json:"path"`
@@ -66,6 +68,7 @@ var focusedTools = map[string]string{
 func registerBusiness(cs commandsList) commandsList {
 	extras := append(marketOps(), dashboardOps()...)
 	extras = append(extras, accessOps()...)
+	extras = append(extras, communityBusinessOps()...)
 	for _, op := range extras {
 		cs = append(cs, op.command())
 	}
@@ -73,17 +76,37 @@ func registerBusiness(cs commandsList) commandsList {
 	for _, op := range mcpCatalog() {
 		byRoute[routeKey(op.Method, op.Path)] = op
 	}
+	registered := map[string]bool{}
 	for _, c := range cs {
+		registered[c.name] = true
 		c.mcp = byRoute[routeKey(c.method, c.path)]
 	}
 	for _, op := range mcpCatalog() {
-		name := extensionName(op.Tool)
+		name := op.CLIName
+		if registered[name] {
+			continue
+		}
+		if name == "" {
+			name = extensionName(op.Tool)
+		}
 		if name == "" {
 			continue
 		}
 		spec := businessOp{Name: name, Method: op.Method, Path: op.Path, Summary: op.Summary, Write: op.Write, Destructive: op.Destructive, Query: op.Query}
 		spec.Required, spec.Example = extensionBody(name)
+		if op.CLIName != "" && op.Body {
+			fields := map[string]string{}
+			for _, field := range op.Fields {
+				fields[field] = "{" + field + "}"
+			}
+			example, _ := json.Marshal(fields)
+			spec.Example = string(example)
+		}
 		c := spec.command()
+		if op.CLIName != "" {
+			c.noIdempotency = !op.Key
+			c.headerOnlyKey = op.Location == "header"
+		}
 		c.mcp = op
 		cs = append(cs, c)
 	}
@@ -217,7 +240,7 @@ func validateBusiness(in *invocation) error {
 	if c.confirm && !g.dryRun && !in.boolean("confirm") {
 		return fmt.Errorf("操作需要授权，请先 --dry-run 核对，再显式传入 --confirm")
 	}
-	if c.invoked && c.mcp != nil && c.mcp.Key && !validNativeIdempotencyKey(g.idempotencyKey) {
+	if c.mcp != nil && (c.invoked || c.mcp.CLIName != "") && c.mcp.Key && !validNativeIdempotencyKey(g.idempotencyKey) {
 		return fmt.Errorf("该 MCP 工具需要显式 --idempotency-key")
 	}
 	if c.optionalKey && g.idempotencyKey != "" && !validNativeIdempotencyKey(g.idempotencyKey) {

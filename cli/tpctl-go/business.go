@@ -27,6 +27,9 @@ func (op businessOp) command() *command {
 	}
 	if v1 {
 		c.verdict = communityVerdict
+		if strings.HasPrefix(op.Name, "plan.") {
+			c.verdict = planVerdict(op.Name)
+		}
 	}
 	for _, segment := range strings.Split(op.Path, "/") {
 		if strings.HasPrefix(segment, ":") {
@@ -48,6 +51,11 @@ func (op businessOp) command() *command {
 	}
 	c.build = func(in *invocation) (any, map[string][]string, error) {
 		q := queryOf(in, op.Query...)
+		for _, k := range op.Query {
+			if repeatedValue(op.Name, k) && len(in.values[k]) > 0 {
+				q[k] = in.values[k]
+			}
+		}
 		for _, key := range requiredQuery(op.Name) {
 			if strings.TrimSpace(in.last(key)) == "" {
 				return nil, nil, fmt.Errorf("缺少查询参数 --%s", key)
@@ -88,6 +96,10 @@ func (op businessOp) command() *command {
 		return body, q, nil
 	}
 	return c
+}
+
+func repeatedValue(name, key string) bool {
+	return name == "records.batch-stats" && (key == "device_ids" || key == "keys") || name == "records.telemetry-keys" && key == "keys"
 }
 
 func requiredQuery(path string) []string {

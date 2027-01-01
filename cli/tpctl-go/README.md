@@ -160,3 +160,25 @@ tpctl bundles import  --file pkg.json --role door=dev-1,dev-2 --slot on-call=pol
 在本目录运行 `go test ./...` 和 `go vet ./...`。单元测试使用本地模拟 HTTP 及隔离配置，全目录预演检查不会发送请求。真实集成需要隔离环境，避免对正在压测的实例运行。
 
 内嵌契约来自仓库的设备元数据与通知 OpenAPI。普通构建直接使用已跟踪文件。维护者更新契约时需安装 PyYAML、jsonschema 并执行 `go generate .`。默认读取工作树，复现本版本请使用 `TPCTL_SPEC_REF=dec6f569002c7df2b27c3fdf2410416978efc5be go generate .`，需要本地已有对应 Git 对象。生成后检查差异和测试。
+
+## 社区版 v1.4.11 的业务联调
+
+下面的顺序适用于独立进程连接 Docker 网关。MCP 的写操作要传 `confirmed=true`，CLI 写操作要显式加 `--confirm`。同一请求重试要保持请求体和幂等键不变。若响应是 `unknown`，先查设备实际状态和命令记录，避免重复执行。
+
+| 业务 | MCP | tpctl |
+| --- | --- | --- |
+| 联系人、接收人组 | `encore_notify_contact_create`、`encore_notify_recipient_group_create` | `notify.contact-create`、`notify.recipient-group-create` |
+| 模板试算、发布 | `encore_notify_preview`、`encore_notify_publish` | `notify.preview`、`notify.publish` |
+| 通知实例、策略 | `encore_notify_instance_create`、`encore_notify_policy_publish` | `notify.instance-create`、`notify.policy-publish` |
+| 告警和联动 | `encore_rule_create`、`encore_alarms_receipt` | `rules.create`、`alarms.receipt` |
+| 命令和状态回读 | `encore_device_command_send`、`encore_device_command_get`、`encore_device_readings` | `device.execute`、`device.command`、`device.readings` |
+| 运行统计、计算字段 | `encore_device_cumulative`、`encore_calc_preview` | `device.cumulative`、`calc.preview` |
+| 批量聚合 | `community_records_batch_stats` | `records.batch-stats` |
+
+1. 部署时用修复后的社区安装器执行数据库准备并重建 encore-api。只有旧镜像及旧配置时，控制可能返回 unknown，统计或回执可能报 503。安装器创建独立的命令写入账号及两种回执读账号。禁止把数据库密码、SMTP 密码或设备凭据放进示例或提交记录。
+2. 先启用 MQTT 网关并确认在线。带模板的子设备先创建为未绑定状态。读取 `gateway-membership` 的 ETag，再用 `encore_device_gateway_set` 或 `device bind-gateway` 同时设置 gatewayId 和 subdeviceAddress。确认 activationState 为 active，并核对实际上报。已有设备不得自动解绑。
+3. 用租户管理员创建联系人和接收人组。以 `{"eventType":"alarm","channel":"email","title":"{{subject}}","text":"{{text}} / {{alarmId}}"}` 预览，创建模板时再加 name。发布时传 channel 和 expectedVersion。创建通知组时，recipientSource 用 recipientGroup 并传 recipientGroupId，contentBinding 用 templateVersion 并传 templateVersionId。客户端自动发送版本头。发布策略后将组 ID 写入告警策略的 notify_policy_id，并用自动化规则绑定触发与恢复阈值。
+4. 按 episode 和 transition ID 读取通知回执，再按 deliveryId 查询投递详情。SMTP 的 accepted 表示邮件服务器已接收。deliveryStatus 为 unsupported 时仍需查收件端。测试发送会真的投递，先核对目标。
+5. 命令用当前物模型快照 ID。对照设备应答与最新遥测，区分 acknowledged、failed、timed_out、unknown。计划授权另受服务端功能开关控制。聚合查询的 device_ids、keys 可用字符串数组，历史时间用毫秒。计算字段试算在 samples 与 deviceID 之间选一种输入。
+
+独立 MCP 进程可设置 `THINGSPANEL_ENABLE_COMMUNITY=1` 和可信的 `THINGSPANEL_COMMUNITY_BASE_URL` 启用 v1 扩展。托管进程不开放该扩展。清单共 219 项 Encore 和 144 项社区扩展，包含条件启用的接口。实际可用性取决于部署、插件和账号权限。

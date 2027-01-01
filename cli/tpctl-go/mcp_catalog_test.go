@@ -51,12 +51,14 @@ func TestManifestParity(t *testing.T) {
 			case "subject_id":
 				flag = "subject"
 			}
-			if !slices.ContainsFunc(c.flags, func(f flagSpec) bool { return f.name == flag || (k == "pageSize" && f.name == "page-size") }) {
+			if !slices.ContainsFunc(c.flags, func(f flagSpec) bool {
+				return f.name == flag || (op.CLIName != "" && f.name == k) || (k == "pageSize" && f.name == "page-size")
+			}) {
 				t.Errorf("%s missing %s", c.name, k)
 			}
 		}
 	}
-	if len(covered) != len(mcpCatalog()) || len(covered) != 155 {
+	if len(covered) != len(mcpCatalog()) || len(covered) != 219 {
 		t.Fatalf("mapped %d/%d", len(covered), len(mcpCatalog()))
 	}
 	for tool, name := range focusedTools {
@@ -264,7 +266,7 @@ func TestEveryMCPToolResolvesToGuardedCommand(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 254 {
+	if len(seen) != 380 {
 		t.Fatal(len(seen))
 	}
 }
@@ -279,5 +281,58 @@ func TestDeviceDiagnosticBounds(t *testing.T) {
 		if code, _, _ := runCLI(append([]string{"--dry-run"}, args...)...); code == 0 {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestCommunityBusinessTransport(t *testing.T) {
+	count := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count++
+		switch r.URL.Path {
+		case "/api/v2/notification-contacts":
+			if r.Header.Get("X-Notification-Binding-Version") != "2" || r.Header.Get("Idempotency-Key") != "contact-123" {
+				t.Error("missing binding or key")
+			}
+		case "/api/v1/service/list":
+			if r.URL.Query().Get("page") != "1" || r.URL.Query().Get("page_size") != "20" {
+				t.Error("pagination")
+			}
+		case "/api/v1/telemetry/datas/statistic/batch":
+			if !slices.Equal(r.URL.Query()["device_ids"], []string{"a", "b"}) {
+				t.Error("batch scope")
+			}
+		case "/automation-core/api/v2/telemetry/message-count":
+			if r.Header.Get("X-Notification-Binding-Version") != "" {
+				t.Error("unexpected binding")
+			}
+		default:
+			t.Error("unexpected route", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"code":200,"data":{}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("TPCTL_BASE_URL", srv.URL)
+	for _, tc := range []struct {
+		tool, doc string
+		write     bool
+	}{
+		{"encore_notify_contact_create", `{"body":{"name":"Duty","enabled":true},"idempotency_key":"contact-123"}`, true},
+		{"community_service_list", "{}", false},
+		{"community_records_batch_stats", `{"query":{"device_ids":["a","b"],"keys":["temperature"],"time_type":"day","aggregate_method":"avg"}}`, false},
+		{"encore_telemetry_count", "{}", false},
+	} {
+		args := []string{"--gateway", "invoke", tc.tool, "--arguments", writeTemp(t, tc.doc)}
+		if tc.write {
+			if code, _, _ := runCLI(args...); code == 0 {
+				t.Fatal("missing confirmation")
+			}
+			args = append(args, "--confirm")
+		}
+		if code, out, err := runCLI(args...); code != 0 {
+			t.Fatal(tc.tool, code, out, err)
+		}
+	}
+	if count != 4 {
+		t.Fatal(count)
 	}
 }
