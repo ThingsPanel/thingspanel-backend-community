@@ -18,6 +18,7 @@ jobs:
     env:
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
+      GOPRIVATE: github.com/ThingsPanel/thingspanel-common-components
       NOTIFICATION_TEST_DSN: postgres://notification_test:fixture-only-password@127.0.0.1:25543/notification_test
       TP_AUTH_TEST_DSN: postgres://notification_test:fixture-only-password@127.0.0.1:25543/notification_test
     services:
@@ -33,10 +34,39 @@ jobs:
           --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.9'
-          cache-dependency-path: encore-api/go.sum
+          # The module cache contains private source. Never publish it as a PR cache.
+          cache: false
+      - name: Fetch pinned common modules with a read-only deploy key
+        env:
+          COMPONENT_KEY: ${{ secrets.TP_COMMON_COMPONENTS_READ_KEY }}
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          : "${COMPONENT_KEY:?Private modules require a trusted same-repository run}"
+          umask 077
+          auth=$(mktemp -d "$RUNNER_TEMP/component-auth.XXXXXXXX")
+          trap 'rm -f "$auth/key" "$auth/hosts" "$auth/config"; rmdir "$auth"' EXIT
+          printf '%s\n' "$COMPONENT_KEY" > "$auth/key"
+          unset COMPONENT_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$auth/hosts"
+          export GIT_CONFIG_GLOBAL="$auth/config"
+          export GIT_SSH_COMMAND="ssh -F /dev/null -i $auth/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$auth/hosts"
+          git config --global "url.git@github.com:${GOPRIVATE#github.com/}.insteadOf" "https://$GOPRIVATE"
+          for module in . encore-api; do
+            (
+              cd "$module"
+              go mod edit -json | jq -r --arg prefix "$GOPRIVATE/" '
+                .Require[] | select(.Path | startswith($prefix)) | .Path + "@" + .Version
+              ' | xargs -r go mod download
+              git diff --exit-code -- go.mod go.sum
+            )
+          done
       - name: Install pinned Encore CLI
         run: |
           set -euo pipefail
