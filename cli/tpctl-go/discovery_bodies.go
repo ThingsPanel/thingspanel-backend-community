@@ -2,14 +2,11 @@ package main
 
 import "encoding/json"
 
-// The alarm example has no outbound action and stays disabled on creation.
-// Validation and creation share the same definition.
+// The current alarm example is event-only and is disabled on creation.
+// Device scope and threshold/recovery belong to a separate automation.
 const roomAlarmDefinition = `{
  "kind":"alarm_policy","scope":"device","mode":"single",
- "trigger":{"groups":[{"conditions":[{"source":"self","signal":"telemetry","key":"temperature","operator":">","value":"35","unit":"℃"}]}]},
- "recovery":{"groups":[{"conditions":[{"source":"self","signal":"telemetry","key":"temperature","operator":"<","value":"33","unit":"℃"}]}]},
- "targets":{"device_ids":["{deviceID}"]},"freshness":{"max_age":"10m","max_gap":"10m"},
- "alarm":{"sources":["detector"],"level":"H"},"steps":[]
+ "alarm":{"sources":["event"],"allowed_sources":["automation"],"level":"H"}
 }`
 
 const ruleDefinitionSchema = `{"type":"object","properties":{
@@ -17,7 +14,7 @@ const ruleDefinitionSchema = `{"type":"object","properties":{
  "mode":{"enum":["single","restart","queued","parallel"]},
  "scope":{"enum":["device","rule"]},
  "trigger":{"type":"object"},"targets":{"type":"object"},"steps":{"type":"array"},
- "alarm":{"type":"object","required":["sources"],"properties":{"sources":{"type":"array","minItems":1,"items":{"enum":["detector","event"]}}}}
+ "alarm":{"type":"object","required":["sources"],"properties":{"sources":{"type":"array","minItems":1,"items":{"enum":["detector","event"]}},"allowed_sources":{"type":"array","items":{"type":"string"}}}}
 }}`
 
 var groupMembersBody = discoveryBody{
@@ -74,7 +71,7 @@ func init() {
 	for _, name := range []string{"rules.preview", "rules.check"} {
 		discoveryBodies[name] = discoveryBodies["rules.validate"]
 	}
-	discoveryBodies["rules.update"] = discoveryBody{json.RawMessage(`{"type":"object","required":["name","definition"],"properties":{"name":{"type":"string"},"definition":` + ruleDefinitionSchema + `}}`), json.RawMessage(`{"name":"机房高温告警","definition":` + roomAlarmDefinition + `}`), "先 rules preview，使用返回的 baseVersion 和 token。"}
+	discoveryBodies["rules.update"] = discoveryBody{json.RawMessage(`{"type":"object","required":["name","definition"],"properties":{"name":{"type":"string"},"definition":` + ruleDefinitionSchema + `}}`), json.RawMessage(`{"name":"机房高温告警","definition":` + roomAlarmDefinition + `}`), "先 rules preview，使用返回的 baseVersion 和 token。示例为新建事件型告警；既有 detector 的行为不可改写。"}
 }
 
 func init() {

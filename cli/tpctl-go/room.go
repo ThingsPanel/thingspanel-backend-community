@@ -28,17 +28,20 @@ type roomSpec struct {
 var roomExample = roomSpec{Project: "room-a", Name: "A 区机房", Host: "192.168.1.10", Port: 502, Unit: 1, Threshold: 30}
 
 type roomState struct {
-	EnabledVersion int    `json:"enabledVersion,omitempty"`
-	NotifyPolicyID string `json:"notifyPolicyId,omitempty"`
-	NotifyRevision int    `json:"notifyRevision,omitempty"`
-	Digest         string `json:"digest"`
-	Model          string `json:"modelId,omitempty"`
-	Revision       int    `json:"revision,omitempty"`
-	Template       string `json:"templateId,omitempty"`
-	Device         string `json:"deviceId,omitempty"`
-	Alarm          string `json:"alarmId,omitempty"`
-	Dashboard      string `json:"dashboardId,omitempty"`
-	Pending        string `json:"pending,omitempty"`
+	AlarmMode            string `json:"alarmMode,omitempty"`
+	AlarmLink            string `json:"alarmLinkId,omitempty"`
+	PolicyEnabledVersion int    `json:"policyEnabledVersion,omitempty"`
+	EnabledVersion       int    `json:"enabledVersion,omitempty"`
+	NotifyPolicyID       string `json:"notifyPolicyId,omitempty"`
+	NotifyRevision       int    `json:"notifyRevision,omitempty"`
+	Digest               string `json:"digest"`
+	Model                string `json:"modelId,omitempty"`
+	Revision             int    `json:"revision,omitempty"`
+	Template             string `json:"templateId,omitempty"`
+	Device               string `json:"deviceId,omitempty"`
+	Alarm                string `json:"alarmId,omitempty"`
+	Dashboard            string `json:"dashboardId,omitempty"`
+	Pending              string `json:"pending,omitempty"`
 }
 type roomJob struct {
 	mode, episode string
@@ -166,7 +169,7 @@ func runRoom(args []string, g globalFlags, out, errOut io.Writer) int {
 	}
 
 	if mode == "plan" || g.dryRun {
-		enc.Encode(map[string]any{"ok": true, "offline": true, "project": s, "steps": []string{"tenant", "Modbus TCP 1.0.2", "model.create", "model.publish", "template.create", "device.create", "readings × 2", "alarm.disabled", "dashboard.bind"}, "fc03": []int{140, 450, 913}, "state": j.path, "requires_confirmation": true})
+		enc.Encode(map[string]any{"ok": true, "offline": true, "project": s, "steps": []string{"tenant", "Modbus TCP 1.0.2", "model.create", "model.publish", "template.create", "device.create", "readings × 2", "alarm.disabled (event-only policy on newer servers)", "threshold automation validated (created only on confirmed arm)", "dashboard.bind"}, "fc03": []int{140, 450, 913}, "state": j.path, "requires_confirmation": true})
 		return 0
 	}
 	if code, handled := runContext(args, &g, out, errOut); handled {
@@ -271,14 +274,17 @@ func (j *roomJob) execute() *apiError {
 		if e = j.save(); e != nil {
 			return e
 		}
-	} else if err != nil || json.Unmarshal(raw, st) != nil || st.Digest != digest || st.NotifyPolicyID != s.NotifyPolicyID || st.NotifyRevision != s.NotifyRevision || st.EnabledVersion < 0 {
+	} else if err != nil || json.Unmarshal(raw, st) != nil || st.Digest != digest || st.NotifyPolicyID != s.NotifyPolicyID || st.NotifyRevision != s.NotifyRevision || st.EnabledVersion < 0 || st.PolicyEnabledVersion < 0 {
 		*st = roomState{}
 		return roomFail("未找到相符状态或项目、入口、租户已变更，禁止覆盖")
 	}
-	for _, id := range []string{st.Model, st.Template, st.Device, st.Alarm, st.Dashboard} {
+	for _, id := range []string{st.Model, st.Template, st.Device, st.Alarm, st.AlarmLink, st.Dashboard} {
 		if id != "" && !roomID.MatchString(id) {
 			return roomFail("无效资源 ID")
 		}
+	}
+	if (st.AlarmMode != "" && st.AlarmMode != roomEventMode && st.AlarmMode != roomDetectorMode) || (st.AlarmMode != roomEventMode && (st.AlarmLink != "" || st.PolicyEnabledVersion != 0)) || (st.AlarmLink != "" && st.Alarm == "") || (st.AlarmMode == roomEventMode && st.EnabledVersion != 0 && (st.AlarmLink == "" || st.PolicyEnabledVersion == 0)) {
+		return roomFail("事件告警状态不完整")
 	}
 	if (st.Model == "" && st.Revision != 0) || (st.Template != "" && st.Revision != 1) || (st.Device != "" && st.Template == "") || (st.Alarm != "" && st.Device == "") || (st.Dashboard != "" && st.Alarm == "") {
 		return roomFail("状态文件不完整，请从可信备份恢复")
@@ -320,7 +326,32 @@ func (j *roomJob) execute() *apiError {
 	j.stage = "alarm"
 	core := *j.c
 	core.baseURL += "/automation-core"
-	if st.EnabledVersion > 0 {
+	if st.AlarmMode == "" && st.Alarm == "" && j.apply {
+		required, ae := roomEventRequired(&core, s.Name+" 高温", st.Device, s.Threshold, st.NotifyPolicyID)
+		if ae != nil {
+			return ae
+		}
+		st.AlarmMode = roomDetectorMode
+		if required {
+			st.AlarmMode = roomEventMode
+		}
+		if e = j.save(); e != nil {
+			return e
+		}
+	}
+	if st.AlarmMode == roomEventMode {
+		if e = j.checkEventGroup(); e != nil {
+			return e
+		}
+		if st.EnabledVersion > 0 {
+			e = j.eventActive(&core)
+		} else {
+			e = j.ensureEventDraft(&core)
+		}
+		if e != nil {
+			return e
+		}
+	} else if st.EnabledVersion > 0 {
 		if e = j.activeRule(&core); e != nil {
 			return e
 		}
@@ -366,6 +397,9 @@ func (j *roomJob) execute() *apiError {
 		return e
 	}
 	if j.mode == "arm" {
+		if st.AlarmMode == roomEventMode {
+			return j.armEvent(&core)
+		}
 		return j.arm(&core)
 	}
 	j.stage = "verified"

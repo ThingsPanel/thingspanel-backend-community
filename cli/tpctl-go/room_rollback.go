@@ -102,6 +102,9 @@ func (j *roomJob) rollback(confirm bool) *apiError {
 	st := &j.state
 	core := *j.c
 	core.baseURL += "/automation-core"
+	if st.AlarmMode == roomEventMode {
+		return j.rollbackEvent(&core, confirm)
+	}
 	if st.EnabledVersion == 0 && st.Alarm == "" {
 		j.stage = "rollback-noop"
 		return nil
