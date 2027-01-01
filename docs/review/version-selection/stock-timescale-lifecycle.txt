@@ -1,0 +1,5 @@
+=== RUN   TestSelectionPostgresIsolatedSchemaAndLifecycle
+    selection_postgres_isolated_test.go:88: actual PostgreSQL server version: 14.5
+    selection_postgres_isolated_test.go:267: PASS actual additive PostgreSQL DDL twice; legacy unchanged; independent connection restart and concurrent row-lock CAS; operation/generation UNIQUE and CHECK constraints; rollback; active/pending/retired proof
+--- PASS: TestSelectionPostgresIsolatedSchemaAndLifecycle (0.11s)
+PASS

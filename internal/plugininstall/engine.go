@@ -17,23 +17,25 @@ import (
 // Error codes shown to the user and stored on the row. They are fixed strings: no value from the configuration and no
 // Agent/HTTP body text ever reaches the row, the events or the API.
 const (
-	CodeAgentOffline       = "agent_offline"
-	CodeAgentRejected      = "agent_rejected"
-	CodeIdentityFailed     = "identity_failed"
-	CodeRegisterFailed     = "register_failed"
-	CodeHealthFailed       = "health_failed"
-	CodeConfigMissing      = "config_missing"
-	CodeGenerationConflict = "generation_conflict"
-	CodeRenewalFailed      = "renewal_failed"
-	CodeCatalogUnavailable = "catalog_unavailable"
-	CodePluginUnknown      = "plugin_unknown"
+	CodeAgentOffline          = "agent_offline"
+	CodeAgentRejected         = "agent_rejected"
+	CodeIdentityFailed        = "identity_failed"
+	CodeRegisterFailed        = "register_failed"
+	CodeHealthFailed          = "health_failed"
+	CodeConfigMissing         = "config_missing"
+	CodeGenerationConflict    = "generation_conflict"
+	CodeRenewalFailed         = "renewal_failed"
+	CodeCatalogUnavailable    = "catalog_unavailable"
+	CodeCatalogVersionChanged = "catalog_version_changed"
+	CodePluginUnknown         = "plugin_unknown"
 )
 
 var (
-	ErrUnknownPlugin = errors.New("plugin is not in the signed catalog")
-	ErrInvalidConfig = errors.New("invalid plugin configuration")
-	ErrBadState      = errors.New("operation is not allowed in the current state")
-	ErrAgentDown     = errors.New("the host agent is offline")
+	ErrUnknownPlugin         = errors.New("plugin is not in the signed catalog")
+	ErrInvalidConfig         = errors.New("invalid plugin configuration")
+	ErrBadState              = errors.New("operation is not allowed in the current state")
+	ErrAgentDown             = errors.New("the host agent is offline")
+	ErrCatalogVersionChanged = errors.New("selected plugin version does not match the current signed catalog; explicit migration required")
 )
 
 // Timing knobs; tests shrink them.
@@ -209,11 +211,28 @@ func (e *Engine) UpdateConfig(ctx context.Context, tenant, id string, values map
 	return e.apply(ctx, row, entry, public, secret, row.IdempotencyKey)
 }
 
+// catalogVersionMatches checks the persisted version label, not the immutable
+// package identity. Old Agent wire contracts do not expose/pin the latter.
+// Never infer an unknown installed generation's version from today's catalog.
+func catalogVersionMatches(row *Installation, entry *CatalogEntry) bool {
+	return row.CatalogVersion != "" && entry.Version == row.CatalogVersion
+}
+
+// applyVersionAllowed permits a first installation (including a tombstoned,
+// explicitly uninstalled instance) to select today's signed version. Otherwise
+// changing configuration must not silently upgrade or downgrade the instance.
+func applyVersionAllowed(row *Installation, entry *CatalogEntry) bool {
+	if entry.Version == "" {
+		return false
+	}
+	return catalogVersionMatches(row, entry) || row.State == StateUninstalled ||
+		(row.Generation == 0 && row.CatalogVersion == "")
+}
+
 func (e *Engine) apply(ctx context.Context, row *Installation, entry *CatalogEntry, public, secret map[string]string, idem string) (*Installation, error) {
-	for k, v := range secret {
-		if err := e.Agent.PutSecret(ctx, row.PluginID, k, v); err != nil {
-			return nil, mapAgentErr(err)
-		}
+	// Check before any Agent secret mutation or row state/version change.
+	if !applyVersionAllowed(row, entry) {
+		return nil, ErrCatalogVersionChanged
 	}
 	merged := row.PublicConfig()
 	for k, v := range public {
@@ -231,13 +250,25 @@ func (e *Engine) apply(ctx context.Context, row *Installation, entry *CatalogEnt
 		list = append(list, k)
 	}
 	sort.Strings(list)
+	// Keep an already running generation maintained while its configuration is
+	// incomplete. In particular, do not move an enabled row to pending_config
+	// (which would stop identity and grant renewal) or write partial secrets.
+	missing := missingRequired(entry, merged, list)
+	if row.State == StateEnabled && missing != "" {
+		return nil, fmt.Errorf("%w: required site configuration is incomplete", ErrInvalidConfig)
+	}
+	for k, v := range secret {
+		if err := e.Agent.PutSecret(ctx, row.PluginID, k, v); err != nil {
+			return nil, mapAgentErr(err)
+		}
+	}
 	row.setPublic(merged)
 	row.setSecretKeys(list)
 	row.CatalogVersion = entry.Version
 	row.Desired = DesiredEnabled
 	row.IdempotencyKey = idem
 	row.ErrorCode, row.OpStep, row.OpAttempts = "", "", 0
-	if missingRequired(entry, merged, list) != "" {
+	if missing != "" {
 		row.State, row.OpID = StatePendingConfig, ""
 	} else {
 		row.State, row.OpID = StateInstalling, uuid.NewString()

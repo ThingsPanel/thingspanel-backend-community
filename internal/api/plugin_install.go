@@ -98,6 +98,8 @@ func installFail(c *endpoint.Call, err error) {
 		status, code, msg = http.StatusNotFound, "NOT_FOUND", "not found"
 	case errors.Is(err, plugininstall.ErrInvalidConfig):
 		status, code, msg = http.StatusBadRequest, "INVALID_CONFIG", err.Error()
+	case errors.Is(err, plugininstall.ErrCatalogVersionChanged):
+		status, code, msg = http.StatusConflict, "CATALOG_VERSION_CHANGED", "selected plugin version differs from the current catalog; explicit migration required"
 	case errors.Is(err, plugininstall.ErrBadState):
 		status, code, msg = http.StatusConflict, "BAD_STATE", "not allowed in the current state"
 	case errors.Is(err, plugininstall.ErrAgentDown):

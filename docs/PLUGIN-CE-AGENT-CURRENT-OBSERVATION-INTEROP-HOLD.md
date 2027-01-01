@@ -1,0 +1,7 @@
+# CE/Agent current-observation interop (local fixture only)
+
+Opt-in test, existing CE Unix client 39c338212a851428ff884d7cc607b477b067b578 and actual Agent status wire 778428b7e706fbfb77102c6377faa09a40d81470. It does not modify either component's production client or handler; no new Engine caller, API, schema, default, or deployment.
+
+Run only with paired Agent test helper in the same disposable network-none Linux container, explicit TP_TEST_INTEROP_LOCAL=isolated-container and TP_TEST_INTEROP_DIR=/tmp/tp819-interop. Agent helper creates selected and genuinely legacy prepared/started fixture ledgers using synthetic engine, then serves its real Service.Handler on two private Unix sockets. Directory 0700, sockets and synthetic random fixture token/reference files 0600. CE invokes real NewUnixAgent over those sockets; exact expected reference is the Agent's own internal current ledger observation, not a fabricated HTTP response. Invalid scope, proof and auth are sent through actual handler. Legacy instance with no persisted exact proof is denied. Re-observe valid query unchanged; Agent helper verifies ledger/secret bytes and synthetic engine count unchanged after both processes. No real device/runtime/socket/user token or production data.
+
+The test is skipped by default, compiled on host and native Linux ARM64; invoking outside explicit fixture does not access any socket. These tests prove typed client/Handler interoperability and legacy denial, not CE/Agent production release, hardware, successful enable, historical acceptance, or version migration.

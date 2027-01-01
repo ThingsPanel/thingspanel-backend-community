@@ -1,0 +1,5 @@
+official Timescale server 14.5 / extension 2.8.1
+PASS legacy SQL through actual VERSION_NUMBER=25
+PASS stock required_extra_sql + apply_migrations actual 33..35
+PASS proposed migration 36 through actual checksum ledger twice, old row preserved, selection empty, altered checksum denied
+PASS registration fixture; no deployment, no runtime schema wiring

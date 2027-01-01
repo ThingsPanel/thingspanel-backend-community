@@ -141,3 +141,22 @@ func TestPluginInstallDoesNotCollectTenantCredentials(t *testing.T) {
 		t.Fatalf("%d %s", g.Code, g.Body)
 	}
 }
+
+func TestPluginInstallVersionConflictReturnsSpecificCode(t *testing.T) {
+	r := endpoint.NewScope()
+	r.POST("/plugin/test-version-conflict", func(c *endpoint.Call) {
+		installFail(c, plugininstall.ErrCatalogVersionChanged)
+	})
+	w := doJSON(r.HTTPHandler(), "POST", "/plugin/test-version-conflict", "")
+	if w.Code != http.StatusConflict || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("version conflict response: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Data struct {
+			ErrorCode string `json:"errorCode"`
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Data.ErrorCode != "CATALOG_VERSION_CHANGED" {
+		t.Fatalf("version conflict response: %v %+v", err, out)
+	}
+}

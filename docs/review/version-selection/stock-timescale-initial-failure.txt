@@ -1,0 +1,8 @@
+official Timescale server 14.5 / extension 2.8.1
+Traceback (most recent call last):
+  File "registration_fixture.py", line 25, in <module>
+    sql("ThingsPanel","BEGIN; SET LOCAL lock_timeout='30s';\n"+(root/"sql"/f"{n}.sql").read_text()+f"\nUPDATE sys_version SET version_number={n},version='fixture'; COMMIT;")
+  File "registration_fixture.py", line 7, in sql
+    if p.returncode: raise RuntimeError("fixture SQL refused: " + p.stderr.splitlines()[-1])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: fixture SQL refused: ERROR:  role "postgres" does not exist
