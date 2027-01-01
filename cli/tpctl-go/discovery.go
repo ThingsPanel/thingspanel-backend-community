@@ -357,12 +357,12 @@ var discoveryBodies = map[string]discoveryBody{
 	"rules.validate": {
 		json.RawMessage(`{"type":"object","required":["definition"],"properties":{"definition":` + ruleDefinitionSchema + `}}`),
 		json.RawMessage(`{"definition":` + roomAlarmDefinition + `}`),
-		"替换设备 ID 后，校验温度超过 35℃ 的告警定义，不保存。",
+		"校验事件型告警策略，不保存；设备阈值与恢复条件由独立自动化定义。",
 	},
 	"rules.create": {
 		json.RawMessage(`{"type":"object","required":["name","definition"],"properties":{"name":{"type":"string","minLength":1},"enabled":{"type":"boolean","default":false},"definition":` + ruleDefinitionSchema + `}}`),
 		json.RawMessage(`{"name":"机房高温告警","enabled":false,"definition":` + roomAlarmDefinition + `}`),
-		"替换设备 ID 并先执行 rules validate。示例创建停用的高温告警，先绑定目标并验证执行范围，不含通知或设备控制。",
+		"先执行 rules validate。示例只创建停用的事件型告警策略，不含设备阈值、通知或控制；阈值自动化应绑定实际策略 ID，单独预览和批准启用。",
 	},
 	"device.set-state": {
 		json.RawMessage(`{"type":"object","required":["state"],"properties":{"state":{"enum":["enabled","disabled"]}}}`),

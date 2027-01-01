@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 )
 
 // Check the current group before activation. The automation service stores
@@ -96,5 +97,33 @@ func (j *roomJob) arm(core *client) *apiError {
 		return &apiError{Code: "activation_rolled_back", ExitCode: exitError, Message: "上线后检查失败，已确认规则停用", Hint: e.Code}
 	}
 	j.stage = "armed"
+	return nil
+}
+
+// Event-only publication must match the selected live, ready alarm policy.
+func (j *roomJob) checkEventGroup() *apiError {
+	if e := j.checkGroup(); e != nil {
+		return e
+	}
+	st := j.state
+	if st.NotifyPolicyID == "" {
+		return nil
+	}
+	r, e := j.c.call("GET", "/api/v2/notification-policy-publications", url.Values{"nativeGroupId": {st.NotifyPolicyID}}, nil, "", newRequestID())
+	if e != nil {
+		return e
+	}
+	var v struct {
+		Data struct {
+			ID                string `json:"nativeGroupId"`
+			Revision          int    `json:"groupRevision"`
+			Effective         int    `json:"effectiveGroupRevision"`
+			Published, Ready  bool
+			Status, EventType string
+		}
+	}
+	if json.Unmarshal(r.body, &v) != nil || v.Data.ID != st.NotifyPolicyID || v.Data.Revision != st.NotifyRevision || v.Data.Effective != st.NotifyRevision || !v.Data.Published || !v.Data.Ready || v.Data.Status != "published" || (v.Data.EventType != "" && v.Data.EventType != "alarm") {
+		return roomFail("报警通知策略未发布、不可用或有效版本已变化")
+	}
 	return nil
 }
