@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -81,6 +82,9 @@ func uploadNativeAsset(c *client, path, idem, requestID string) (*response, *api
 	out := &response{status: res.StatusCode, body: raw, requestID: res.Header.Get("X-Request-ID"), etag: res.Header.Get("ETag")}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return out, decodeError(res.StatusCode, raw, idem)
+	}
+	if !json.Valid(raw) {
+		return out, invalidResponse(http.MethodPost, res.StatusCode)
 	}
 	return out, nil
 }

@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
 
 // Native metadata routes are available when the Community metadata candidate
 // is deployed. They are intentionally separate from the current v1 commands.
@@ -37,12 +41,16 @@ func nativeMetadataCommands() commandsList {
 		{"native-groups", "/api/v2/device-groups", "groupID", "设备分组"},
 	} {
 		item := r.path + "/:" + r.id
+		deleteSummary := "按 ETag 删除原生" + r.label
+		if r.name == "native-devices" {
+			deleteSummary = "按 ETag 申请删除设备。HTTP 202 仅表示已受理，请用 tpctl operation get <data.id> 查询最终状态"
+		}
 		cs = append(cs,
 			&command{name: r.name + ".list", method: "GET", path: r.path, flags: pageFlags, build: list, summary: "列出原生" + r.label},
 			&command{name: r.name + ".get", method: "GET", path: item, args: []string{r.id}, summary: "读取原生" + r.label + "和 ETag"},
 			&command{name: r.name + ".create", method: "POST", path: r.path, flags: []flagSpec{file}, build: fileBody, sideEffect: true, headerOnlyKey: true, summary: "创建原生" + r.label},
 			&command{name: r.name + ".update", method: "PATCH", path: item, args: []string{r.id}, flags: []flagSpec{file, etag}, build: conditional(true), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: "按 ETag 更新原生" + r.label},
-			&command{name: r.name + ".delete", method: "DELETE", path: item, args: []string{r.id}, flags: []flagSpec{etag}, build: conditional(false), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: "按 ETag 删除原生" + r.label},
+			&command{name: r.name + ".delete", method: "DELETE", path: item, args: []string{r.id}, flags: []flagSpec{etag}, build: conditional(false), sideEffect: true, headerOnlyKey: true, requireIfMatch: true, summary: deleteSummary},
 		)
 	}
 	cs = append(cs,
@@ -129,6 +137,7 @@ func nativeMetadataCommands() commandsList {
 		"native-devices.readings":     {"page", "pageSize", "kind", "identifier", "from", "to", "latestOnly", "aggregation", "window"},
 		"native-devices.debug-logs":   {"page", "pageSize", "from", "to", "direction"},
 		"native-devices.history":      {"page", "pageSize", "from", "connectivity"},
+		"native-devices.diagnostics":  {"from", "to", "recentFailureLimit"},
 		"native-devices.credentials":  {"page", "pageSize"},
 		"native-devices.children":     {"page", "pageSize", "search"},
 		"native-devices.groups":       {"page", "pageSize"},
@@ -148,6 +157,22 @@ func nativeMetadataCommands() commandsList {
 			}
 			cmd.build = func(in *invocation) (any, map[string][]string, error) {
 				q := map[string][]string{}
+				if cmd.name == "native-devices.diagnostics" {
+					from, to := in.last("from"), in.last("to")
+					if from != "" || to != "" {
+						a, e1 := time.Parse(time.RFC3339, from)
+						b, e2 := time.Parse(time.RFC3339, to)
+						if e1 != nil || e2 != nil || !a.Before(b) || b.Sub(a) > 31*24*time.Hour {
+							return nil, nil, fmt.Errorf("from、to 需成对使用 RFC3339 时间，起止递增且不超过 31 天")
+						}
+					}
+					if v := in.last("recentFailureLimit"); v != "" {
+						n, err := strconv.Atoi(v)
+						if err != nil || n < 1 || n > 100 {
+							return nil, nil, fmt.Errorf("recentFailureLimit 须为 1 到 100")
+						}
+					}
+				}
 				// The native readings endpoint requires latestOnly=true for the
 				// default latest-value view. Leave it unset for explicit history
 				// requests, where from/to or aggregation selects a different mode.

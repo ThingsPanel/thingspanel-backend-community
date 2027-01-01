@@ -10,9 +10,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"encore.app/l1-access/authn"
 	"encore.app/marketinstall/app"
 	"encore.app/marketinstall/store"
+	"encore.dev/beta/auth"
 	"encore.dev/beta/errs"
+	"encore.dev/et"
 )
 
 // These probes exercise the actual public Service methods and coordinator.
@@ -44,6 +47,24 @@ func (p *managementProviderProbe) Prepare(_ context.Context, req app.PrepareRequ
 	return app.Plan{}, p.prepareError
 }
 
+// Each Encore subtest has its own request context. Supply only a session
+// identity here; the permission owner must still authorize every entry.
+func useManagementSession(t *testing.T) {
+	t.Helper()
+	const user = "market-manager"
+	et.OverrideAuthInfo(auth.UID(user), &authn.Data{
+		UserID: user, TenantID: "market-tenant", Roles: []string{"TENANT_ADMIN"},
+	})
+	t.Cleanup(func() { et.OverrideAuthInfo("", nil) })
+}
+
+func TestMarketInstallationManagementRequiresSession(t *testing.T) {
+	et.OverrideAuthInfo("", nil)
+	if _, err := installationIdentity(); errs.Code(err) != errs.Unauthenticated {
+		t.Fatalf("missing session: got %v, want unauthenticated", err)
+	}
+}
+
 func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testing.T) {
 	for _, decision := range []struct {
 		name   string
@@ -70,6 +91,7 @@ func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testi
 			t.Setenv("TP_MARKETINSTALL_PROVIDER_TOKEN", strings.Repeat("s", 40))
 			for _, entry := range []string{"install", "get-by-id", "get-by-key", "resume"} {
 				t.Run(entry, func(t *testing.T) {
+					useManagementSession(t)
 					ledger, provider := &managementLedgerProbe{}, &managementProviderProbe{}
 					// A nil database will panic if Get/Resume/GetByKey reaches the real
 					// ledger. It cannot make a missing authorization guard look safe.
@@ -101,6 +123,7 @@ func TestMarketInstallationManagementPublicEntriesDenyBeforeOwnerAccess(t *testi
 }
 
 func TestMarketInstallationManagementDoesNotReplaceOriginalExecutionGrant(t *testing.T) {
+	useManagementSession(t)
 	identity, err := installationIdentity()
 	if err != nil {
 		t.Fatal(err)
